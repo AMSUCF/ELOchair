@@ -5,6 +5,7 @@ import {
   formatDeadline,
   InviteInput,
   isCallOpen,
+  isTestAddress,
   type Submission,
   SubmitInput,
   sizeIssues,
@@ -32,6 +33,7 @@ import {
   loadSubmission,
   loadSubmissionRecords,
   normalizeEmail,
+  whichOf,
 } from "../repo";
 import { everHadReviewer } from "../services/assignments";
 import {
@@ -42,6 +44,7 @@ import {
   unprocessable,
 } from "../services/mutations";
 import { ownCapCount } from "../services/submissions";
+import { isTestPersonOf } from "../services/testPeople";
 import {
   answeredMessage,
   draftDeletedMessage,
@@ -120,7 +123,7 @@ async function invitationBudget(
 
 /** Re-read after a change and project for the viewer. */
 async function projected(c: Context<AppEnv>, id: string) {
-  const loaded = await loadSubmission(c.get("deps").db, id);
+  const loaded = await loadSubmission(c.get("deps").db, id, "any");
   return loaded ? projectSubmission(c.get("viewer"), loaded.rec) : null;
 }
 
@@ -128,7 +131,7 @@ export const submissionRoutes = new Hono<AppEnv>()
   .get("/:id", async (c) => {
     // A proposal's page asks this for whatever its address names, signed in or not (spec 02,
     // §1.11): what is no id names nothing, and is answered as an id nobody has.
-    const loaded = await loadSubmission(c.get("deps").db, idParam(c.req.param("id")));
+    const loaded = await loadSubmission(c.get("deps").db, idParam(c.req.param("id")), "any");
     const out = loaded && projectSubmission(c.get("viewer"), loaded.rec);
     return out ? c.json(out) : c.json({ error: "not_found" }, 404);
   })
@@ -136,7 +139,7 @@ export const submissionRoutes = new Hono<AppEnv>()
   .get("/:id/conference", async (c) => {
     // The conference a visible submission belongs to (its configuration is public material).
     const deps = c.get("deps");
-    const loaded = await loadSubmission(deps.db, idParam(c.req.param("id")));
+    const loaded = await loadSubmission(deps.db, idParam(c.req.param("id")), "any");
     if (!loaded || !projectSubmission(c.get("viewer"), loaded.rec))
       throw new Refusal(404, "not_found");
     const k = loaded.conference;
@@ -153,9 +156,14 @@ export const submissionRoutes = new Hono<AppEnv>()
     if (viewer.kind === "agent") throw new Refusal(403, "agents_read_only");
     const p = person(c);
     const { db } = c.get("deps");
-    const loaded = await loadSubmission(db, c.req.param("id"));
+    const loaded = await loadSubmission(db, c.req.param("id"), "any");
     if (!loaded) throw new Refusal(404, "not_found");
-    const records = await loadSubmissionRecords(db, loaded.conference);
+    const records = await loadSubmissionRecords(
+      db,
+      loaded.conference,
+      undefined,
+      whichOf(loaded.rec),
+    );
     const check = projectCheck(
       p,
       loaded.rec,
@@ -365,8 +373,10 @@ export const submissionRoutes = new Hono<AppEnv>()
       },
     );
     const { db } = deps;
-    const loaded = await loadSubmission(db, id);
-    const records = loaded ? await loadSubmissionRecords(db, loaded.conference) : [];
+    const loaded = await loadSubmission(db, id, "any");
+    const records = loaded
+      ? await loadSubmissionRecords(db, loaded.conference, undefined, whichOf(loaded.rec))
+      : [];
     return c.json({
       submission: loaded && projectSubmission(viewer, loaded.rec),
       check: loaded && projectCheck(viewer, loaded.rec, ownCapCount(records, viewer.personId, id)),
@@ -474,8 +484,25 @@ export const submissionRoutes = new Hono<AppEnv>()
         requireVersion(rec, input.version);
         const email = normalizeEmail(input.email);
 
-        // Abuse limits: per owner and per recipient address, across all submissions.
-        const budget = await invitationBudget(tx, { ownerId: viewer.personId, email, now });
+        // Test people and everyone else are kept apart (spec 04). A test proposal's people
+        // are test people of its conference, and the page says so. A real proposal cannot take
+        // a test person's address, and is told no more than that the address cannot be
+        // invited: whether a conference has test people is its chairs' to know. Said before
+        // the day's budget is looked at, so that the answer is the same every time.
+        if (rec.submission.test) {
+          if (!(await isTestPersonOf(tx, email, conference.id))) {
+            unprocessable([{ path: "email", code: "test_people_only" }]);
+          }
+        } else if (isTestAddress(email)) {
+          unprocessable([{ path: "email", code: "cannot_be_invited" }]);
+        }
+
+        // Abuse limits: per owner and per recipient address, across all submissions. They
+        // guard real mailboxes; a test proposal's invitations reach none, and are not held
+        // to them.
+        const budget = rec.submission.test
+          ? { over: null, recipientId: undefined }
+          : await invitationBudget(tx, { ownerId: viewer.personId, email, now });
         if (budget.over) {
           throw new RateLimited({
             action: "contributor.invite_rate_limited",
@@ -531,7 +558,7 @@ export const submissionRoutes = new Hono<AppEnv>()
           declaredBy: "system",
         });
         if (rec.submission.status === "submitted") {
-          const after = await loadSubmission(tx, id);
+          const after = await loadSubmission(tx, id, "any");
           const issues = after
             ? submissionIssues(
                 conference.config,

@@ -166,4 +166,38 @@ export const peoplePt: Record<keyof typeof peopleEn, string> = {
   roleInvDeclined: "Recusou. Não foi atribuído nenhum papel, e a presidência verá a sua resposta.",
   roleInvInvalid:
     "Este link de convite já não funciona: expirou, já foi respondido ou foi cancelado. Se recebeu um email mais recente, use o link desse email. Caso contrário, peça a quem preside ao congresso que o/a convide de novo.",
+  testUsersTitle: "Utilizadores de teste",
+  testUsersNoAccess: "Só quem preside a este congresso pode usar os seus utilizadores de teste.",
+  testUsersIntro:
+    "Os utilizadores de teste são pessoas incluídas neste congresso que só quem o preside pode usar. Prima «Ver como» para ver o congresso como uma delas o vê: é essa pessoa em todas as páginas, até premir «Voltar a ser quem é» no topo.",
+  testUsersApart:
+    "O que um utilizador de teste faz são dados de teste. Ficam à parte das propostas reais do congresso: não são contados em lado nenhum, não estão em nenhuma exportação e só são mostrados a quem preside, com a etiqueta «Teste». Nenhum email sobre eles sai do sistema: o correio para um utilizador de teste fica guardado nesta página. As datas da chamada e a fase do congresso não limitam um utilizador de teste.",
+  testAuthorsTitle: "Autores de teste",
+  testAuthorsHint:
+    "Para juntar um autor de teste à proposta do outro, convide-o pelo endereço aqui indicado. Uma proposta de teste só aceita utilizadores de teste.",
+  testViewAs: "Ver como {name}",
+  testMailTitle: "Correio para as pessoas de teste",
+  testMailIntro:
+    "O que foi enviado às pessoas de teste, primeiro o mais recente. Nada disto saiu do sistema.",
+  testMailNone: "Ainda não foi guardado nenhum email.",
+  testMailTo: "Para {name} · {when}",
+  testMailMore: "Mostrar mais",
+  testResetTitle: "Apagar os dados de teste",
+  testResetIntro:
+    "Isto remove todas as propostas de teste deste congresso, com tudo o que lhes pertence, e o correio guardado para as suas pessoas de teste. As pessoas de teste ficam, como no início. Nada de real é tocado.",
+  testResetButton: "Apagar os dados de teste",
+  testResetAsk: "Remover os dados de teste deste congresso?",
+  testResetWhat:
+    "Propostas de teste: {proposals}. Emails guardados: {mail}. Não podem ser recuperados.",
+  testResetYes: "Sim, remover",
+  testResetDone: "Removidos. Propostas de teste: {proposals}. Emails guardados: {mail}.",
+  testResetNothing: "Não há dados de teste para remover.",
+  actingAs: "A ver como {name}",
+  actingReturn: "Voltar a ser quem é",
+  actingReturnFailed: "Não funcionou. Tente de novo, ou termine a sessão.",
+  testLabel: "Teste",
+  testProposalNote:
+    "Esta é uma proposta de teste, feita por um utilizador de teste. Não é contada em lado nenhum, e «Apagar os dados de teste» na página «Utilizadores de teste» remove-a.",
+  submissionsTestFilter: "Propostas de teste",
+  submissionsTestNote: "A mostrar só as propostas de teste. Não estão em nenhuma exportação.",
 };

@@ -36,6 +36,7 @@ const NOBODY = {
   submissions: false,
   reviews: false,
   manages: NOTHING_TO_MANAGE,
+  acting: null,
 };
 
 describe("what the frame is told about whoever is looking", () => {
@@ -47,6 +48,7 @@ describe("what the frame is told about whoever is looking", () => {
       submissions: false,
       reviews: false,
       manages: NOTHING_TO_MANAGE,
+      acting: null,
     });
     expect(projectMenu(signedIn("ana"), ana, { submissions: true }).submissions).toBe(true);
     // Someone who has not said what they are called yet is known by their address.

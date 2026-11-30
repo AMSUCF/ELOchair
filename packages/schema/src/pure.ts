@@ -94,6 +94,13 @@ export {
   stageOneSettings,
   withSetting,
 } from "./settings";
+export {
+  isTestAddress,
+  TEST_AUTHORS,
+  TEST_PEOPLE_DOMAIN,
+  testAddress,
+  testAuthorKey,
+} from "./testPeople";
 export { localize, localizeWithLang } from "./text";
 export { type SubmissionIssue, sizeIssues, validateSubmission } from "./validate";
 export { countWords } from "./words";

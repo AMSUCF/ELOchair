@@ -472,3 +472,104 @@ summary {
 .manage-menu-all .manage-link {
   color: var(--muted);
 }
+
+/*
+ * "View as" (spec 04): one line at the top of every page while a chair's session is a test
+ * person's. It stays in view when the page scrolls, in the colours of a notice, with the way
+ * back at its end. Who and where are cut short where they do not fit; the button stays whole.
+ * Empty (nobody is viewing as anyone), it takes no room.
+ */
+.acting-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px max(8px, env(safe-area-inset-right)) 2px max(16px, env(safe-area-inset-left));
+  background: var(--notice-bg);
+  color: var(--notice-text);
+  font-size: 0.9375rem;
+}
+
+.acting-bar:empty {
+  display: none;
+}
+
+.acting-who {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acting-return {
+  flex: none;
+  min-height: var(--touch);
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: none;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* The label of a test proposal, wherever one is shown: in the colours of a notice. */
+.test-badge {
+  background: var(--notice-bg);
+  color: var(--notice-text);
+}
+
+/* The test people, each with the way to view as them; and the mail kept for them. */
+.test-people,
+.test-mail {
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.test-people > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.test-person {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.test-mail > li {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.test-mail summary {
+  min-height: var(--touch);
+  padding: 10px 14px;
+  cursor: pointer;
+}
+
+.test-mail summary .meta {
+  display: block;
+}
+
+.test-mail-text {
+  margin: 0;
+  padding: 0 14px 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -39,11 +39,12 @@ import { Refusal } from "../routes/common";
  *   3. the conference's row: shared by a write (shareConference), for update by a configuration
  *      save or a phase move (lockConference, movePhase);
  *   4. the locks that count a day's invitations: the sender's, then the address's.
- * No transaction holds the rows of two invitations or of two conferences, and one alone holds
+ * No transaction holds the rows of two invitations or of two conferences, and two alone hold
  * the rows of more than one submission: sending the decisions (services/decisions.ts), which
- * gives every proposal with a decision waiting its new status at once. It takes all those rows
- * at step 1, before any other lock, in the order of their ids, and never asks for another
- * submission's row afterwards. So nothing waits for a lock while it holds one that comes later,
+ * gives every proposal with a decision waiting its new status at once; and the reset of a
+ * conference's test data (services/testPeople.ts), which removes every test proposal. Each
+ * takes all those rows at step 1, before any other lock, in the order of their ids, and never
+ * asks for another submission's row afterwards. So nothing waits for a lock while it holds one that comes later,
  * and the orders cannot cross: whoever holds one proposal's row and no other (an owner's write,
  * a chair's, a reviewer's) is waited for by the send and waits for nothing the send holds; and
  * two sends at once ask for the same rows in the same order, so the second waits at the first

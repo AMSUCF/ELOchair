@@ -164,6 +164,9 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   issue_agreements_required: "Aceite todos os acordos.",
   issue_already_contributor: "Essa pessoa já consta da proposta.",
   issue_declined_cannot_reinvite: "Essa pessoa recusou e não pode ser convidada novamente.",
+  issue_cannot_be_invited: "Esse endereço não pode ser convidado.",
+  issue_test_people_only:
+    "Uma proposta de teste só aceita utilizadores de teste. Convide um pelo endereço indicado na página «Utilizadores de teste».",
   issue_owner_cannot_be_removed: "Não é possível remover quem criou a proposta.",
   issue_unknown_field: "Este formato não tem esse campo.",
   issue_out_of_range: "Escreva um número entre {min} e {max}.",
@@ -299,6 +302,8 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   issueLabel_agreements_required: "Acordos por aceitar",
   issueLabel_already_contributor: "Pessoa incluída duas vezes",
   issueLabel_declined_cannot_reinvite: "Pessoa que recusou, convidada de novo",
+  issueLabel_cannot_be_invited: "Endereço que não pode ser convidado",
+  issueLabel_test_people_only: "Alguém que não é utilizador de teste",
   issueLabel_owner_cannot_be_removed: "Foi removida quem criou a proposta",
   issueLabel_unknown_field: "Campo desconhecido",
   issueLabel_out_of_range: "Um número fora do intervalo",

@@ -1,11 +1,10 @@
 import {
-  ACTION_TIMING,
   canActOnSubmission,
   type PersonViewer,
   type SubmissionAction,
   type SubmissionRecord,
   submissionAccess,
-  WITHDRAW_PHASES,
+  timingAllows,
 } from "@elochair/policy";
 import {
   findType,
@@ -19,7 +18,7 @@ import { audit } from "../audit";
 import type { Deps } from "../context";
 import type { Db } from "../db/client";
 import { submissions } from "../db/schema";
-import { deliverPending, enqueueMail, type MailMessage } from "../mail";
+import { deliverPending, enqueueProposalMail, type MailMessage } from "../mail";
 import { type ConferenceRow, loadSubmission, shareConference } from "../repo";
 import { RateLimited, Refusal } from "../routes/common";
 import { type MailLang, mailLang } from "../templates";
@@ -59,26 +58,28 @@ export async function mutateSubmission<T>(
       // conference's row. Sharing that row here makes the two wait for each other, so this
       // change is checked against the configuration in force when it commits.
       if (locked) await shareConference(tx, locked.conferenceId);
-      const loaded = await loadSubmission(tx, submissionId);
+      // A test proposal is its people's to change like any other (spec 04): who they are is
+      // decided below, as for a real one.
+      const loaded = await loadSubmission(tx, submissionId, "any");
       if (!loaded || submissionAccess(viewer, loaded.rec) === "none") {
         throw new Refusal(404, "not_found");
       }
       const { conference, rec } = loaded;
       if (!canActOnSubmission(viewer, rec, action)) throw new Refusal(403, "forbidden");
-      const timing = ACTION_TIMING[action];
-      if (timing === "open_call" && !isCallOpen(conference.config, conference.phase, now)) {
-        throw new Refusal(409, "call_closed");
-      }
-      if (timing === "withdraw_phases" && !WITHDRAW_PHASES.has(conference.phase)) {
-        throw new Refusal(409, "call_closed");
-      }
+      // Whether the call and the phase allow it now. They do not bind a test proposal.
+      const allowed = timingAllows(action, {
+        test: rec.submission.test === true,
+        callOpen: isCallOpen(conference.config, conference.phase, now),
+        phase: conference.phase,
+      });
+      if (!allowed) throw new Refusal(409, "call_closed");
       return fn({
         tx,
         viewer,
         conference,
         rec,
         now,
-        mail: (kind, msg) => enqueueMail(tx, kind, msg, now),
+        mail: (kind, msg) => enqueueProposalMail(tx, rec.submission, kind, msg, now),
       });
     })
     .catch(async (err: unknown) => {

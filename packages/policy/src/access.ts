@@ -126,10 +126,26 @@ function personAccess(p: PersonViewer, ctx: SubmissionContext, baseline: Access)
 }
 
 /**
+ * A test proposal (spec 04) is its people's, who are test people of its conference, and the
+ * conference's chairs', once it was sent in. Nobody else is given anything of it: it is never
+ * public whatever its status, and no agent of either tier reads it. Track chairs and
+ * reviewers have no part in it (test reviewers come with a later step of that spec).
+ */
+function testSubmissionAccess(viewer: Viewer, ctx: SubmissionContext): Access {
+  if (viewer.kind !== "person") return "none";
+  const mine = ctx.contributions.find((c) => c.personId === viewer.personId);
+  if (mine?.status === "confirmed") return "submitter";
+  if (mine?.status === "invited") return "invitee";
+  if (isNeverSubmitted(ctx.submission)) return "none";
+  return isConferenceChair(viewer, ctx.submission.conferenceId) ? "chair" : "none";
+}
+
+/**
  * The single decision point for submission visibility. Projections render exactly what an
  * access level allows; routes and MCP tools never decide this themselves.
  */
 export function submissionAccess(viewer: Viewer, ctx: SubmissionContext): Access {
+  if (ctx.submission.test) return testSubmissionAccess(viewer, ctx);
   const baseline: Access = ctx.submission.status === "published" ? "public" : "none";
   if (viewer.kind === "public") return baseline;
   if (viewer.kind === "person") return personAccess(viewer, ctx, baseline);

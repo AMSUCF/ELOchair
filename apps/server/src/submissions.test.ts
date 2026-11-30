@@ -196,6 +196,7 @@ describe("what the frame of every page is told", () => {
       submissions: false,
       reviews: false,
       manages: { count: 0, open: null },
+      acting: null,
     };
     // Asked by everyone on every page: the public is answered too, with nobody.
     expect(await menu()).toEqual(NOBODY);
@@ -209,6 +210,7 @@ describe("what the frame of every page is told", () => {
       submissions: false,
       reviews: false,
       manages: { count: 0, open: null },
+      acting: null,
     });
     const owner = await signIn(u, "menu-owner@example.org");
     const named = await call(u.public, "PUT", "/api/me/profile", {
@@ -230,6 +232,7 @@ describe("what the frame of every page is told", () => {
       submissions: false,
       reviews: false,
       manages: { count: 0, open: null },
+      acting: null,
     });
 
     // Starting a proposal gives its owner one; inviting someone gives them one to answer.

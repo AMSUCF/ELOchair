@@ -654,6 +654,37 @@ export function seedOpenCall(
 }
 
 /**
+ * A conference of its own for trying test users (spec 04) in development and in the browser
+ * tests: empty, and in review, so that its call is closed for everyone but its test people.
+ * Nothing else reads it.
+ */
+export async function seedTestRoom(
+  db: Db,
+  opts: { chairEmails?: string[] } = {},
+): Promise<{ conferenceId: string; slug: string }> {
+  const slug = "test-room";
+  const conf = await saveConference(
+    db,
+    {
+      ...structuredClone(fixtureCall),
+      slug,
+      placeholder: true,
+      title: {
+        en: "Test room: an empty conference for trying test users",
+        es: "Sala de pruebas: un congreso vacío para probar los usuarios de prueba",
+        pt: "Sala de testes: um congresso vazio para experimentar os utilizadores de teste",
+      },
+    },
+    "reviewing",
+  );
+  for (const email of opts.chairEmails ?? []) {
+    const [p] = await db.select({ id: people.id }).from(people).where(eq(people.email, email));
+    if (p) await grantRole(db, { conferenceId: conf.id, personId: p.id, role: "chair" });
+  }
+  return { conferenceId: conf.id, slug };
+}
+
+/**
  * A conference in review with nothing in it, whose phase is there to be moved: in development,
  * and by the browser test of the phase control. Reviews are written only while a conference is
  * in `reviewing` (spec 03, §1.4), so the sandbox, where reviewers work, has to stay there:

@@ -1,0 +1,188 @@
+import type { ConferenceConfig, Submission } from "@elochair/schema";
+import { describe, expect, it } from "vitest";
+import { type SubmissionContext, submissionAccess } from "./access";
+import { ACTION_TIMING, type SubmissionAction, timingAllows } from "./actions";
+import {
+  type AgentViewer,
+  isConferenceChair,
+  managesConference,
+  mayActAsTestPerson,
+  type PersonViewer,
+  type Viewer,
+} from "./viewer";
+
+/*
+ * Test people (spec 04): who may act as one, what a test person is, who is given a test
+ * proposal, and that the call binds a real proposal and not a test one.
+ */
+
+const K = "conference-k";
+const person = (personId: string, more: Partial<PersonViewer> = {}): PersonViewer => ({
+  kind: "person",
+  personId,
+  siteAdmin: false,
+  grants: [],
+  ...more,
+});
+const chair = person("chair", { grants: [{ conferenceId: K, role: "chair", scope: [] }] });
+const admin = person("admin", { grants: [{ conferenceId: K, role: "admin", scope: [] }] });
+const site = person("site", { siteAdmin: true });
+const track = person("track", { grants: [{ conferenceId: K, role: "track_chair", scope: [] }] });
+const reviewer = person("rev", { grants: [{ conferenceId: K, role: "reviewer", scope: ["p"] }] });
+const elsewhere = person("far", { grants: [{ conferenceId: "other", role: "chair", scope: [] }] });
+const testAuthor = person("test-author", { testOf: K });
+const agent = (tier: "M" | "C", owner = chair): AgentViewer => ({
+  kind: "agent",
+  tokenId: "token",
+  tier,
+  conferenceId: K,
+  owner,
+});
+
+const proposal = (status: Submission["status"], test: boolean): SubmissionContext => ({
+  config: { reviewPools: [], submissionTypes: [] } as unknown as ConferenceConfig,
+  phase: "reviewing",
+  submission: {
+    id: "s",
+    conferenceId: K,
+    ownerPersonId: "test-author",
+    status,
+    submittedAt: status === "draft" ? null : "2027-01-01T00:00:00Z",
+    typeKey: "talk",
+    trackKey: null,
+    ...(test ? { test: true } : {}),
+  } as unknown as Submission,
+  contributions: [
+    { submissionId: "s", personId: "test-author", role: "lead", position: 0, status: "confirmed" },
+    { submissionId: "s", personId: "test-two", role: "coauthor", position: 1, status: "invited" },
+  ] as SubmissionContext["contributions"],
+  assignments: [{ submissionId: "s", reviewerId: "rev", poolKey: "p" }] as never,
+  conflicts: [],
+});
+
+describe("who may act as a test person", () => {
+  it("is a chair, an admin or a site admin of its conference, in person", () => {
+    for (const who of [chair, admin, site]) expect(mayActAsTestPerson(who, K)).toBe(true);
+    for (const who of [track, reviewer, elsewhere, person("nobody")]) {
+      expect(mayActAsTestPerson(who, K), who.personId).toBe(false);
+    }
+    expect(mayActAsTestPerson({ kind: "public" }, K)).toBe(false);
+    expect(mayActAsTestPerson(agent("M"), K)).toBe(false);
+    expect(mayActAsTestPerson(agent("C"), K)).toBe(false);
+    // Someone who is acting is the test person, and a test person acts as nobody.
+    expect(mayActAsTestPerson(testAuthor, K)).toBe(false);
+    expect(mayActAsTestPerson({ ...chair, acting: { by: "chair", conferenceId: K } }, K)).toBe(
+      false,
+    );
+  });
+
+  it("a test person runs nothing, whatever a row says", () => {
+    const dressedUp = person("test-author", {
+      testOf: K,
+      siteAdmin: true,
+      grants: [
+        { conferenceId: K, role: "chair", scope: [] },
+        { conferenceId: K, role: "track_chair", scope: [] },
+      ],
+    });
+    expect(isConferenceChair(dressedUp, K)).toBe(false);
+    expect(isConferenceChair(dressedUp, "other")).toBe(false);
+    expect(managesConference(dressedUp, { id: K, phase: "reviewing" })).toBe(false);
+    expect(mayActAsTestPerson(dressedUp, K)).toBe(false);
+  });
+});
+
+describe("who is given a test proposal", () => {
+  const access = (viewer: Viewer, status: Submission["status"] = "submitted") =>
+    submissionAccess(viewer, proposal(status, true));
+
+  it("is its people, and the conference's chairs once it was sent in", () => {
+    expect(access(testAuthor)).toBe("submitter");
+    expect(access(person("test-two", { testOf: K }))).toBe("invitee");
+    for (const who of [chair, admin, site]) expect(access(who), who.personId).toBe("chair");
+    // A draft is its people's alone, as a real one is.
+    expect(access(testAuthor, "draft")).toBe("submitter");
+    for (const who of [chair, admin, site]) expect(access(who, "draft"), who.personId).toBe("none");
+  });
+
+  it("is nobody else: not the public, an agent, a track chair, its assigned reviewer, or another chair", () => {
+    for (const status of ["submitted", "accepted", "published", "withdrawn"] as const) {
+      const none: Viewer[] = [
+        { kind: "public" },
+        agent("M"),
+        agent("C"),
+        agent("C", site),
+        track,
+        reviewer,
+        elsewhere,
+        person("nobody"),
+      ];
+      for (const who of none) expect(access(who, status), `${who.kind} ${status}`).toBe("none");
+    }
+    // The same proposal, were it real: public once published, a chair's agent's, a track
+    // chair's. The mark is what keeps each of them out.
+    const real = (viewer: Viewer, status: Submission["status"] = "submitted") =>
+      submissionAccess(viewer, proposal(status, false));
+    expect(real({ kind: "public" }, "published")).toBe("public");
+    expect(real(agent("C"))).toBe("chair");
+    expect(real(agent("M"))).toBe("metadata");
+    expect(real(track)).toBe("chair");
+  });
+});
+
+describe("the call binds a real proposal, and not a test one", () => {
+  const actions = [
+    ...(Object.keys(ACTION_TIMING) as SubmissionAction[]),
+    "start",
+    "confirm_invitation",
+  ] as const;
+
+  it("lets a test proposal's people act whatever the call and the phase", () => {
+    for (const action of actions) {
+      for (const phase of ["draft", "cfp_open", "reviewing", "confirming", "archived"]) {
+        for (const callOpen of [true, false]) {
+          expect(timingAllows(action, { test: true, callOpen, phase }), `${action} ${phase}`).toBe(
+            true,
+          );
+        }
+      }
+    }
+  });
+
+  it("holds a real proposal to the open call, or to the phases in which it can be withdrawn", () => {
+    for (const action of [
+      "start",
+      "edit",
+      "submit",
+      "unsubmit",
+      "delete_draft",
+      "manage_contributors",
+      "confirm_invitation",
+    ] as const) {
+      expect(timingAllows(action, { test: false, callOpen: true, phase: "cfp_open" }), action).toBe(
+        true,
+      );
+      expect(
+        timingAllows(action, { test: false, callOpen: false, phase: "cfp_open" }),
+        action,
+      ).toBe(false);
+      expect(
+        timingAllows(action, { test: false, callOpen: false, phase: "reviewing" }),
+        action,
+      ).toBe(false);
+    }
+    expect(timingAllows("withdraw", { test: false, callOpen: false, phase: "reviewing" })).toBe(
+      true,
+    );
+    expect(timingAllows("withdraw", { test: false, callOpen: false, phase: "confirming" })).toBe(
+      false,
+    );
+    // Declining an invitation and leaving are always possible, for anyone.
+    for (const action of ["answer_invitation", "leave"] as const) {
+      expect(
+        timingAllows(action, { test: false, callOpen: false, phase: "archived" }),
+        action,
+      ).toBe(true);
+    }
+  });
+});

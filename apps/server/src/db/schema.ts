@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   bigserial,
   boolean,
   check,
@@ -37,6 +38,15 @@ export const people = pgTable("people", {
   pronouns: text("pronouns"),
   siteAdmin: boolean("site_admin").notNull().default(false),
   createdAt: created(),
+  /**
+   * Test people (spec 04): the conference this person is a test person of, and which of its
+   * test people they are ("author1"). Null for everyone else. A test person cannot sign in:
+   * a chair of that conference acts as one (sessions.acting_as_person_id).
+   */
+  testOfConferenceId: uuid("test_of_conference_id").references((): AnyPgColumn => conferences.id, {
+    onDelete: "cascade",
+  }),
+  testKey: text("test_key"),
 });
 
 export const conferences = pgTable(
@@ -113,6 +123,11 @@ export const submissions = pgTable(
     createdAt: created(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
     submittedAt: ts("submitted_at"),
+    /**
+     * A test proposal (spec 04): started by a test author of the conference. Set at creation
+     * and never changed. It is counted nowhere and shown only under its label.
+     */
+    test: boolean("test").notNull().default(false),
   },
   (t) => [index("submissions_conference_idx").on(t.conferenceId, t.status)],
 );
@@ -412,6 +427,13 @@ export const sessions = pgTable("sessions", {
   expiresAt: ts("expires_at").notNull(),
   lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
   userAgent: text("user_agent"),
+  /**
+   * "View as" (spec 04): the test person this session acts as, if it does. The session is
+   * still its own person's; whether they may act is checked again on every request.
+   */
+  actingAsPersonId: uuid("acting_as_person_id").references(() => people.id, {
+    onDelete: "set null",
+  }),
 });
 
 export const apiTokens = pgTable(

@@ -95,7 +95,7 @@ function Row({ item }: { item: Item }) {
       <p>
         <span className={`badge status-${s.status}`}>{t(statusKey(s.status))}</span>
       </p>
-      {k.callOpen && s.status === "draft" && (
+      {(k.callOpen || s.test) && s.status === "draft" && (
         <p className="meta">
           {t("editDeadline", { date: deadlineText(k.submissionsClose, lang, k.timezone, t) })}
         </p>

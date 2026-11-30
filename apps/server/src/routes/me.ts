@@ -7,14 +7,22 @@ import {
 } from "@elochair/schema";
 import { and, eq, exists, inArray, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
+import { getCookie } from "hono/cookie";
 import { audit } from "../audit";
+import { endActing, SESSION_COOKIE } from "../auth";
 import type { AppEnv } from "../context";
 import { conferences, contributions, people, submissions } from "../db/schema";
-import { type ConferenceRow, getPerson, listConferences, loadSubmissionRecords } from "../repo";
+import {
+  type ConferenceRow,
+  getConferenceById,
+  getPerson,
+  listConferences,
+  loadSubmissionRecords,
+} from "../repo";
 import { readEmailChoices, saveEmailChoices } from "../services/notifications";
 import { myReviews } from "../services/reviews";
 import { ownCapCount } from "../services/submissions";
-import { person, writer } from "./common";
+import { person, Refusal, writer } from "./common";
 import { answerInvitation } from "./invitations";
 
 /** Your submissions (and invitations), grouped with what you need to know about each call. */
@@ -38,7 +46,13 @@ async function mine(c: Context<AppEnv>, statuses: ("invited" | "confirmed")[]) {
   const now = deps.now();
   const items = [];
   for (const k of conferences) {
-    const records = await loadSubmissionRecords(deps.db, k as ConferenceRow);
+    // A test person's proposals are test proposals, at its own conference (spec 04).
+    const records = await loadSubmissionRecords(
+      deps.db,
+      k as ConferenceRow,
+      undefined,
+      viewer.testOf === k.id ? "test" : "real",
+    );
     const wanted = byConference.get(k.id) ?? new Set();
     const capCount = ownCapCount(records, viewer.personId, null);
     for (const r of records.filter((x) => wanted.has(x.submission.id))) {
@@ -89,6 +103,11 @@ export const meRoutes = new Hono<AppEnv>()
         role: g.role,
         scope: g.scope,
       })),
+      // Test people (spec 04): the conference this person is a test person of, and whether
+      // this is a chair's session acting as them. A page reads the first to know that the
+      // call does not bind them there; the frame reads the second, from /menu.
+      testOf: viewer.testOf ? (slugs.get(viewer.testOf) ?? null) : null,
+      acting: viewer.acting ? { conference: slugs.get(viewer.acting.conferenceId) ?? null } : null,
     });
   })
   // What the page's frame asks about whoever is looking, signed in or not (projectMenu): who
@@ -135,8 +154,31 @@ export const meRoutes = new Hono<AppEnv>()
       projectMenu(viewer, own ?? null, {
         submissions: own?.submissions === true,
         conferences: all,
+        actingAt: viewer.acting ? await getConferenceById(db, viewer.acting.conferenceId) : null,
       }),
     );
+  })
+  // "Return to yourself" (spec 04): the session stops acting as a test person, and is its
+  // own person's again. For the acting session itself, which is the test person here; for
+  // anyone else there is nothing to end.
+  .post("/acting/end", async (c) => {
+    const viewer = c.get("viewer");
+    const token = getCookie(c, SESSION_COOKIE);
+    if (viewer.kind !== "person" || !viewer.acting || !token) {
+      throw new Refusal(409, "not_acting");
+    }
+    const deps = c.get("deps");
+    const was = await endActing(deps.db, token);
+    if (was) {
+      await audit(deps.db, viewer, {
+        action: "test_person.acting_ended",
+        conferenceId: viewer.acting.conferenceId,
+        targetType: "person",
+        targetId: was,
+        details: { reason: "returned" },
+      });
+    }
+    return c.body(null, 204);
   })
   // The conferences the person manages, for the list that "Manage conference" leads to
   // (projectManaged). In person: an agent manages nothing, and is refused as the public is.
@@ -168,6 +210,7 @@ export const meRoutes = new Hono<AppEnv>()
       submissionId: c.req.param("submissionId"),
       personId: viewer.personId,
       input,
+      acting: viewer.acting,
     });
     return c.json({ answer });
   })

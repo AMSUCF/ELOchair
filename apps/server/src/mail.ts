@@ -1,4 +1,5 @@
-import { and, asc, eq, inArray, isNull, lt, lte, or } from "drizzle-orm";
+import { isTestAddress, TEST_PEOPLE_DOMAIN } from "@elochair/schema";
+import { and, asc, eq, inArray, isNull, lt, lte, notIlike, or } from "drizzle-orm";
 import nodemailer from "nodemailer";
 import type { Db } from "./db/client";
 import { outbox } from "./db/schema";
@@ -72,6 +73,23 @@ export async function enqueueMail(
     createdAt: at,
     nextAttemptAt: at,
   });
+}
+
+/**
+ * Mail about a proposal. Nothing about a test proposal (spec 04) is written to a real
+ * address: its people are test people, whose mail is kept, and whoever else an email would
+ * go to (the conference's contact address, when a proposal is withdrawn) is not written to at
+ * all. Mail about a real proposal is queued as any other.
+ */
+export async function enqueueProposalMail(
+  db: Db,
+  proposal: { test?: boolean },
+  kind: string,
+  msg: MailMessage,
+  at: Date = new Date(),
+): Promise<void> {
+  if (proposal.test && !isTestAddress(msg.to)) return;
+  await enqueueMail(db, kind, msg, at);
 }
 
 export const MAX_ATTEMPTS = 8;
@@ -160,6 +178,8 @@ async function deliverPass(
     .from(outbox)
     .where(
       and(
+        // Mail to a test person (spec 04) is kept and never sent: it is not due, ever.
+        notIlike(outbox.toEmail, `%@${TEST_PEOPLE_DOMAIN}`),
         isNull(outbox.sentAt),
         lt(outbox.attempts, MAX_ATTEMPTS),
         lte(outbox.nextAttemptAt, t),
@@ -191,6 +211,11 @@ async function deliverPass(
           bodyText: redactSecrets(m.bodyText),
         })
         .where(eq(outbox.id, m.id));
+      continue;
+    }
+    // The last line: whatever claimed it, nothing addressed to a test person is handed over.
+    if (isTestAddress(m.toEmail)) {
+      await db.update(outbox).set({ claimedAt: null }).where(eq(outbox.id, m.id));
       continue;
     }
     try {

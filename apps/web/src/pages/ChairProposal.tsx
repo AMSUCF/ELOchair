@@ -73,6 +73,11 @@ export function ChairProposal({
         {sub.title || t("editUntitled")}
       </PageHeading>
       <p>
+        {sub.test && (
+          <>
+            <span className="badge test-badge">{t("testLabel")}</span>{" "}
+          </>
+        )}
         <StatusBadge status={sub.status} /> <Localized text={config.title} fallback={fallback} />
         {type && (
           <>
@@ -82,6 +87,8 @@ export function ChairProposal({
         )}
       </p>
       <p className="notice">{t("editReadOnly")}</p>
+      {/* A test proposal (spec 04): said in words, and nothing of the review reaches it yet. */}
+      {sub.test && <p className="notice">{t("testProposalNote")}</p>}
       {problems.length > 0 && (
         <p className="notice">
           {t("manageIssues")}: {problems.map((code) => t(issueLabelKey(code))).join(", ")}
@@ -163,7 +170,7 @@ export function ChairProposal({
           );
         })}
       </ul>
-      {reviewsHere && pool && (
+      {reviewsHere && pool && !sub.test && (
         <ReviewSection
           key={sub.id}
           submissionId={sub.id}
@@ -185,8 +192,10 @@ export function ChairProposal({
           }
         />
       )}
-      {managesReviewers && <ProposalDecisionSection slug={slug} submissionId={sub.id} />}
-      {managesReviewers && (
+      {managesReviewers && !sub.test && (
+        <ProposalDecisionSection slug={slug} submissionId={sub.id} />
+      )}
+      {managesReviewers && !sub.test && (
         <ProposalReviewersSection
           slug={slug}
           submissionId={sub.id}

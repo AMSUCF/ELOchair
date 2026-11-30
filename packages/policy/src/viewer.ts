@@ -8,6 +8,17 @@ export type PersonViewer = {
   personId: string;
   siteAdmin: boolean;
   grants: RoleGrant[];
+  /**
+   * The conference this person is a test person of (spec 04), if they are one. A test person
+   * exists only there: they hold no role that runs a conference, and nothing at any other.
+   */
+  testOf?: string | null;
+  /**
+   * Set when this is a chair's session acting as a test person ("View as"): the viewer is the
+   * test person and has nothing of the chair's. `by` is the real person, for the audit log and
+   * for "Return to yourself"; `conferenceId` is the test person's conference.
+   */
+  acting?: { by: string; conferenceId: string };
 };
 
 /**
@@ -40,6 +51,8 @@ export function hasRole(
  * in the data and means nothing more than `chair`.
  */
 export function isConferenceChair(viewer: PersonViewer, conferenceId: string): boolean {
+  // A test person runs nothing, whatever a row of the database says (spec 04).
+  if (viewer.testOf) return false;
   return viewer.siteAdmin || hasRole(viewer, conferenceId, ["admin", "chair"]) !== undefined;
 }
 
@@ -54,10 +67,26 @@ export function managesConference(
   viewer: PersonViewer,
   conference: { id: string; phase: string },
 ): boolean {
+  if (viewer.testOf) return false;
   if (isConferenceChair(viewer, conference.id)) return true;
   return (
     conference.phase !== "draft" && hasRole(viewer, conference.id, ["track_chair"]) !== undefined
   );
+}
+
+/** Whether the person is a test person of this conference (spec 04). */
+export function isTestPersonOf(viewer: PersonViewer, conferenceId: string): boolean {
+  return viewer.testOf === conferenceId;
+}
+
+/**
+ * Whether a person may begin to act as a test person of a conference: in person, and one of
+ * that conference's chairs at that moment. Someone who is acting already may not (they are the
+ * test person, who chairs nothing), and a test person never may.
+ */
+export function mayActAsTestPerson(viewer: Viewer, conferenceId: string): boolean {
+  if (viewer.kind !== "person" || viewer.acting || viewer.testOf) return false;
+  return isConferenceChair(viewer, conferenceId);
 }
 
 /** The person whose permissions apply, or null for the public. */

@@ -45,7 +45,19 @@ import { ChairProposal } from "./ChairProposal";
 import { AuthorDecisionSection } from "./ProposalDecision";
 import { ReviewerProposal } from "./ReviewerProposal";
 
-type ConfInfo = { slug: string; phase: string; config: ConferenceConfig; callOpen: boolean };
+type ConfInfo = {
+  slug: string;
+  phase: string;
+  config: ConferenceConfig;
+  callOpen: boolean;
+  /**
+   * The proposal on this page is a test proposal (spec 04): the call's dates and the
+   * conference's phase do not bind it, so the page offers what it would in an open call.
+   */
+  test?: boolean;
+};
+/** Whether the proposal's people may change it now: the call is open, or does not bind it. */
+const openFor = (conf: ConfInfo) => conf.callOpen || conf.test === true;
 type SelfIdFinding = { path: string; kind: SelfIdKind };
 /** Runs one request at a time for the whole editor; a repeat tap while one is pending is ignored. */
 type Exclusive = <T>(work: () => Promise<T>) => Promise<T | null>;
@@ -160,7 +172,7 @@ export function SubmissionPage() {
     }
     setMissing(false);
     setSub(s.data);
-    setConf(k.data);
+    setConf({ ...k.data, test: "test" in s.data && s.data.test === true });
     setMe(m.ok && m.data.kind === "person" ? m.data.person : null);
     // The chair and admin roles and site admins are one group; a track chair is not of it.
     setChairs(
@@ -513,7 +525,7 @@ function Editor({
   const type = config.submissionTypes.find((x) => x.key === sub.typeKey) as
     | SubmissionType
     | undefined;
-  const editable = conf.callOpen && (sub.status === "draft" || sub.status === "submitted");
+  const editable = openFor(conf) && (sub.status === "draft" || sub.status === "submitted");
   /** A decision on it was sent: accepted, on the waiting list, not accepted, or what follows. */
   const decided = !["draft", "submitted", "withdrawn"].includes(sub.status);
   // The editor is the owner's: their unsaved changes are kept in this browser under their id.
@@ -785,10 +797,10 @@ function Editor({
           </>
         )}
       </p>
-      <Deadline config={config} open={conf.callOpen} />
+      <Deadline config={config} open={openFor(conf)} />
       {!editable && (
         <p className="notice">
-          {decided ? t("editDecided") : conf.callOpen ? t("editReadOnly") : t("editClosed")}
+          {decided ? t("editDecided") : openFor(conf) ? t("editReadOnly") : t("editClosed")}
         </p>
       )}
       {/* Once the chairs have sent the decision: what was decided, and the reviewers' comments. */}
@@ -1037,7 +1049,7 @@ function Editor({
       )}
       {sub.status === "submitted" &&
         // Withdrawing follows the phase alone (spec 02, §1.3): past it, a button would only fail.
-        (canWithdrawIn(conf.phase) ? (
+        (conf.test || canWithdrawIn(conf.phase) ? (
           <div className="actions">
             <button
               type="button"
@@ -1411,7 +1423,7 @@ function ReadOnly({
   const people = [...sub.contributors].sort((a, b) => a.position - b.position);
   const withdrawn = sub.status === "withdrawn";
   // Confirming needs an open call and live work; declining and leaving are always possible.
-  const canConfirm = conf.callOpen && !withdrawn;
+  const canConfirm = openFor(conf) && !withdrawn;
 
   /** Say what happened in the status line and move focus there (the buttons may go away). */
   function announce(text: string) {

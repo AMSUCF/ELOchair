@@ -10,7 +10,7 @@ import { Link, useParams } from "react-router";
 import { api, type ConferenceDetail, type Me } from "../api";
 import { useT } from "../i18n";
 import { type IssueCode, issueLabelKey, statusKey } from "../labels";
-import { ManageMenu } from "../manage";
+import { chairsConference, ManageMenu } from "../manage";
 import { nobodySignedIn, SignInHere } from "../signIn";
 import { Localized, PageHeading } from "../ui";
 import { useApi } from "../useApi";
@@ -26,6 +26,8 @@ type Row = {
   title: string;
   typeKey: string;
   status: SubmissionStatus;
+  /** A test proposal (spec 04): listed only when the filter for them is on, and labelled. */
+  test?: true;
   issueCodes?: SubmissionIssue["code"][];
   selfIdWarningCount?: number;
   contributors: {
@@ -177,6 +179,7 @@ export function SubmissionsPage() {
     );
   }
   const config = conf.data.config;
+  const testOnly = new URLSearchParams(query).get("test") === "true";
   const formatName = (typeKey: string) => {
     const type = config.submissionTypes.find((x) => x.key === typeKey);
     return type ? localize(type.name, lang, config.defaultLanguage) : typeKey;
@@ -188,20 +191,28 @@ export function SubmissionsPage() {
         <Localized text={config.title} fallback={config.defaultLanguage} />
       </p>
       <ManageMenu slug={slug} me={me.ok ? me.data : null} />
-      <Filters config={config} onApply={setQuery} />
-      {/* What the filters show, as two files. */}
-      <p className="actions">
-        <a className="button" href={`/api/conferences/${slug}/submissions.csv?${query}`} download>
-          {t("manageCsv")}
-        </a>
-        <a
-          className="button secondary"
-          href={`/api/conferences/${slug}/contributors.csv?${query}`}
-          download
-        >
-          {t("manageContribCsv")}
-        </a>
-      </p>
+      {/* The conference's test proposals are a list of their own, for its chairs (spec 04). */}
+      <Filters
+        config={config}
+        testProposals={chairsConference(me.ok ? me.data : null, slug)}
+        onApply={setQuery}
+      />
+      {testOnly && <p className="notice">{t("submissionsTestNote")}</p>}
+      {/* What the filters show, as two files. Test proposals are in no export. */}
+      {!testOnly && (
+        <p className="actions">
+          <a className="button" href={`/api/conferences/${slug}/submissions.csv?${query}`} download>
+            {t("manageCsv")}
+          </a>
+          <a
+            className="button secondary"
+            href={`/api/conferences/${slug}/contributors.csv?${query}`}
+            download
+          >
+            {t("manageContribCsv")}
+          </a>
+        </p>
+      )}
       {failed ? (
         <p role="alert">{t("errorGeneric")}</p>
       ) : !listing ? (
@@ -221,6 +232,11 @@ export function SubmissionsPage() {
                   </Link>
                 </h2>
                 <p className="meta">
+                  {r.test && (
+                    <>
+                      <span className="badge test-badge">{t("testLabel")}</span>{" "}
+                    </>
+                  )}
                   {formatName(r.typeKey)} · {t(statusKey(r.status))}
                 </p>
                 <p className="meta">
@@ -270,17 +286,28 @@ export function SubmissionsPage() {
   );
 }
 
-function Filters({ config, onApply }: { config: ConferenceConfig; onApply: (q: string) => void }) {
+function Filters({
+  config,
+  testProposals,
+  onApply,
+}: {
+  config: ConferenceConfig;
+  /** Whether to offer the filter "Test proposals": to the conference's chairs. */
+  testProposals: boolean;
+  onApply: (q: string) => void;
+}) {
   const { lang, t } = useT();
   const [status, setStatus] = useState("submitted");
   const [type, setType] = useState("");
   const [q, setQ] = useState("");
+  const [test, setTest] = useState(false);
   function apply(e: FormEvent) {
     e.preventDefault();
     const p = new URLSearchParams();
     if (status) p.set("status", status);
     if (type) p.set("type", type);
     if (q.trim()) p.set("q", q.trim());
+    if (test) p.set("test", "true");
     onApply(p.toString());
   }
   return (
@@ -311,6 +338,12 @@ function Filters({ config, onApply }: { config: ConferenceConfig; onApply: (q: s
         {t("manageSearch")}
         <input type="search" value={q} onChange={(e) => setQ(e.target.value)} />
       </label>
+      {testProposals && (
+        <label className="choice">
+          <input type="checkbox" checked={test} onChange={(e) => setTest(e.target.checked)} />
+          <span>{t("submissionsTestFilter")}</span>
+        </label>
+      )}
       <button type="submit">{t("manageApply")}</button>
     </form>
   );

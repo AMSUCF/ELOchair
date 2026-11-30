@@ -116,6 +116,7 @@ describe("what the frame is told about the conferences a person manages", () => 
         submissions: false,
         reviews: false,
         manages: NOTHING,
+        acting: null,
       });
       expect((await list({ token }, app)).status, tier).toBe(401);
     }

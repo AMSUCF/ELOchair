@@ -134,6 +134,18 @@ export const authRoutes = new Hono<AppEnv>()
   })
   .post("/logout", async (c) => {
     const token = getCookie(c, SESSION_COOKIE);
+    // Signing out while acting as a test person (spec 04) signs out entirely: the session is
+    // gone, the acting with it, and the chair signs in again as themselves.
+    const viewer = c.get("viewer");
+    if (token && viewer.kind === "person" && viewer.acting) {
+      await audit(c.get("deps").db, viewer, {
+        action: "test_person.acting_ended",
+        conferenceId: viewer.acting.conferenceId,
+        targetType: "person",
+        targetId: viewer.personId,
+        details: { reason: "signed_out" },
+      });
+    }
     if (token) await endSession(c.get("deps").db, token);
     deleteCookie(c, SESSION_COOKIE, { path: "/" });
     return c.body(null, 204);
