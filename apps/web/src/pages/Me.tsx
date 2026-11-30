@@ -1,9 +1,26 @@
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ChangeEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useNavigate } from "react-router";
 import { api, type EmailChoices, type Issue, type Me, type Profile } from "../api";
 import { describedBy, ErrorSummary, FieldError, fieldId, RestoredNotice } from "../forms";
-import { LANG_NAMES, useT } from "../i18n";
+import { LANG_NAMES, type Lang, useT } from "../i18n";
 import { conferenceRoleKey } from "../labels";
+import {
+  countryCode,
+  countryName,
+  countryNames,
+  languageCode,
+  languageName,
+  languageNames,
+  startsAnotherLanguage,
+} from "../names";
 import { menuChanged, sessionChanged } from "../session";
 import { nobodySignedIn, SignInHere } from "../signIn";
 import { PageHeading } from "../ui";
@@ -12,35 +29,98 @@ import { useApi } from "../useApi";
 import { forgetUnsaved, useUnsaved } from "../useUnsaved";
 import { EmailChoicesSection } from "./EmailChoices";
 
-const TEXT_KEYS = [
+const TEXT_KEYS = ["displayName", "affiliation", "country", "pronouns", "orcid"] as const;
+const BIO_LANGS = ["en", "es", "pt"] as const;
+type TextKey = (typeof TEXT_KEYS)[number];
+/**
+ * The form's values. `country` is the country's code once what was typed names a country, and
+ * the text itself until then (names.ts); `languages` are the codes of the languages chosen.
+ */
+type ProfileFields = Record<TextKey, string> & {
+  languages: string[];
+  bios: Record<string, string>;
+};
+/** What one value of the form is: text, or the languages' codes. */
+type Value = string | string[];
+/**
+ * Every value of the form by its path, in the order of the form: the fields, and "bios.en",
+ * "bios.es", "bios.pt".
+ */
+const PATHS: readonly string[] = [
   "displayName",
   "affiliation",
   "country",
   "languages",
   "pronouns",
   "orcid",
-] as const;
-const BIO_LANGS = ["en", "es", "pt"] as const;
-type TextKey = (typeof TEXT_KEYS)[number];
-type ProfileFields = Record<TextKey, string> & { bios: Record<string, string> };
-/** Every value of the form by its path: the text fields, and "bios.en", "bios.es", "bios.pt". */
-const PATHS: readonly string[] = [...TEXT_KEYS, ...BIO_LANGS.map((l) => `bios.${l}`)];
+  ...BIO_LANGS.map((l) => `bios.${l}`),
+];
 const bioLang = (path: string) => BIO_LANGS.find((l) => path === `bios.${l}`);
+/** The most languages a profile takes (`ProfileInput` in packages/schema). */
+const MAX_LANGUAGES = 10;
+/** A language's code as the server takes it (`LanguageCode` in packages/schema). */
+const LANGUAGE_CODE = /^[a-z]{2,3}(-[A-Z]{2})?$/;
+/** Languages as the form holds them. What the browser kept is asked this before it is used. */
+const isLanguages = (v: unknown): v is string[] =>
+  Array.isArray(v) &&
+  v.length <= MAX_LANGUAGES &&
+  new Set(v).size === v.length &&
+  v.every((code) => typeof code === "string" && LANGUAGE_CODE.test(code));
+/** Is `v` a value the form can hold at `path`? */
+const fits = (path: string, v: unknown): v is Value =>
+  path === "languages" ? isLanguages(v) : typeof v === "string";
+const same = (a: Value | undefined, b: Value | undefined) =>
+  JSON.stringify(a) === JSON.stringify(b);
 /**
  * An unsaved change that was typed on a saved value which has changed since (the profile was
  * saved somewhere else in between): the person chooses between theirs and the saved one.
  */
-type Conflicts = Record<string, { mine: string; base: string }>;
+type Conflicts = Record<string, { mine: Value; base: Value }>;
 
 const fieldsOf = (p: Profile | null): ProfileFields => ({
   displayName: p?.displayName ?? "",
   affiliation: p?.affiliation ?? "",
   country: p?.country ?? "",
-  languages: (p?.languages ?? []).join(", "),
+  languages: [...new Set(p?.languages ?? [])],
   pronouns: p?.pronouns ?? "",
   orcid: p?.orcid ?? "",
   bios: { en: "", es: "", pt: "", ...(p?.bios ?? {}) },
 });
+
+/** The profile as a save sends it: trimmed, and with null for what is left empty. */
+const bodyOf = (f: ProfileFields) => ({
+  displayName: f.displayName.trim(),
+  affiliation: f.affiliation.trim() || null,
+  country: f.country || null,
+  languages: f.languages,
+  pronouns: f.pronouns.trim() || null,
+  orcid: f.orcid.trim() || null,
+  bios: Object.fromEntries(
+    Object.entries(f.bios)
+      .filter(([, v]) => v.trim())
+      .sort(([a], [b]) => (a < b ? -1 : 1)),
+  ),
+});
+
+/** Would saving `form` change anything in the saved profile `base`? */
+const differs = (base: ProfileFields, form: ProfileFields) =>
+  JSON.stringify(bodyOf(base)) !== JSON.stringify(bodyOf(form));
+
+/**
+ * `chosen` with the language of `code`: as it was when that language is in it already, and null
+ * when there is no language to add or no room for it.
+ */
+function withLanguage(chosen: string[], code: string | null): string[] | null {
+  if (!code) return null;
+  if (chosen.includes(code)) return chosen;
+  return chosen.length < MAX_LANGUAGES ? [...chosen, code] : null;
+}
+
+/** A value of the form as a person reads it: a country and languages by name. */
+function shownValue(path: string, value: Value, lang: Lang): string {
+  if (typeof value !== "string") return value.map((code) => languageName(code, lang)).join(", ");
+  return path === "country" ? countryName(value, lang) : value;
+}
 
 /** What differs from `base`, by form path ("affiliation", "bios.es"), as the browser keeps it. */
 function unsavedOf(base: ProfileFields, form: ProfileFields): UnsavedValues {
@@ -48,6 +128,7 @@ function unsavedOf(base: ProfileFields, form: ProfileFields): UnsavedValues {
   for (const k of TEXT_KEYS) {
     if (form[k] !== base[k]) out[k] = form[k];
   }
+  if (!same(form.languages, base.languages)) out.languages = form.languages;
   for (const l of BIO_LANGS) {
     if (form.bios[l] !== base.bios[l]) out[`bios.${l}`] = form.bios[l] ?? "";
   }
@@ -55,9 +136,10 @@ function unsavedOf(base: ProfileFields, form: ProfileFields): UnsavedValues {
 }
 
 /** The form's values by path, as the browser's buffer names them. */
-function valuesOf(form: ProfileFields): Record<string, string> {
-  const out: Record<string, string> = {};
+function valuesOf(form: ProfileFields): Record<string, Value> {
+  const out: Record<string, Value> = {};
   for (const k of TEXT_KEYS) out[k] = form[k];
+  out.languages = form.languages;
   for (const l of BIO_LANGS) out[`bios.${l}`] = form.bios[l] ?? "";
   return out;
 }
@@ -70,7 +152,7 @@ function reapply(fresh: ProfileFields, sent: ProfileFields, current: ProfileFiel
   const typed: UnsavedValues = {};
   const was = valuesOf(sent);
   for (const [path, value] of Object.entries(valuesOf(current))) {
-    if (value !== was[path]) typed[path] = value;
+    if (!same(value, was[path])) typed[path] = value;
   }
   return withUnsaved(fresh, typed);
 }
@@ -82,6 +164,7 @@ function withUnsaved(base: ProfileFields, values: UnsavedValues): ProfileFields 
     const v = values[k];
     if (typeof v === "string") out[k] = v;
   }
+  if (isLanguages(values.languages)) out.languages = values.languages;
   for (const l of BIO_LANGS) {
     const v = values[`bios.${l}`];
     if (typeof v === "string") out.bios[l] = v;
@@ -170,7 +253,7 @@ function ProfileForm({
   initial: Profile | null;
   onSaved: (p: Profile) => void;
 }) {
-  const { t } = useT();
+  const { lang, t } = useT();
   const { found, keep } = useUnsaved(initial?.id ?? null, "profile");
   /** The form as it was last loaded or saved. Unsaved changes are the differences from it. */
   const [base, setBase] = useState(() => fieldsOf(initial));
@@ -178,14 +261,15 @@ function ProfileForm({
    * What an earlier visit left unsaved in this browser. A profile has no versions, so each change
    * was kept with the saved value it was typed on: where that is still the saved value, the
    * change goes back into the form; where the profile was saved somewhere else since, it is a
-   * conflict, and the form shows the saved text until the person has chosen.
+   * conflict, and the form shows the saved text until the person has chosen. A value of another
+   * kind than the form holds there (text where the languages are) is left out.
    */
   const [start] = useState(() => {
     const sorted = sortUnsaved(found, valuesOf(base));
     const kept = withUnsaved(base, sorted.restore);
     const conflicts: Conflicts = {};
     for (const [path, { mine, base: typedOn }] of Object.entries(sorted.conflicts)) {
-      if (PATHS.includes(path) && typeof mine === "string" && typeof typedOn === "string") {
+      if (PATHS.includes(path) && fits(path, mine) && fits(path, typedOn)) {
         conflicts[path] = { mine, base: typedOn };
       }
     }
@@ -198,9 +282,40 @@ function ProfileForm({
   const [announced, setAnnounced] = useState(false);
   const [issues, setIssues] = useState<Issue[]>([]);
   const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  /**
+   * The country's field while it is typed in, letter for letter. The form holds what that text
+   * stands for (a code as soon as it names a country), and the field shows the country's name
+   * again once it is left.
+   */
+  const [typing, setTyping] = useState<string | null>(null);
+  /** What is typed in the languages' field and is not yet a language of the list. */
+  const [adding, setAdding] = useState("");
+  /** For a screen reader: which language was just added or removed. */
+  const [said, setSaid] = useState("");
   const statusRef = useRef<HTMLParagraphElement>(null);
-  const set = (key: TextKey, value: string) => setForm((f) => ({ ...f, [key]: value }));
+  const addRef = useRef<HTMLInputElement>(null);
+  const chosenRef = useRef<HTMLUListElement>(null);
+  /** A change the person makes. Whatever the status line said ("Profile saved.") is over. */
+  const edit = (change: (f: ProfileFields) => ProfileFields) => {
+    setForm(change);
+    setMessage("");
+  };
+  const set = (key: TextKey, value: string) => edit((f) => ({ ...f, [key]: value }));
   const unsaved = useMemo(() => unsavedOf(base, form), [base, form]);
+  /**
+   * Is there something to save? What a save would send differs from the saved profile, or text
+   * waits in the languages' field. Changes that the browser kept and put back count, and a space
+   * at the end of a line does not.
+   */
+  const changed = useMemo(() => differs(base, form), [base, form]) || adding.trim() !== "";
+  const full = form.languages.length >= MAX_LANGUAGES;
+  const countries = useMemo(() => countryNames(lang), [lang]);
+  /** The languages to suggest: those that are not chosen yet. */
+  const languages = useMemo(
+    () => languageNames(lang).filter((n) => !form.languages.includes(languageCode(n, lang) ?? "")),
+    [lang, form.languages],
+  );
   /**
    * What the browser keeps: each unsaved change with the saved value it was made on. A conflict
    * stays in it as it was found, on the value it was typed on, until the person has chosen: it
@@ -230,6 +345,8 @@ function ProfileForm({
   /** Back to the saved profile. The notice goes away: focus moves to the line that says so. */
   function discardRestored() {
     setForm(base);
+    setTyping(null);
+    setAdding("");
     setRestored(false);
     setIssues([]);
     setMessage(t("unsavedDiscarded"));
@@ -241,6 +358,7 @@ function ProfileForm({
     const mine: UnsavedValues = {};
     for (const [path, conflict] of Object.entries(conflicts)) mine[path] = conflict.mine;
     setForm((f) => withUnsaved(f, mine));
+    setTyping(null);
     setConflicts({});
     setMessage(t("profileConflictKept"));
     statusRef.current?.focus();
@@ -256,7 +374,7 @@ function ProfileForm({
   const labelOf = (path: string) => {
     const l = bioLang(path);
     if (l) return t("profileBio", { lang: LANG_NAMES[l] });
-    const labels: Record<TextKey, string> = {
+    const labels: Record<string, string> = {
       displayName: t("profileName"),
       affiliation: t("profileAffiliation"),
       country: t("profileCountry"),
@@ -264,27 +382,89 @@ function ProfileForm({
       pronouns: t("profilePronouns"),
       orcid: t("profileOrcid"),
     };
-    return labels[path as TextKey] ?? path;
+    return labels[path] ?? path;
   };
+
+  /**
+   * Add the language that `text` names to the list, and empty the field for the next one. False
+   * when `text` names no language, or the list is full: the text then stays where it is.
+   */
+  function addLanguage(text: string): boolean {
+    const code = languageCode(text, lang);
+    const chosen = withLanguage(form.languages, code);
+    if (!code || !chosen) return false;
+    edit((f) => ({ ...f, languages: chosen }));
+    setAdding("");
+    setSaid(t("profileLanguageAdded", { language: languageName(code, lang) }));
+    return true;
+  }
+
+  /**
+   * A name picked from the suggestions is added at once. So is one typed to its end, unless it
+   * is also the beginning of another ("Malay", "Malayalam"): that one waits for Enter, or for
+   * the save. A browser says that a suggestion was picked by the kind of the event, or (Chrome)
+   * by an event that has no kind; typing always has one.
+   */
+  function typeLanguage(e: ChangeEvent<HTMLInputElement>) {
+    const text = e.target.value;
+    const kind = (e.nativeEvent as InputEvent).inputType;
+    const picked = kind === undefined || kind === "insertReplacementText";
+    if ((picked || !startsAnotherLanguage(text, lang)) && addLanguage(text)) return;
+    setAdding(text);
+  }
+
+  /**
+   * Enter in the languages' field adds the language typed there, and saves nothing. With text
+   * that names no language it is Enter as in any other field: the save says what is wrong.
+   */
+  function enterLanguage(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key !== "Enter" || e.nativeEvent.isComposing || !adding.trim()) return;
+    if (addLanguage(adding)) e.preventDefault();
+  }
+
+  /**
+   * Take a language off the list. Its button goes with it, so the focus moves first: to the
+   * next language's button, or the one before, or the field when none is left. (Not always to
+   * the field: on a phone that would open the keyboard after every one removed.)
+   */
+  function removeLanguage(code: string) {
+    const buttons = [...(chosenRef.current?.querySelectorAll("button") ?? [])];
+    const at = form.languages.indexOf(code);
+    (buttons[at + 1] ?? buttons[at - 1] ?? addRef.current)?.focus();
+    edit((f) => ({ ...f, languages: f.languages.filter((c) => c !== code) }));
+    setSaid(t("profileLanguageRemoved", { language: languageName(code, lang) }));
+  }
 
   async function save(e: FormEvent) {
     e.preventDefault();
-    const sent = form;
-    const res = await api<Profile>("/api/me/profile", {
-      method: "PUT",
-      body: {
-        displayName: form.displayName.trim(),
-        affiliation: form.affiliation.trim() || null,
-        country: form.country.trim().toUpperCase() || null,
-        languages: form.languages
-          .split(/[,\s]+/)
-          .map((x) => x.trim())
-          .filter(Boolean),
-        pronouns: form.pronouns.trim() || null,
-        orcid: form.orcid.trim() || null,
-        bios: Object.fromEntries(Object.entries(form.bios).filter(([, v]) => v.trim())),
-      },
-    });
+    // Nothing to save, or a save is on its way: nothing is sent. Enter in a field comes here too.
+    if (busy || !changed) return;
+    const problems: Issue[] = [];
+    // A country is sent as its code. Text that names none is not sent; a code that was saved
+    // before the field had its list, and has no name here, stays as long as it is not changed.
+    if (form.country && form.country !== base.country && !countryCode(form.country, lang)) {
+      problems.push({ path: "country", code: "choose_country" });
+    }
+    // Text still waiting in the languages' field: a language's name is taken as chosen, and
+    // anything else is said, never dropped in silence.
+    const chosen = adding.trim()
+      ? withLanguage(form.languages, languageCode(adding, lang))
+      : form.languages;
+    if (!chosen) problems.push({ path: "languages", code: "choose_language" });
+    if (!chosen || problems.length > 0) {
+      setIssues(problems);
+      setMessage("");
+      return;
+    }
+    const sent = { ...form, languages: chosen };
+    setForm(sent);
+    setAdding("");
+    setIssues([]);
+    // The text that waited named a language that was chosen already: nothing has changed.
+    if (!differs(base, sent)) return;
+    setBusy(true);
+    const res = await api<Profile>("/api/me/profile", { method: "PUT", body: bodyOf(sent) });
+    setBusy(false);
     if (res.ok) {
       if (res.data) onSaved(res.data);
       // The saved profile is what the server answers with, not what was typed: an unsaved change
@@ -293,8 +473,8 @@ function ProfileForm({
       setBase(fresh);
       // Anything typed while the save was on its way stays as an unsaved change.
       setForm((current) => reapply(fresh, sent, current));
+      setTyping(null);
       setRestored(false);
-      setIssues([]);
       setMessage(t("profileSaved"));
       // The frame shows the name: it asks for it again.
       menuChanged();
@@ -306,7 +486,7 @@ function ProfileForm({
   }
 
   const field = (
-    key: "displayName" | "affiliation" | "country" | "languages" | "pronouns" | "orcid",
+    key: "displayName" | "affiliation" | "pronouns" | "orcid",
     label: string,
     extra: Record<string, string> = {},
   ) => (
@@ -339,8 +519,74 @@ function ProfileForm({
       <ErrorSummary issues={issues} title={t("editErrors")} />
       {field("displayName", t("profileName"), { autoComplete: "name" })}
       {field("affiliation", t("profileAffiliation"), { autoComplete: "organization" })}
-      {field("country", t("profileCountry"), { maxLength: "2", autoComplete: "country" })}
-      {field("languages", t("profileLanguages"))}
+      {/* The browser's own field with suggestions: the names are offered as the person types,
+          and one that is typed to its end counts as much as one that is picked. */}
+      <label htmlFor={fieldId("country")}>{t("profileCountry")}</label>
+      <input
+        id={fieldId("country")}
+        list="country-names"
+        autoComplete="country-name"
+        value={typing ?? countryName(form.country, lang)}
+        onChange={(e) => {
+          const text = e.target.value;
+          setTyping(text);
+          set("country", countryCode(text, lang) ?? text.trim());
+        }}
+        onBlur={() => setTyping(null)}
+        aria-describedby={describedBy("country", issues, "country-help")}
+      />
+      <datalist id="country-names">
+        {countries.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+      <p id="country-help" className="meta">
+        {t("profileCountryHelp")}
+      </p>
+      <FieldError path="country" issues={issues} />
+      <label htmlFor={fieldId("languages")}>{t("profileLanguages")}</label>
+      {/* At the limit the field takes no more, and the line under it says why. It is read-only
+          and not disabled, so that it keeps the focus it may have. */}
+      <input
+        id={fieldId("languages")}
+        ref={addRef}
+        list="language-names"
+        autoComplete="off"
+        value={adding}
+        readOnly={full}
+        onChange={typeLanguage}
+        onKeyDown={enterLanguage}
+        aria-describedby={describedBy("languages", issues, "languages-help")}
+      />
+      <datalist id="language-names">
+        {languages.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+      <p id="languages-help" className="meta">
+        {t(full ? "profileLanguagesFull" : "profileLanguagesHelp", { max: MAX_LANGUAGES })}
+      </p>
+      <FieldError path="languages" issues={issues} />
+      {form.languages.length > 0 && (
+        <ul className="chosen" aria-label={t("profileLanguagesChosen")} ref={chosenRef}>
+          {form.languages.map((code) => (
+            <li key={code}>
+              <span>{languageName(code, lang)}</span>
+              <button
+                type="button"
+                className="secondary"
+                aria-label={t("profileLanguageRemove", { language: languageName(code, lang) })}
+                onClick={() => removeLanguage(code)}
+              >
+                {t("profileRemove")}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="visually-hidden" role="status">
+        {said}
+      </p>
       {field("pronouns", t("profilePronouns"))}
       {field("orcid", t("profileOrcid"))}
       {BIO_LANGS.map((l) => (
@@ -351,7 +597,7 @@ function ProfileForm({
             lang={l}
             rows={4}
             value={form.bios[l] ?? ""}
-            onChange={(e) => setForm((f) => ({ ...f, bios: { ...f.bios, [l]: e.target.value } }))}
+            onChange={(e) => edit((f) => ({ ...f, bios: { ...f.bios, [l]: e.target.value } }))}
             aria-describedby="bio-help"
           />
         </div>
@@ -359,7 +605,20 @@ function ProfileForm({
       <p id="bio-help" className="meta">
         {t("profileBioHelp")}
       </p>
-      <button type="submit">{t("profileSave")}</button>
+      {/* With nothing to save the button stays where it is, so that the page does not jump, and
+          the line under it says why it does nothing. It is aria-disabled and not disabled: it
+          keeps its place in the tab order, where a screen reader reads that line with it, and
+          it keeps the focus after a save. */}
+      <button
+        type="submit"
+        aria-disabled={busy || !changed ? "true" : undefined}
+        aria-describedby="profile-save-state"
+      >
+        {t("profileSave")}
+      </button>
+      <p id="profile-save-state" className="meta">
+        {t(busy ? "profileSaving" : changed ? "editUnsaved" : "profileNoChanges")}
+      </p>
       <p className="status-line" role="status" tabIndex={-1} ref={statusRef}>
         {message}
       </p>
@@ -384,8 +643,9 @@ function ConflictNotice({
   onKeepMine: () => void;
   onKeepSaved: () => void;
 }) {
-  const { t } = useT();
+  const { lang, t } = useT();
   const paths = PATHS.filter((path) => conflicts[path]);
+  const mine = (path: string) => shownValue(path, conflicts[path]?.mine ?? "", lang);
   return (
     <div className="restored" aria-live="polite">
       {paths.length > 0 && (
@@ -395,8 +655,8 @@ function ConflictNotice({
             {paths.map((path) => (
               <li key={path}>
                 <strong>{labelOf(path)}:</strong>{" "}
-                {conflicts[path]?.mine ? (
-                  <span lang={bioLang(path)}>{conflicts[path]?.mine}</span>
+                {mine(path) ? (
+                  <span lang={bioLang(path)}>{mine(path)}</span>
                 ) : (
                   t("profileConflictEmpty")
                 )}

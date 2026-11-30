@@ -114,6 +114,18 @@ The goal is to open a call for proposals that people can submit to from a phone,
 ### 1.6 Profiles
 - `PUT /api/me/profile` takes a strict object: `displayName` (required to submit, 1–200 characters, one line), `affiliation`, `country`, `languages`, `pronouns`, `orcid` (shown as self-declared), and `bios` (per language).
   - Any other key, including `email` or `id`, gets 400. Changing your email is not possible in this phase.
+  - `country` is a two-letter code or null, and `languages` at most ten language codes. The form on "Your account" sends codes and never asks a person for one:
+- **Country, by name.** One text field with the browser's own suggestions (`<input list>`): every country's name in the language of the page. The names are the browser's (`Intl.DisplayNames`); the codes are ISO 3166-1's, a list in `apps/web/src/names.ts`.
+  - A name typed to its end counts as one that was picked, with or without its capitals and accents, and in any of the app's three languages. What is saved is the code, and a saved code is shown as its name.
+  - Text that names no country is not sent: the page says to choose a country from the list, in the error summary and under the field. Empty is allowed.
+  - A code typed in capitals (`CO`) is that country, because the field used to ask for it. A code that was saved before the list existed and is not in it is shown as it is, and stays until the person changes it.
+- **Languages, one at a time.** One text field with suggestions (the names of ISO 639-1's languages, from the same file) adds a language to a list under it, and each language in the list has a button that removes it ("Remove Spanish").
+  - A name picked from the suggestions is added at once. So is one typed to its end, unless it is also the beginning of another ("Malay", "Malayalam"): that one waits for Enter, which adds it and saves nothing, or for the save.
+  - At ten the field takes no more, and the line under it says so. Text left in the field that names no language is said at the save, not dropped.
+  - A saved code that is not in the list (`pt-BR`, a three-letter code) is shown as the code and can be removed. The languages stay in the order they were chosen in.
+- **"Save profile" is there to press only when there is something to save**: what the form would send, trimmed as a save trims it, differs from the saved profile. Changes that the browser kept and put back (`apps/web/src/unsaved.ts`) count; a country and languages are kept there as codes.
+  - With nothing to save the button stays in its place, so that the page does not jump, and is marked as unavailable (`aria-disabled`: it keeps its place in the tab order and the focus after a save). The line under it says that there are no changes to save, and is the button's description for a screen reader. Pressing it, or Enter in a field, sends nothing.
+  - While a save is on its way the button sends nothing either, and the line says so. After a save the status line says that the profile was saved, until the next change.
 - Bios are stored per language (`bios: { en, es, … }`) and kept on the person, never on the submission.
   - The configuration says whether a bio is requested and how long it may be (`rules.bio`).
   - A missing requested bio, and a bio longer than `rules.bio.maxWords` in any language (`longBios`), are warnings, not blocks.
