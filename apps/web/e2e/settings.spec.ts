@@ -462,9 +462,17 @@ test.describe("conference settings", () => {
       expect((await chair.request.get("/api/_test/notifications/run")).ok()).toBe(true);
     /*
      * While the bar shows it covers the top of the page, so nothing that takes focus may land
-     * under it (WCAG 2.2, 2.4.11 Focus Not Obscured): what the browser scrolls into view for
-     * the keyboard, and what the app focuses itself, stops below the bar's lower edge.
+     * under it (WCAG 2.2, 2.4.11 Focus Not Obscured): the top of whatever has focus is at or
+     * below the bar's lower edge, whether the keyboard moved there or the app focused it.
+     * Checked at a narrow phone, at this suite's own size and at a short landscape window:
+     * the rule does not depend on a size, and where it once failed was a narrow one (the
+     * browser brings a text field's first line clear of the bar, not the field's top edge).
      */
+    const BAR_SIZES = [
+      { width: 360, height: 740 },
+      { width: 390, height: 844 },
+      { width: 740, height: 360 },
+    ];
     const clearOfBar = async (what: string) => {
       const at = await chair.evaluate(() => {
         const bar = document.querySelector(".acting-bar");
@@ -482,7 +490,7 @@ test.describe("conference settings", () => {
       expect(at.barBottom, `${what}: the bar is shown`).toBeGreaterThan(40);
       if (at.inBar) return true;
       expect(at.top, `${what}: ${at.name} is under the bar`).toBeGreaterThanOrEqual(
-        at.barBottom - 0.5,
+        at.barBottom - 0.01,
       );
       return false;
     };
@@ -606,16 +614,21 @@ test.describe("conference settings", () => {
     const proposal = new URL(chair.url()).pathname;
     // Nothing that takes focus is under the bar: the list of problems after a refused submit,
     // which the app focuses itself, and every control on the way back up with Shift+Tab.
-    await chair.setViewportSize({ width: 390, height: 844 });
     await expect(chair.getByRole("checkbox", { name: /^I accept:/ }).first()).toBeVisible();
     for (const box of await chair.getByRole("checkbox", { name: /^I accept:/ }).all()) {
       await box.check();
     }
-    // Nothing is filled in yet: the submit is refused, and the list of problems takes focus.
-    await chair.getByRole("button", { name: "Submit proposal" }).click();
-    await expect(chair.locator(".error-summary")).toBeFocused();
-    await clearOfBar("the proposal's form: the list of problems");
-    expect(await backUpThePage("the proposal's form")).toBeGreaterThan(5);
+    for (const size of BAR_SIZES) {
+      const form = `the proposal's form at ${size.width} x ${size.height}`;
+      await chair.setViewportSize(size);
+      // Nothing is filled in yet: the submit is refused, and the list of problems takes focus.
+      await chair.getByRole("button", { name: "Submit proposal" }).focus();
+      await chair.getByRole("button", { name: "Submit proposal" }).click();
+      await expect(chair.locator(".error-summary")).toBeFocused();
+      await clearOfBar(`${form}: the list of problems`);
+      expect(await backUpThePage(form)).toBeGreaterThan(5);
+    }
+    await chair.setViewportSize({ width: 390, height: 844 });
     await chair.getByLabel("Title").fill(TITLE);
     await chair.getByLabel("Abstract", { exact: false }).first().fill(words(260));
     await chair.getByRole("button", { name: "Save draft" }).click();
@@ -774,11 +787,16 @@ test.describe("conference settings", () => {
     const comments = review.getByLabel("Comments for the authors");
     // Here too nothing that takes focus is under the bar: the list of what a review still
     // needs, after a refused send, and every control on the way back up the page.
+    for (const size of BAR_SIZES) {
+      const form = `the review form at ${size.width} x ${size.height}`;
+      await chair.setViewportSize(size);
+      await review.getByRole("button", { name: "Send review" }).focus();
+      await review.getByRole("button", { name: "Send review" }).click();
+      await expect(review.getByRole("alert")).toBeFocused();
+      await clearOfBar(`${form}: the list of problems`);
+      expect(await backUpThePage(form)).toBeGreaterThan(5);
+    }
     await chair.setViewportSize({ width: 390, height: 844 });
-    await review.getByRole("button", { name: "Send review" }).click();
-    await expect(review.getByRole("alert")).toBeFocused();
-    await clearOfBar("the review form: the list of problems");
-    expect(await backUpThePage("the review form")).toBeGreaterThan(5);
     await comments.fill(words(3));
     await review.getByRole("button", { name: "Save draft" }).click();
     await expect(said).toHaveText(/^Draft saved\./);
