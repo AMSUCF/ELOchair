@@ -17,6 +17,7 @@ import { Ask, StatusLine, useSaid } from "../asking";
 import { sampleValues } from "../emailPreview";
 import { LANG_NAMES, useT } from "../i18n";
 import { phaseKey } from "../labels";
+import { ManageMenu } from "../manage";
 import { nobodySignedIn, SignInHere } from "../signIn";
 import { Localized, PageHeading, useHashTarget } from "../ui";
 import { useApi } from "../useApi";
@@ -122,6 +123,7 @@ export function DecisionsPage() {
       <p className="meta">
         <Localized text={config.title} fallback={config.defaultLanguage} />
       </p>
+      <ManageMenu slug={slug} me={me.ok ? me.data : null} />
       <p>{t("decisionsIntro")}</p>
       {!data.canRecord && <p className="notice">{t("decisionsNotYet")}</p>}
       {data.excluded > 0 && (
@@ -131,11 +133,6 @@ export function DecisionsPage() {
             : t("decisionsExcludedMany", { n: data.excluded })}
         </p>
       )}
-      <p>
-        <Link className="block-link" to={`/${lang}/c/${slug}/manage`}>
-          {t("settingsBackToManage")}
-        </Link>
-      </p>
       <SendDecisions
         slug={slug}
         phase={conf.data.phase}

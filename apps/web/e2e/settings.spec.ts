@@ -90,8 +90,9 @@ async function signIn(page: Page, request: APIRequestContext, email: string) {
 
 /**
  * Sign in on a chairs' page itself, with the code from the email (spec 02, §1.11): signed out,
- * "Manage submissions" has the sign-in form on it, and once the code is typed it shows the
- * conference's submissions, without a reload and without going anywhere.
+ * "Manage conference" has the sign-in form on it, and once the code is typed it shows where
+ * the conference stands, without a reload and without going anywhere. (The page was called
+ * "Manage submissions" and held the list of them too, before spec 03, §1.9.)
  *
  * It takes the place of the sign-in on the sign-in page that this file made anyway: the server
  * rations them, and the suite is close to the limit.
@@ -99,14 +100,18 @@ async function signIn(page: Page, request: APIRequestContext, email: string) {
 async function signInOnManage(page: Page, request: APIRequestContext, email: string) {
   const here = "/en/c/sandbox/manage";
   await page.goto(here);
-  const heading = page.getByRole("heading", { level: 1, name: "Manage submissions" });
+  const heading = page.getByRole("heading", { level: 1, name: "Manage conference" });
   await expect(heading).toBeVisible();
   // Nobody is signed in: the page asks for that, and does not say "You do not chair".
   await expect(
     page.getByText("Sign in to open this page. It is for the chairs of this conference."),
   ).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Download proposals (CSV)" })).toHaveCount(0);
+  await expect(page.getByText(/^Proposals received: \d+$/)).toHaveCount(0);
+  await expect(page.getByRole("navigation", { name: "Conference management" })).toHaveCount(0);
+  await expect(
+    page.locator(".site-header").getByRole("link", { name: "Manage conference" }),
+  ).toHaveCount(0);
   await expectAccessibleInBothThemes(page);
   await expectNoHorizontalScroll(page);
 
@@ -126,11 +131,15 @@ async function signInOnManage(page: Page, request: APIRequestContext, email: str
 
   // Signed in, on the same page, which now shows what a chair comes for. Its heading takes
   // the focus, as after a navigation.
-  await expect(page.getByRole("link", { name: "Download proposals (CSV)" })).toBeVisible();
+  await expect(page.getByText(/^Proposals received: \d+$/)).toBeVisible();
   await expect(page).toHaveURL(here);
   await expect(heading).toBeFocused();
   await expect(page.getByLabel("Email address")).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Conference settings" })).toBeVisible();
+  await expect(
+    page
+      .getByRole("navigation", { name: "Conference management" })
+      .getByRole("link", { name: "Settings" }),
+  ).toBeVisible();
 }
 
 /** What the app keeps unsaved in this browser (apps/web/src/unsaved.ts), by storage key. */
@@ -245,7 +254,12 @@ async function shownFormat(page: Page) {
 
 async function openSettings(page: Page) {
   await page.goto(`/en/c/${CALL}/manage`);
-  await page.getByRole("link", { name: "Conference settings" }).click();
+  // By the menu of the conference's management pages (it was a button, "Conference
+  // settings", on "Manage submissions").
+  await page
+    .getByRole("navigation", { name: "Conference management" })
+    .getByRole("link", { name: "Settings" })
+    .click();
   await expect(page).toHaveURL(new RegExp(`/en/c/${CALL}/settings$`));
   // A new page: its heading takes focus.
   await expect(page.getByRole("heading", { level: 1, name: "Conference settings" })).toBeFocused();
@@ -280,6 +294,154 @@ test.describe("conference settings", () => {
     await signInOnManage(chair, request, "chair@example.org");
   });
   test.afterAll(() => chair.context().close());
+
+  /*
+   * "Manage conference" (spec 03, §1.9): the entry in the header, the list of the conferences
+   * a person manages, and the one menu across a conference's management pages. Here because
+   * this file has a chair signed in, who manages several conferences, submits and reviews:
+   * nobody signs in for it. A track chair's menu is in smoke.spec.ts, which has one signed in.
+   */
+  test("the header leads a chair to the conferences they manage, and one menu goes across a conference's management pages", async () => {
+    const header = chair.locator(".site-header");
+    const entry = header.getByRole("link", { name: "Manage conference" });
+    const menu = chair.getByRole("navigation", { name: "Conference management" });
+    const current = menu.locator('[aria-current="page"]');
+    /** Where each of some links is, in the order of the page: how the keyboard reaches them. */
+    const places = (links: Locator) =>
+      links.evaluateAll((all) =>
+        all.map((a) => {
+          const box = a.getBoundingClientRect();
+          return { top: box.top, bottom: box.bottom, left: box.left, right: box.right };
+        }),
+      );
+    /** Each is to the right of the one before on its row, or on a row below: as it is read. */
+    const asSeen = (found: Awaited<ReturnType<typeof places>>) =>
+      found.every((at, i) => {
+        const before = found[i - 1];
+        if (!before) return true;
+        const sameRow = at.top < before.bottom && at.bottom > before.top;
+        return sameRow ? at.left >= before.right - 1 : at.top >= before.bottom - 1;
+      });
+
+    // The chair of this file has proposals, reviews and conferences to manage: the header has
+    // all three entries, in that order, each tall enough to tap, in the order they are seen.
+    await chair.goto("/en/c/sandbox/manage");
+    await expect(
+      header.getByRole("navigation", { name: "Main menu" }).getByRole("link"),
+    ).toHaveText(["My submissions", "My reviews", "Manage conference"]);
+    for (const width of [390, 360]) {
+      await chair.setViewportSize({ width, height: 844 });
+      for (const link of await header.getByRole("link").all()) await expectTouchTarget(link);
+      expect(asSeen(await places(header.getByRole("link")))).toBe(true);
+      await expectNoHorizontalScroll(chair);
+    }
+    await chair.setViewportSize({ width: 390, height: 844 });
+
+    // They manage more than one conference, so the entry leads to the list of them: each with
+    // its name, its phase in words, and the way to its "Manage conference". As the server
+    // lists them, which is newest first.
+    const told = (await (await chair.request.get("/api/me/menu")).json()) as {
+      manages: { count: number; open: string | null };
+    };
+    expect(told.manages.count).toBeGreaterThan(1);
+    expect(told.manages.open).toBeNull();
+    const mine = (
+      (await (await chair.request.get("/api/me/conferences")).json()) as {
+        conferences: { slug: string; title: Record<string, string>; phase: string }[];
+      }
+    ).conferences;
+    expect(mine).toHaveLength(told.manages.count);
+    expect(mine.map((k) => k.slug)).toEqual(
+      expect.arrayContaining([CALL, "sandbox", "decisions-room"]),
+    );
+    await expect(entry).toHaveAttribute("href", "/en/manage");
+    await entry.click();
+    await expect(chair).toHaveURL(/\/en\/manage$/);
+    await expect(
+      chair.getByRole("heading", { level: 1, name: "Conferences you manage" }),
+    ).toBeFocused();
+    await expect(entry).toHaveAttribute("aria-current", "page");
+    const cards = chair.locator("ul.cards > li");
+    await expect(cards.getByRole("link")).toHaveText(mine.map((k) => k.title.en ?? ""));
+    expect(
+      await cards.getByRole("link").evaluateAll((all) => all.map((a) => a.getAttribute("href"))),
+    ).toEqual(mine.map((k) => `/en/c/${k.slug}/manage`));
+    const open = cards.filter({ has: chair.locator(`a[href="/en/c/${CALL}/manage"]`) });
+    await expect(open).toContainText("Call for proposals open");
+    await expectTouchTarget(open.getByRole("link"));
+    await expectAccessibleInBothThemes(chair);
+    await expectNoHorizontalScroll(chair);
+
+    // One of them, opened from the list: "Manage conference", at the address it always had.
+    // It is the overview: the conference's name, its phase with the way to move it, and the
+    // figures. The list of proposals is not on it.
+    await open.getByRole("link").click();
+    await expect(chair).toHaveURL(new RegExp(`/en/c/${CALL}/manage$`));
+    await expect(chair.getByRole("heading", { level: 1, name: "Manage conference" })).toBeFocused();
+    const phase = chair.getByRole("region", { name: "Conference phase" });
+    await expect(
+      phase.getByText("The conference is in the phase “Call for proposals open”."),
+    ).toBeVisible();
+    await expect(phase.getByRole("button", { name: "Move to “In review”" })).toBeVisible();
+    await expect(chair.getByText(/^Proposals received: \d+$/)).toBeVisible();
+    await expect(chair.getByText(/^Showing \d+ of \d+/)).toHaveCount(0);
+    await expect(chair.locator("ul.cards")).toHaveCount(0);
+    await expect(chair.getByRole("link", { name: /^Download/ })).toHaveCount(0);
+    // The header's entry is for the list, which is not this page.
+    await expect(entry).not.toHaveAttribute("aria-current", "page");
+
+    // The menu, under the conference's name: six pages and, for someone who manages more
+    // than one conference, the way to the list. In the order they are seen, each tall enough.
+    const PAGES = [
+      ["Manage conference", "manage", "Manage conference"],
+      ["Submissions", "submissions", "Submissions"],
+      ["Assignments", "assignments", "Assignments"],
+      ["Decisions", "decisions", "Decisions"],
+      ["People", "people", "People"],
+      ["Settings", "settings", "Conference settings"],
+    ] as const;
+    await expect(menu.getByRole("link")).toHaveText([
+      ...PAGES.map((p) => p[0]),
+      "Your conferences",
+    ]);
+    await expect(menu.getByRole("list")).toHaveCount(1);
+    for (const width of [390, 360]) {
+      await chair.setViewportSize({ width, height: 844 });
+      for (const link of await menu.getByRole("link").all()) await expectTouchTarget(link);
+      expect(asSeen(await places(menu.getByRole("link")))).toBe(true);
+      await expectNoHorizontalScroll(chair);
+    }
+    await chair.setViewportSize({ width: 390, height: 844 });
+    await expectAccessibleInBothThemes(chair);
+
+    // It goes across the conference's management pages: each has it, with that page marked
+    // and no other; and none has a link "back to the submissions" any more.
+    for (const [item, at, heading] of PAGES) {
+      await menu.getByRole("link", { name: item, exact: true }).click();
+      await expect(chair, item).toHaveURL(new RegExp(`/en/c/${CALL}/${at}$`));
+      await expect(chair.getByRole("heading", { level: 1, name: heading }), item).toBeFocused();
+      await expect(current, item).toHaveText([item]);
+      await expect(menu.getByRole("link"), item).toHaveCount(PAGES.length + 1);
+      await expect(chair.getByRole("link", { name: "Back to the submissions" })).toHaveCount(0);
+      await expectNoHorizontalScroll(chair);
+    }
+    // "Submissions" is the list, with its filters and its two exports, and no figures.
+    await menu.getByRole("link", { name: "Submissions", exact: true }).click();
+    await expect(chair.getByRole("heading", { level: 1, name: "Submissions" })).toBeFocused();
+    await expect(chair.getByText(/^Showing \d+ of \d+/)).toBeVisible();
+    await expect(chair.getByRole("form", { name: "Filters" })).toBeVisible();
+    await expect(chair.getByRole("link", { name: "Download proposals (CSV)" })).toBeVisible();
+    await expect(chair.getByRole("link", { name: "Download people (CSV)" })).toBeVisible();
+    await expect(chair.getByText(/^Proposals received: \d+$/)).toHaveCount(0);
+    await expect(chair.getByRole("region", { name: "Conference phase" })).toHaveCount(0);
+    await expectAccessibleInBothThemes(chair);
+    // And back to the list of conferences, from the menu.
+    await menu.getByRole("link", { name: "Your conferences" }).click();
+    await expect(chair).toHaveURL(/\/en\/manage$/);
+    await expect(
+      chair.getByRole("heading", { level: 1, name: "Conferences you manage" }),
+    ).toBeFocused();
+  });
 
   test("a chair changes a word limit and a deadline, reviews them and saves", async () => {
     test.slow();
@@ -943,7 +1105,8 @@ test.describe("conference settings", () => {
     await expect(chair.locator(".invitation-text .echo")).toHaveText(added);
     const actions = chair.locator(".invitation-lead .actions");
     await expect(actions.getByRole("link", { name: "Start a proposal" })).toBeVisible();
-    await expectTouchTarget(actions.getByRole("link", { name: "Manage submissions" }));
+    // (The button read "Manage submissions" before spec 03, §1.9.)
+    await expectTouchTarget(actions.getByRole("link", { name: "Manage conference" }));
     // Above its formats that page has the sentence about them: in English, and in Spanish as
     // its echo; and the other way round in Spanish.
     await expect(chair.locator(".formats-intro")).toContainText(introEnglish);
@@ -992,7 +1155,7 @@ test.describe("conference settings", () => {
     // An address that names no format of the call chooses none, and the page asks for one.
     // (It used to begin with the first.)
     await chair.goto(`/en/c/${CALL}/submit?format=no_such_format`);
-    await expect(chair.getByText("Choose a format for your proposal.")).toBeVisible();
+    await expect(chair.getByRole("heading", { level: 1, name: "Choose a format" })).toBeVisible();
     await expect(formatList.getByRole("button")).toHaveCount(types.length);
     await expect(formatList.locator('[aria-current="true"]')).toHaveCount(0);
     await expect(chair.getByRole("button", { name: /^Start: / })).toHaveCount(0);
@@ -3544,7 +3707,7 @@ test.describe("conference settings", () => {
     ]);
     expect(waitingBefore).toMatchObject({ canSend: true, accepted: 1, waitlisted: 0, rejected: 0 });
 
-    // From "Manage submissions" to the Decisions page.
+    // From "Manage conference" to the Decisions page, by the menu.
     await chair.goto(`/en/c/${ROOM}/manage`);
     const link = chair.getByRole("link", { name: "Decisions", exact: true });
     await expectTouchTarget(link);
@@ -3554,7 +3717,7 @@ test.describe("conference settings", () => {
     await expect(chair.getByRole("heading", { level: 1, name: "Decisions" })).toBeFocused();
     await expect(
       chair.getByText(
-        "Every proposal that still awaits a decision, under the committee that reviews it. Those with no decision yet come first. To record a decision, open the proposal: its reviews are on the same page. Recording tells nobody. A proposal that was told “accepted” or “not accepted” is no longer listed here: find it on “Manage submissions”, by its status.",
+        "Every proposal that still awaits a decision, under the committee that reviews it. Those with no decision yet come first. To record a decision, open the proposal: its reviews are on the same page. Recording tells nobody. A proposal that was told “accepted” or “not accepted” is no longer listed here: find it on “Submissions”, by its status.",
       ),
     ).toBeVisible();
     // The chair's own talk is not listed, and the page says that one is not.

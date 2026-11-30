@@ -4,11 +4,10 @@ import type { submissionEn } from "./submission.en";
 export const submissionEs: Record<keyof typeof submissionEn, string> = {
   navMySubmissions: "Mis envíos",
   confSubmitCta: "Enviar una propuesta",
-  confManageLink: "Gestionar envíos",
 
   startTitle: "Empezar una propuesta",
   startIntro: "Puedes guardar un borrador y volver hasta el cierre.",
-  startChooseFormat: "Elige un formato para tu propuesta.",
+  startChooseHeading: "Elige un formato",
   startChangeFormat: "Elegir otro formato",
   startFormatCurrent: "Elegido",
   startSignInFirst: "Entra para empezar una propuesta.",
@@ -235,7 +234,14 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   invClosed: "La convocatoria cerró. Aún puedes rechazar.",
   invInvalid: "Este enlace de invitación caducó o ya se usó.",
 
-  manageTitle: "Gestionar envíos",
+  manageTitle: "Gestionar el congreso",
+  manageMenuLabel: "Gestión del congreso",
+  manageAllConferences: "Tus congresos",
+  managedTitle: "Congresos que gestionas",
+  managedNone: "No gestionas ningún congreso.",
+  managedNeedSignIn: "Entra para ver los congresos que gestionas.",
+  submissionsTitle: "Envíos",
+  backToSubmissions: "Volver a los envíos",
   manageNoAccess: "No coordinas este congreso.",
   manageCsv: "Descargar propuestas (CSV)",
   manageContribCsv: "Descargar personas (CSV)",

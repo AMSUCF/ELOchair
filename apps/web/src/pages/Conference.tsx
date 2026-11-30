@@ -294,18 +294,18 @@ function useChairs(slug: string): boolean {
   );
 }
 
-/** "Manage submissions", for the conference's chairs: beside the invitation's main action. */
+/** "Manage conference", for whoever manages it: beside the invitation's main action. */
 function ManageLink({ slug }: { slug: string }) {
   const { lang, t } = useT();
   if (!useChairs(slug)) return null;
   return (
     <Link className="button secondary" to={`/${lang}/c/${slug}/manage`}>
-      {t("confManageLink")}
+      {t("manageTitle")}
     </Link>
   );
 }
 
-/** "Submit a proposal" while the call is open; "Manage submissions" for the conference's chairs. */
+/** "Submit a proposal" while the call is open; "Manage conference" for whoever manages it. */
 function CallActions({ slug, open }: { slug: string; open: boolean }) {
   const { lang, t } = useT();
   const chairs = useChairs(slug);
@@ -319,7 +319,7 @@ function CallActions({ slug, open }: { slug: string; open: boolean }) {
       )}
       {chairs && (
         <Link className="button secondary" to={`/${lang}/c/${slug}/manage`}>
-          {t("confManageLink")}
+          {t("manageTitle")}
         </Link>
       )}
     </div>

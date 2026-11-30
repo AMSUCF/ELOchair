@@ -63,7 +63,7 @@ export const decisionsEn = {
   decisionsTitle: "Decisions",
   decisionsNoAccess: "Only the chairs of this conference can see its decisions.",
   decisionsIntro:
-    "Every proposal that still awaits a decision, under the committee that reviews it. Those with no decision yet come first. To record a decision, open the proposal: its reviews are on the same page. Recording tells nobody. A proposal that was told “accepted” or “not accepted” is no longer listed here: find it on “Manage submissions”, by its status.",
+    "Every proposal that still awaits a decision, under the committee that reviews it. Those with no decision yet come first. To record a decision, open the proposal: its reviews are on the same page. Recording tells nobody. A proposal that was told “accepted” or “not accepted” is no longer listed here: find it on “Submissions”, by its status.",
   decisionsNotYet: "No decision can be recorded yet: the conference is not in review.",
   decisionsExcludedOne: "1 proposal is not listed: it is your own, or you have a conflict with it.",
   decisionsExcludedMany:

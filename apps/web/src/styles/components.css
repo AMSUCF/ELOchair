@@ -433,3 +433,51 @@ summary {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/*
+ * The menu of a conference's management pages, under the conference's name (ManageMenu): a
+ * row of links over a line, which goes on to another row where they do not fit, so that every
+ * page is in sight and nothing scrolls sideways. The page that is open has a bar of the accent
+ * under it and heavier type, and says so to a screen reader (aria-current). The link to the
+ * list of conferences, for someone who manages more than one, stands apart at the end.
+ */
+.manage-menu {
+  margin: 8px 0 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.manage-menu ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+}
+
+.manage-link {
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--touch);
+  min-height: var(--touch);
+  color: var(--text);
+  font-size: 0.9375rem;
+  text-decoration: none;
+}
+
+.manage-link:hover {
+  color: var(--accent);
+}
+
+.manage-link[aria-current="page"] {
+  font-weight: 600;
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+
+.manage-menu-all {
+  margin-left: auto;
+}
+
+.manage-menu-all .manage-link {
+  color: var(--muted);
+}

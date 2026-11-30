@@ -644,6 +644,7 @@ test("a workshop says how many people it is for, within the call's 15 to 30", as
       (r) =>
         r.json() as Promise<{
           config: {
+            title: Record<string, string>;
             submissionTypes: {
               key: string;
               name: Record<string, string>;
@@ -658,10 +659,23 @@ test("a workshop says how many people it is for, within the call's 15 to 30", as
   // choose a format to read what it is. (Changed twice on the owner's word: the page used to
   // say only what the chosen format is, and then to keep every format on the page after one
   // was chosen.) The one the call takes by email is not offered.
-  const formats = (await told).config.submissionTypes;
+  const { title, submissionTypes: formats } = (await told).config;
   expect(formats.length).toBeGreaterThan(1);
   const list = page.getByRole("list", { name: "Format" });
-  await expect(page.getByText("Choose a format for your proposal.")).toBeVisible();
+  // The top of the page is two short lines, and the list follows them at once. (Changed on the
+  // owner's word: it was the heading "Start a proposal", the conference on a line of its own,
+  // and then the sentence "Choose a format for your proposal.", which left four of the seven
+  // formats on a tablet's first screen.) The heading is the question itself, and takes the
+  // focus as a page's heading does; a small line above it says which conference this is and
+  // where the person is; and the browser tab is still named "Start a proposal".
+  const heading = page.getByRole("heading", { level: 1 });
+  await expect(heading).toHaveText("Choose a format");
+  await expect(heading).toBeFocused();
+  await expect(page).toHaveTitle("Start a proposal – ELOchair");
+  const where = page.locator(".start-where");
+  await expect(where).toHaveText(`${title.en} · Start a proposal`);
+  await expect(page.getByText("Choose a format for your proposal.")).toHaveCount(0);
+  await heading.evaluate((h1) => h1.setAttribute("data-same", "yes"));
   await expect(list.getByRole("button")).toHaveCount(formats.length);
   await expect(list.getByRole("button", { name: /Curatorial/ })).toHaveCount(0);
   await expect(list.locator('[aria-current="true"]')).toHaveCount(0);
@@ -689,35 +703,104 @@ test("a workshop says how many people it is for, within the call's 15 to 30", as
     await expect(named(format)).toHaveAccessibleDescription(about);
     await expectTouchTarget(row(format));
   }
-  // On a phone a description stands under its format's name; nothing scrolls sideways; and
-  // both themes pass.
+  // A row uses its width, on a phone and on a wide screen alike: the description stands under
+  // the format's name and lengths, from the same edge, and all of it shows; the arrow is at
+  // the end of the row, half-way up. Nothing scrolls sideways, and both themes pass.
   const [first, last] = [formats[0], formats.at(-1)] as [
     (typeof formats)[number],
     (typeof formats)[number],
   ];
   const places = (format: (typeof formats)[number]) =>
     row(format).evaluate((el) => {
-      const at = (part: string) => el.querySelector(part)?.getBoundingClientRect();
-      const [name, about] = [at(".format-row-name"), at(".format-row-about")];
+      const part = (which: string) => el.querySelector(which);
+      const at = (which: string) => part(which)?.getBoundingClientRect();
+      const [whole, name, about, mark] = [
+        el.getBoundingClientRect(),
+        at(".format-row-name"),
+        at(".format-row-about"),
+        at(".format-row-mark"),
+      ];
+      const [called, lengths] = [at(".format-row-name strong"), at(".format-row-lengths")];
+      const text = part(".format-row-about");
+      const middle = (box?: DOMRect) => ((box?.top ?? 0) + (box?.bottom ?? 0)) / 2;
       return {
         nameLeft: Math.round(name?.left ?? 0),
         aboutLeft: Math.round(about?.left ?? 0),
         under: (about?.top ?? 0) >= (name?.bottom ?? 0),
+        lengthsBesideName: (lengths?.top ?? 0) < (called?.bottom ?? 0),
+        allOfIt: (text?.scrollHeight ?? 0) <= (text?.clientHeight ?? 0) + 1,
+        markAtTheEnd: (mark?.left ?? 0) >= (about?.right ?? 0),
+        markOffMiddle: Math.abs(middle(mark) - middle(whole)),
+        type: Math.min(
+          ...[".format-row-name strong", ".format-row-lengths", ".format-row-about"].map(
+            (which) => {
+              const words = part(which);
+              return words ? Number.parseFloat(getComputedStyle(words).fontSize) : 0;
+            },
+          ),
+        ),
       };
     });
-  expect(await places(first)).toMatchObject({ under: true });
+  const asItShould = async () => {
+    const rows = await Promise.all(formats.map(places));
+    expect(new Set(rows.map((at) => at.nameLeft)).size).toBe(1);
+    expect(rows.every((at) => at.under && at.aboutLeft === at.nameLeft)).toBe(true);
+    expect(rows.every((at) => at.allOfIt && at.markAtTheEnd && at.markOffMiddle <= 2)).toBe(true);
+    // Not made to fit by small print: nothing of a row is under 14px.
+    expect(rows.every((at) => at.type >= 14)).toBe(true);
+    return rows;
+  };
+  await asItShould();
   await expectAccessibleInBothThemes(page);
   await expectNoHorizontalScroll(page);
   await page.setViewportSize({ width: 360, height: 740 });
+  await asItShould();
   await expectNoHorizontalScroll(page);
-  // Where there is room the names stand in one column and the descriptions in another,
-  // each at one edge for every format.
-  await page.setViewportSize({ width: 1280, height: 900 });
-  const wide = await Promise.all(formats.map(places));
-  expect(new Set(wide.map((at) => at.nameLeft)).size).toBe(1);
-  expect(new Set(wide.map((at) => at.aboutLeft)).size).toBe(1);
-  expect(wide.every((at) => !at.under && at.aboutLeft > at.nameLeft)).toBe(true);
-  await expectAccessible(page);
+
+  // On a tablet held sideways (the owner's: a page of 1024 by 800) all of the call's formats
+  // are on the first screen with the header, each with its lengths and its whole description:
+  // the list ends inside the screen, and begins about 90px under the header bar. (Before: the
+  // names stood in one column and the descriptions beside them in another, about 470px wide,
+  // which made the rows tall; the list ended 214px below this screen.) A format's lengths
+  // follow its name on one line here. The same in the forest theme.
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await page.evaluate(() => document.fonts.ready);
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    const tablet = await asItShould();
+    expect(tablet.every((at) => at.lengthsBesideName)).toBe(true);
+    const edges = await page.evaluate(() => {
+      const bottom = (which: string) =>
+        document.querySelector(which)?.getBoundingClientRect().bottom ?? Number.NaN;
+      const box = document.querySelector(".format-rows")?.getBoundingClientRect();
+      return {
+        header: bottom(".nav-pill"),
+        listTop: box?.top ?? Number.NaN,
+        listBottom: box?.bottom ?? Number.NaN,
+        listWidth: box?.width ?? Number.NaN,
+        screen: window.innerHeight,
+        screenWidth: window.innerWidth,
+        scrolled: window.scrollY,
+      };
+    });
+    expect(edges.scrolled, colorScheme).toBe(0);
+    expect(edges.screen, colorScheme).toBe(800);
+    expect(edges.listBottom, colorScheme).toBeLessThanOrEqual(edges.screen);
+    expect(edges.listTop - edges.header, colorScheme).toBeLessThanOrEqual(96);
+    // The list is wider here than a page's column of text (46rem, 736px): it has all of this
+    // screen but the 16px at each side. At a column's width the same list ends 11px inside
+    // this screen in English and 10px below it in Spanish.
+    expect(edges.listWidth, colorScheme).toBe(edges.screenWidth - 32);
+    for (const format of formats) {
+      await expect(named(format)).toBeInViewport({ ratio: 1 });
+      await expect(page.getByText(format.description.en ?? "", { exact: true })).toBeInViewport({
+        ratio: 1,
+      });
+    }
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+  await expectNoHorizontalScroll(page);
+  await expectAccessibleInBothThemes(page);
   await page.setViewportSize({ width: 390, height: 844 });
 
   // Pressing a row, anywhere on it, chooses that format, and the list gives way to the rest
@@ -727,6 +810,12 @@ test("a workshop says how many people it is for, within the call's 15 to 30", as
   await expect(list).toHaveCount(0);
   const chosen = page.getByRole("group", { name: "Format" });
   await expect(chosen.getByText(`Selected format: ${last.name.en}`)).toBeFocused();
+  // The top stays as short, and now says what the page is: the same heading with other
+  // words, under the conference alone.
+  await expect(heading).toHaveText("Start a proposal");
+  await expect(heading).toHaveAttribute("data-same", "yes");
+  await expect(where).toHaveText(title.en ?? "");
+  await expect(page).toHaveTitle("Start a proposal – ELOchair");
   await expect(chosen).toContainText(last.description.en ?? "");
   await expect(page.getByText(first.description.en ?? "", { exact: true })).toHaveCount(0);
   await expect(page.getByLabel("Language of your abstract")).toBeVisible();
@@ -741,6 +830,8 @@ test("a workshop says how many people it is for, within the call's 15 to 30", as
   await expectTouchTarget(another);
   await another.click();
   await expect(named(last)).toBeFocused();
+  await expect(heading).toHaveText("Choose a format");
+  await expect(heading).toHaveAttribute("data-same", "yes");
   await expect(named(last)).toHaveAttribute("aria-current", "true");
   await expect(row(last)).toContainText("Selected");
   await expect(list.locator('[aria-current="true"]')).toHaveCount(1);
@@ -1816,11 +1907,43 @@ test("a chair finds the submissions, opens one and downloads both CSV files", as
 }) => {
   await signIn(page, request, "chair@example.org");
   await page.goto(`/en/c/${CALL}`);
-  await page.getByRole("link", { name: "Manage submissions" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Manage submissions" })).toBeVisible();
+  // The conference's page offers whoever manages it "Manage conference". (Changed with spec
+  // 03, §1.9: the button read "Manage submissions", and led to one page that was the
+  // overview and the list at once. The header now has an entry of the same name, so the
+  // page's own is looked for in the page.)
+  await page.getByRole("main").getByRole("link", { name: "Manage conference" }).click();
+  await expect(page).toHaveURL(new RegExp(`/en/c/${CALL}/manage$`));
+  await expect(page.getByRole("heading", { level: 1, name: "Manage conference" })).toBeVisible();
+  // It is the overview: the conference's phase and the figures, and no list of proposals.
+  await expect(page.getByRole("region", { name: "Conference phase" })).toBeVisible();
   await expect(page.getByText(/drafts in progress/)).toBeVisible();
+  await expect(page.getByText(/^Showing \d+ of \d+/)).toHaveCount(0);
+  await expect(page.locator("ul.cards")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Download proposals (CSV)" })).toHaveCount(0);
+  await expectAccessible(page);
+  // The list has a page of its own, "Submissions", which the menu of the conference's
+  // management pages leads to. The page that is open is marked in it.
+  const menu = page.getByRole("navigation", { name: "Conference management" });
+  await expect(menu.getByRole("link", { name: "Manage conference" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expectTouchTarget(menu.getByRole("link", { name: "Submissions" }));
+  await menu.getByRole("link", { name: "Submissions" }).click();
+  await expect(page).toHaveURL(new RegExp(`/en/c/${CALL}/submissions$`));
+  await expect(page.getByRole("heading", { level: 1, name: "Submissions" })).toBeFocused();
+  await expect(menu.getByRole("link", { name: "Submissions" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(menu.getByRole("link", { name: "Manage conference" })).not.toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(page.getByText(/drafts in progress/)).toHaveCount(0);
   await expect(page.getByText(/^Showing \d+ of \d+/)).toBeVisible();
   await expectAccessible(page);
+  await expectNoHorizontalScroll(page);
 
   // The proposals submitted by the tests above are listed, and open from the list.
   const titles = [
@@ -1869,7 +1992,9 @@ test("a chair finds the submissions, opens one and downloads both CSV files", as
   const back = proposal.getByRole("link", { name: "Back to the submissions" });
   await expectTouchTarget(back);
   await back.click();
-  await expect(page.getByRole("heading", { level: 1, name: "Manage submissions" })).toBeVisible();
+  // (It led to "Manage submissions", which was the list too.)
+  await expect(page).toHaveURL(new RegExp(`/en/c/${CALL}/submissions$`));
+  await expect(page.getByRole("heading", { level: 1, name: "Submissions" })).toBeVisible();
 
   const csv = async (link: string) => {
     const [download] = await Promise.all([
@@ -1889,7 +2014,7 @@ test("a chair finds the submissions, opens one and downloads both CSV files", as
   expect(people.text).toContain("Panelist Three");
 
   // Format names follow the interface language.
-  await page.goto(`/es/c/${CALL}/manage`);
+  await page.goto(`/es/c/${CALL}/submissions`);
   await expect(card("Panel on platforms").getByText(/^Panel · Enviada/)).toBeVisible();
   await expect(card("Panel in a new order").locator(".notice")).toHaveText(
     "Problemas: Número de personas incorrecto, Aviso de autoidentificación",
@@ -1903,11 +2028,13 @@ test("a chair finds the submissions, opens one and downloads both CSV files", as
     const url = new URL(r.url());
     return url.pathname === LIST && !url.searchParams.has("cursor");
   });
+  // The overview counts what was sent in; only the list's status line says what is shown.
   await page.goto("/en/c/sandbox/manage");
-  const listed = ((await (await firstPage).json()) as { items: { id: string }[] }).items;
-  // The overview counts what was sent in; only the status line says what is shown.
   await expect(page.getByText(/^Proposals received: \d+$/)).toBeVisible();
   await expect(page.getByText(/\d+ shown$/)).toHaveCount(0);
+  await page.goto("/en/c/sandbox/submissions");
+  const listed = ((await (await firstPage).json()) as { items: { id: string }[] }).items;
+  await expect(page.getByText(/^Proposals received: \d+$/)).toHaveCount(0);
   const status = page.getByText(/^Showing \d+ of \d+/);
   await expect(status).toHaveText(/^Showing 100 of \d+/);
   const total = Number(/of (\d+)/.exec((await status.textContent()) ?? "")?.[1]);
@@ -1954,7 +2081,7 @@ test("a chair finds the submissions, opens one and downloads both CSV files", as
 
   // While a page is on its way, "Show more" keeps focus. If the filter changes before it
   // arrives, the page is dropped and focus stays with the chair, not on a row.
-  await page.goto("/en/c/sandbox/manage");
+  await page.goto("/en/c/sandbox/submissions");
   await expect(status).toHaveText(/^Showing 100 of \d+/);
   let releaseMore = () => {};
   const moreHeld = new Promise<void>((resolve) => {

@@ -11,6 +11,7 @@ import {
   type Me,
 } from "../api";
 import { useT } from "../i18n";
+import { ManageMenu } from "../manage";
 import { nobodySignedIn, SignInHere } from "../signIn";
 import { Localized, PageHeading, useHashTarget } from "../ui";
 import { useApi } from "../useApi";
@@ -65,6 +66,7 @@ export function AssignmentsPage() {
       <p className="meta">
         <Localized text={config.title} fallback={config.defaultLanguage} />
       </p>
+      <ManageMenu slug={slug} me={me.ok ? me.data : null} />
       <p>{t("assignmentsIntro")}</p>
       {!data.callClosed && <p className="notice">{t("assignmentsCallOpen")}</p>}
       {data.excluded > 0 && (
@@ -74,11 +76,6 @@ export function AssignmentsPage() {
             : t("assignmentsExcludedMany", { n: data.excluded })}
         </p>
       )}
-      <p>
-        <Link className="block-link" to={`/${lang}/c/${slug}/manage`}>
-          {t("settingsBackToManage")}
-        </Link>
-      </p>
       {data.pools.length > 1 && (
         <nav aria-label={t("assignmentsCommittees")}>
           <ul className="jump">

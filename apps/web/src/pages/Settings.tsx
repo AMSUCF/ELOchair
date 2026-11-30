@@ -43,6 +43,7 @@ import {
   ownModeKey,
   placeholderKey,
 } from "../labels";
+import { ManageMenu } from "../manage";
 import {
   DATETIME,
   type Edits,
@@ -284,17 +285,28 @@ export function SettingsPage() {
       </>
     );
   }
-  return <SettingsForm key={slug} initial={loaded.data} personId={personId} reload={load} />;
+  return (
+    <SettingsForm
+      key={slug}
+      initial={loaded.data}
+      personId={personId}
+      reload={load}
+      menu={<ManageMenu slug={slug} me={me.ok ? me.data : null} />}
+    />
+  );
 }
 
 function SettingsForm({
   initial,
   personId,
   reload,
+  menu,
 }: {
   initial: SettingsData;
   personId: string | null;
   reload: () => Promise<ApiResult<SettingsData>>;
+  /** The menu of the conference's management pages, which goes under its name. */
+  menu: ReactNode;
 }) {
   const { lang, t } = useT();
   const [data, setData] = useState(initial);
@@ -705,13 +717,9 @@ function SettingsForm({
       <p className="meta">
         <Localized text={config.title} fallback={config.defaultLanguage} />
       </p>
+      {menu}
       <p>{t("settingsIntro")}</p>
       <p className="meta">{t("settingsScopeNote")}</p>
-      <p>
-        <Link className="block-link" to={`/${lang}/c/${data.slug}/manage`}>
-          {t("settingsBackToManage")}
-        </Link>
-      </p>
 
       <RestoredNotice shown={restored && dirty} disabled={busy} onDiscard={discardRestored} />
       <form className="settings" onSubmit={reviewChanges} noValidate>
