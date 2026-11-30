@@ -987,7 +987,7 @@ test.describe("conference settings", () => {
     // An address that names no format of the call chooses none, and the page asks for one.
     // (It used to begin with the first.)
     await chair.goto(`/en/c/${CALL}/submit?format=no_such_format`);
-    await expect(chair.getByText("Choose a format for your proposal.")).toBeVisible();
+    await expect(chair.getByRole("heading", { level: 1, name: "Choose a format" })).toBeVisible();
     await expect(formatList.getByRole("button")).toHaveCount(types.length);
     await expect(formatList.locator('[aria-current="true"]')).toHaveCount(0);
     await expect(chair.getByRole("button", { name: /^Start: / })).toHaveCount(0);

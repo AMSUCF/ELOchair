@@ -33,31 +33,69 @@ export function StartPage() {
   // The format "Start this proposal" named, if the call takes it here: said while the person
   // signs in, so that they see their choice was kept. The form begins with it afterwards.
   const chosen = c.submissionTypes.find((type) => type.key === params.get("format"));
+  if (!open) {
+    return (
+      <>
+        <StartTop config={c} />
+        <p role="alert">{t("startClosed")}</p>
+      </>
+    );
+  }
+  if (nobodySignedIn(me)) {
+    return (
+      <>
+        <StartTop config={c} />
+        {chosen && (
+          <p className="meta">
+            {t("startFormatChosen")} <Localized text={chosen.name} fallback={c.defaultLanguage} />
+          </p>
+        )}
+        <p>{t("startSignInFirst")}</p>
+        {/* The link in the email leads back here, with the format still in the address. */}
+        <SignInForm next={here} />
+      </>
+    );
+  }
+  if (!me.ok || me.data.kind !== "person") {
+    return (
+      <>
+        <StartTop config={c} />
+        {/* Who is signed in did not arrive: that does not say that nobody is. */}
+        <p role="alert">{t(!me.ok && me.status === 0 ? "verifyNetwork" : "errorGeneric")}</p>
+      </>
+    );
+  }
+  return <StartForm config={c} slug={slug ?? ""} />;
+}
+
+/**
+ * The top of the page, kept short so that the screen is left to the formats: one small line
+ * that says which conference this is, and a heading in a size of this page's own.
+ *
+ * While a format is being chosen the heading is the question itself, "Choose a format", and
+ * the small line also says where the person is ("ELO 2027 · Start a proposal"). Otherwise the
+ * heading says that. The browser tab is named "Start a proposal" throughout.
+ *
+ * It is the first thing of every state of the page, so the heading is one and the same
+ * element from one state to the next: it keeps the focus it has, and only its words change.
+ */
+function StartTop({
+  config: c,
+  choosing = false,
+}: {
+  config: ConferenceConfig;
+  choosing?: boolean;
+}) {
+  const { t } = useT();
   return (
     <>
-      <PageHeading title={t("startTitle")}>{t("startTitle")}</PageHeading>
-      <p className="meta">
+      <p className="eyebrow start-where">
         <Localized text={c.title} fallback={c.defaultLanguage} />
+        {choosing && ` · ${t("startTitle")}`}
       </p>
-      {!open ? (
-        <p role="alert">{t("startClosed")}</p>
-      ) : nobodySignedIn(me) ? (
-        <>
-          {chosen && (
-            <p className="meta">
-              {t("startFormatChosen")} <Localized text={chosen.name} fallback={c.defaultLanguage} />
-            </p>
-          )}
-          <p>{t("startSignInFirst")}</p>
-          {/* The link in the email leads back here, with the format still in the address. */}
-          <SignInForm next={here} />
-        </>
-      ) : !me.ok || me.data.kind !== "person" ? (
-        // Who is signed in did not arrive: that does not say that nobody is.
-        <p role="alert">{t(!me.ok && me.status === 0 ? "verifyNetwork" : "errorGeneric")}</p>
-      ) : (
-        <StartForm config={c} slug={slug ?? ""} />
-      )}
+      <PageHeading title={t("startTitle")} className="start-heading">
+        {t(choosing ? "startChooseHeading" : "startTitle")}
+      </PageHeading>
     </>
   );
 }
@@ -131,15 +169,24 @@ function StartForm({ config: c, slug }: { config: ConferenceConfig; slug: string
     else setError(res.status === 0 ? t("verifyNetwork") : t("errorGeneric"));
   }
 
-  if (closed) return <p role="alert">{t("startClosed")}</p>;
+  if (closed) {
+    return (
+      <>
+        <StartTop config={c} />
+        <p role="alert">{t("startClosed")}</p>
+      </>
+    );
+  }
 
   // First the format, and nothing else: every format the call takes here, each with its
   // lengths and its description, so that none has to be pressed to be read. Pressing one
-  // chooses it, and the list gives way to the rest of the form.
+  // chooses it, and the list gives way to the rest of the form. The heading asks the
+  // question, and the list follows it at once: on a tablet or a laptop a call's formats are
+  // all on the first screen (forms.css).
   if (choosing) {
     return (
       <>
-        <p>{t("startChooseFormat")}</p>
+        <StartTop config={c} choosing />
         {/* A list whose markers are styled away is no list to VoiceOver on Safari unless it
             says that it is one: this is a list to choose from, and how many there are matters. */}
         {/* biome-ignore lint/a11y/noRedundantRoles: Safari drops the role with the markers */}
@@ -149,10 +196,11 @@ function StartForm({ config: c, slug }: { config: ConferenceConfig; slug: string
             return (
               <li key={x.key} className={current ? "format-row current" : "format-row"}>
                 <span className="format-row-head">
-                  {/* The button is the format's name and lengths, which is what it is called
-                      ("Paper · up to 300 words · 15 minutes": the dot is read out, and not
-                      drawn); the description is read after them. The whole row is pressed as
-                      the button is (its ::after covers the row). */}
+                  {/* The button is the format's name and lengths, on one line, which is what
+                      it is called ("Paper · up to 300 words · 15 minutes": the dot is read
+                      out, and not drawn); the description, under them across the row, is
+                      read after them. The whole row is pressed as the button is (its ::after
+                      covers the row). */}
                   <button
                     type="button"
                     className="format-row-name"
@@ -185,89 +233,92 @@ function StartForm({ config: c, slug }: { config: ConferenceConfig; slug: string
   }
 
   return (
-    <form onSubmit={start} className="stack wide" noValidate>
-      <ErrorSummary issues={issues} title={t("editErrors")} />
-      {/* The format that is chosen, and the way to another. The others are not on the page:
+    <>
+      <StartTop config={c} />
+      <form onSubmit={start} className="stack wide" noValidate>
+        <ErrorSummary issues={issues} title={t("editErrors")} />
+        {/* The format that is chosen, and the way to another. The others are not on the page:
           the rest of the form follows at once. */}
-      <fieldset className="format-chosen">
-        <legend>{t("manageType")}</legend>
-        <div>
-          <p id="field-typeKey" className="format-chosen-name" tabIndex={-1} ref={chosenRef}>
-            <span className="visually-hidden">{t("startFormatChosen")} </span>
-            <strong>
-              <Localized text={type.name} fallback={c.defaultLanguage} />
-            </strong>
-          </p>
-          <p className="format-row-lengths">{lengths(type)}</p>
-        </div>
-        <p>
-          <Localized text={type.description} fallback={c.defaultLanguage} />
-        </p>
-        {types.length > 1 && (
+        <fieldset className="format-chosen">
+          <legend>{t("manageType")}</legend>
+          <div>
+            <p id="field-typeKey" className="format-chosen-name" tabIndex={-1} ref={chosenRef}>
+              <span className="visually-hidden">{t("startFormatChosen")} </span>
+              <strong>
+                <Localized text={type.name} fallback={c.defaultLanguage} />
+              </strong>
+            </p>
+            <p className="format-row-lengths">{lengths(type)}</p>
+          </div>
           <p>
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => {
-                moved.current = true;
-                setChanging(true);
-              }}
-            >
-              {t("startChangeFormat")}
-            </button>
+            <Localized text={type.description} fallback={c.defaultLanguage} />
+          </p>
+          {types.length > 1 && (
+            <p>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  moved.current = true;
+                  setChanging(true);
+                }}
+              >
+                {t("startChangeFormat")}
+              </button>
+            </p>
+          )}
+        </fieldset>
+        <p>{t("startIntro")}</p>
+        <label htmlFor="field-language">{t("startLanguage")}</label>
+        <select id="field-language" value={language} onChange={(e) => setLanguage(e.target.value)}>
+          {c.languages.map((l) => (
+            <option key={l} value={l} lang={l}>
+              {LANG_NAMES[l as keyof typeof LANG_NAMES] ?? l}
+            </option>
+          ))}
+        </select>
+        {hybrid && (
+          <fieldset id="field-participationMode" tabIndex={-1}>
+            <legend>{t("startMode")}</legend>
+            {MODES.map((m) => (
+              <label key={m} className="choice">
+                <input
+                  type="radio"
+                  name="mode"
+                  value={m}
+                  checked={mode === m}
+                  onChange={() => setMode(m)}
+                />
+                <span>{t(modeKey(m))}</span>
+              </label>
+            ))}
+          </fieldset>
+        )}
+        <label htmlFor="field-ownRole">{t("startOwnRole")}</label>
+        <select
+          id="field-ownRole"
+          value={ownRole}
+          onChange={(e) => setOwnRole(e.target.value as Role)}
+          aria-describedby="role-help"
+        >
+          {ROLES.map((r) => (
+            <option key={r} value={r}>
+              {t(roleKey(r))}
+            </option>
+          ))}
+        </select>
+        {cap && (
+          <p id="role-help" className="meta">
+            {t("startCounts", { max: cap.max })}
           </p>
         )}
-      </fieldset>
-      <p>{t("startIntro")}</p>
-      <label htmlFor="field-language">{t("startLanguage")}</label>
-      <select id="field-language" value={language} onChange={(e) => setLanguage(e.target.value)}>
-        {c.languages.map((l) => (
-          <option key={l} value={l} lang={l}>
-            {LANG_NAMES[l as keyof typeof LANG_NAMES] ?? l}
-          </option>
-        ))}
-      </select>
-      {hybrid && (
-        <fieldset id="field-participationMode" tabIndex={-1}>
-          <legend>{t("startMode")}</legend>
-          {MODES.map((m) => (
-            <label key={m} className="choice">
-              <input
-                type="radio"
-                name="mode"
-                value={m}
-                checked={mode === m}
-                onChange={() => setMode(m)}
-              />
-              <span>{t(modeKey(m))}</span>
-            </label>
-          ))}
-        </fieldset>
-      )}
-      <label htmlFor="field-ownRole">{t("startOwnRole")}</label>
-      <select
-        id="field-ownRole"
-        value={ownRole}
-        onChange={(e) => setOwnRole(e.target.value as Role)}
-        aria-describedby="role-help"
-      >
-        {ROLES.map((r) => (
-          <option key={r} value={r}>
-            {t(roleKey(r))}
-          </option>
-        ))}
-      </select>
-      {cap && (
-        <p id="role-help" className="meta">
-          {t("startCounts", { max: cap.max })}
+        <button type="submit" disabled={busy}>
+          {t("startButton", { format: type ? localize(type.name, lang, c.defaultLanguage) : "" })}
+        </button>
+        <p className="status-line" role="status">
+          {error}
         </p>
-      )}
-      <button type="submit" disabled={busy}>
-        {t("startButton", { format: type ? localize(type.name, lang, c.defaultLanguage) : "" })}
-      </button>
-      <p className="status-line" role="status">
-        {error}
-      </p>
-    </form>
+      </form>
+    </>
   );
 }

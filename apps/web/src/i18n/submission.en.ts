@@ -6,7 +6,7 @@ export const submissionEn = {
 
   startTitle: "Start a proposal",
   startIntro: "You can save a draft and come back until the deadline.",
-  startChooseFormat: "Choose a format for your proposal.",
+  startChooseHeading: "Choose a format",
   startChangeFormat: "Choose another format",
   startFormatCurrent: "Selected",
   startSignInFirst: "Sign in to start a proposal.",
