@@ -23,6 +23,7 @@ import {
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { submissionAccess } from "./access";
+import { projectEmailChoices } from "./notifications";
 import { projectCheck, projectSubmission, type SubmissionRecord } from "./projections";
 import { isReviewerOf, projectOwnReview } from "./reviews";
 import { findLeaks } from "./testing";
@@ -1180,6 +1181,31 @@ describe("test proposals and test people", () => {
         },
       ),
       { numRuns: 1000 },
+    );
+  });
+
+  it("choices about emails are a reviewer's and a chair's at a conference that is not archived: in an archived one, a test reviewer's at its own conference and nobody else's", () => {
+    fc.assert(
+      fc.property(scenario, fc.constantFrom(...CONFERENCE_PHASES), who, (s, phase, w) => {
+        const b = build({ ...s, phase });
+        const conference = { id: b.conferenceId, slug: "k", phase, config: b.rec.config };
+        const out = projectEmailChoices(viewerOf(b, w), conference, null);
+        const person = w.as === "person";
+        const holds = (roles: ConferenceRole[]) =>
+          w.roles.some((r) => r.here && roles.includes(r.role));
+        // A test person is a reviewer at its own conference only, and a chair nowhere.
+        const reviewer = person && holds(["reviewer"]) && w.testOf !== "elsewhere";
+        const chairs = person && holds(["chair", "admin"]) && w.testOf === "nowhere";
+        // The rule the reviews follow: a test reviewer's are there whatever the phase.
+        const shown = (reviewer || chairs) && (phase !== "archived" || w.testOf === "here");
+        if (shown) {
+          expect(out?.reviewer === null).toBe(!reviewer);
+          expect(out?.chair === null).toBe(!chairs);
+        } else {
+          expect(out).toBeNull();
+        }
+      }),
+      { numRuns: 2000 },
     );
   });
 });

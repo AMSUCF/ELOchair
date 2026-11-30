@@ -53,7 +53,7 @@ A chair wants to see the conference as an author and as a reviewer see it, witho
 - **Mail to a test person is kept and never sent.** The delivery pass skips every row addressed to the test domain, and refuses to hand one to the transport whatever claimed it. The row is as it was written, the links in it too.
 - **Chairs read it** on "Test users", under "Mail to test people", newest first, twenty at a time: exactly what an author would get.
 - **Nothing about test data is written to a real person.** A test proposal's people are test people, and every email about a proposal goes to its people. What a chair would be told about a real proposal (a reviewer gave it back, it has all its reviews) is not recorded for a test one, and would not hold if it were (`notificationHolds`).
-- **A test reviewer is told what a reviewer is told, by their own choices,** which they set on "Your account" while a chair acts as them: a new assignment (at once, whatever the phase) and the reminder before reviews are due (with the conference's reviewers, when theirs goes out). Both are kept, as all mail to a test person is.
+- **A test reviewer is told what a reviewer is told, by their own choices,** which follow the rule its reviews follow: they are listed and set on "Your account", while a chair acts as them, in whatever phase the conference is, an archived one included (real people have no choices at an archived conference, as before; `projectEmailChoices`). What it is told: a new assignment (at once, whatever the phase) and the reminder before reviews are due (with the conference's reviewers, when theirs goes out). Both are kept, as all mail to a test person is.
 
 ### 1.6 Audit
 

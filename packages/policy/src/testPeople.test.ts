@@ -10,7 +10,7 @@ import {
   reviewerOffer,
   takesReviewers,
 } from "./assignments";
-import { noticesWait, notificationHolds } from "./notifications";
+import { emailRoles, noticesWait, notificationHolds, projectEmailChoices } from "./notifications";
 import type { SubmissionRecord } from "./projections";
 import {
   canWriteReview,
@@ -215,6 +215,7 @@ describe("test reviewers", () => {
     title: { en: "K" },
     timezone: "UTC",
     defaultLanguage: "en",
+    rules: {},
     // The call is open at NOW: nothing real takes a reviewer yet.
     deadlines: {
       submissionsOpen: "2027-01-01T00:00:00Z",
@@ -405,6 +406,40 @@ describe("test reviewers", () => {
     expect(page?.excluded).toBe(0);
   });
 
+  it("a test reviewer's choices about emails are theirs wherever their reviews are: in every phase, archived too", () => {
+    for (const phase of CONFERENCE_PHASES) {
+      const k = { id: K, slug: "k", phase, config };
+      // The rule the reviews follow: the list is there, so the choices are.
+      expect(projectMyReviews(testReviewer, k, [ctx(true, phase)], []), phase).not.toBeNull();
+      expect(projectEmailChoices(testReviewer, k, null), phase).toMatchObject({
+        reviewer: { assignments: "daily", reminder: true },
+        chair: null,
+      });
+      // Real people are held to the archived rule exactly as before.
+      for (const who of [realReviewer, chair, admin]) {
+        expect(projectEmailChoices(who, k, null) === null, `${phase} ${who.personId}`).toBe(
+          phase === "archived",
+        );
+      }
+      // A test author has none, and neither has a test reviewer of another conference,
+      // whatever grant a row gave it here.
+      expect(projectEmailChoices(testAuthor, k, null), phase).toBeNull();
+      expect(projectEmailChoices(ofAnotherConference, k, null), phase).toBeNull();
+    }
+    // A test person is a reviewer at its own conference only, and a chair nowhere.
+    const dressedUp = person("test-rev", {
+      testOf: K,
+      grants: [
+        { conferenceId: K, role: "chair", scope: [] },
+        { conferenceId: K, role: "reviewer", scope: ["p"] },
+        { conferenceId: "other", role: "reviewer", scope: [] },
+      ],
+    });
+    expect(emailRoles(dressedUp, K)).toEqual({ reviewer: true, chair: false });
+    expect(emailRoles(dressedUp, "other")).toEqual({ reviewer: false, chair: false });
+    expect(emailRoles(ofAnotherConference, K)).toEqual({ reviewer: false, chair: false });
+  });
+
   it("a test reviewer's new assignment does not wait for the phase, and nothing about a test proposal is a chair's to be told", () => {
     const waiting = {
       kind: "assigned" as const,
@@ -415,6 +450,12 @@ describe("test reviewers", () => {
     };
     expect(noticesWait(waiting)).toBe(true);
     expect(noticesWait({ ...waiting, test: true })).toBe(false);
+    // In every phase, an archived conference included: the notice holds wherever the review
+    // can be written, which for a test proposal is everywhere.
+    for (const phase of CONFERENCE_PHASES) {
+      expect(noticesWait({ ...waiting, phase, test: true }), phase).toBe(false);
+      expect(notificationHolds(testReviewer, "assigned", ctx(true, phase)), phase).toBe(true);
+    }
     expect(notificationHolds(testReviewer, "assigned", ctx(true))).toBe(true);
     expect(notificationHolds(realReviewer, "assigned", ctx(true))).toBe(false);
     expect(notificationHolds(testReviewer, "assigned", ctx(false, "reviewing"))).toBe(false);

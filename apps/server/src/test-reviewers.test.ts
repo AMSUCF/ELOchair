@@ -583,6 +583,68 @@ describe("test reviewers", () => {
     await w.setPhase("cfp_open");
   });
 
+  it("in an archived conference a test reviewer has its reviews and its choices about emails, as in any phase; real people have no choices there, as before", async () => {
+    await w.setPhase("archived");
+    const chair = cookies.chair;
+    const first = tp("reviewer1.scientific");
+    const choicesOf = async (cookie: string) =>
+      (await call(t.public, "GET", "/api/me/notifications", { cookie })).json.conferences;
+    const choose = (cookie: string, body: Record<string, unknown>) =>
+      call(t.public, "PUT", `/api/me/notifications/${K}`, { cookie, body });
+
+    expect((await w.act(chair, first.id)).status).toBe(200);
+    // The reviews are there, and can be changed: a test proposal is reviewed in any phase.
+    const mine = (await call(t.public, "GET", "/api/me/reviews", { cookie: chair })).json;
+    expect(mine.conferences).toHaveLength(1);
+    expect(mine.conferences[0]).toMatchObject({
+      open: true,
+      proposals: [{ submissionId: T, status: "sent" }],
+    });
+    const own = (await w.review(chair, T)).json;
+    expect(own).toMatchObject({ status: "sent", open: true });
+    const changed = await w.saveReview(chair, T, own.version, true, `${REVIEW_MARK} changed`);
+    expect(changed.status, JSON.stringify(changed.json)).toBe(200);
+    // And so are the choices about the emails of those reviews: listed, and theirs to set.
+    const listed = await choicesOf(chair);
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({
+      conference: { slug: K },
+      reviewer: { assignments: "daily", reminder: true },
+      chair: null,
+    });
+    const off = await choose(chair, { reminder: false });
+    expect([off.status, off.json.reviewer]).toEqual([
+      200,
+      expect.objectContaining({ assignments: "daily", reminder: false }),
+    ]);
+    expect((await choicesOf(chair))[0].reviewer).toMatchObject({ reminder: false });
+    // Put back as it began, for what follows.
+    expect((await choose(chair, { reminder: true })).status).toBe(200);
+    // A chair's choice is still not a test reviewer's to make.
+    expect((await choose(chair, { chairNotices: "each" })).status).toBe(403);
+    expect((await w.back(chair)).status).toBe(204);
+    // A test author has no such choices, in this phase or any.
+    await w.act(chair, tp("author1").id);
+    expect(await choicesOf(chair)).toEqual([]);
+    expect((await choose(chair, { reminder: false })).status).toBe(404);
+    await w.back(chair);
+
+    // Real people are held to the archived rule exactly as before: the real reviewer and both
+    // chairs are listed nothing for this conference, and cannot set a choice there.
+    for (const who of ["reviewer", "chair", "admin"] as const) {
+      expect(await choicesOf(cookies[who]), who).toEqual([]);
+      const refused = await choose(
+        cookies[who],
+        who === "reviewer" ? { reminder: false } : { chairNotices: "each" },
+      );
+      expect([who, refused.status, refused.json.error]).toEqual([who, 404, "not_found"]);
+    }
+    // And once it is no longer archived, they have their choices again.
+    await w.setPhase("cfp_open");
+    expect(await choicesOf(cookies.reviewer)).toHaveLength(1);
+    expect((await choicesOf(cookies.chair))[0]).toMatchObject({ chair: { notices: "daily" } });
+  });
+
   it("what is loaded for the real world holds nothing of the test one, and the other way round", async () => {
     const conference = await getConference(t.db, K);
     if (!conference) throw new Error("no conference");
