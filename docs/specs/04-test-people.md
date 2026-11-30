@@ -18,7 +18,7 @@ A chair wants to see the conference as an author and as a reviewer see it, witho
 - They are rows of `people`, marked with the conference they belong to (`test_of_conference_id`) and which of its test people they are (`test_key`: `author1`, `author2`).
 - Their addresses are in a domain no mail system delivers to: `<conference>.<key>@testpeople.invalid` (`.invalid` is reserved). `isTestAddress()` in `packages/schema` is the one test of it, and every guard below reads it.
 - They begin with plain names in the conference's default language ("Test author 1").
-- They come into being when a chair first opens the page "Test users", not at a migration.
+- They come into being when a chair first opens the page "Test users", not at a migration. Making them is audited (§1.6).
 
 ### 1.2 View as
 
@@ -40,8 +40,9 @@ A chair wants to see the conference as an author and as a reviewer see it, witho
 ### 1.4 Test proposals
 
 - A proposal started by a test author is a **test proposal**, for good: `submissions.test`, set at creation and never changed.
-- **Its people are test people of its conference only.** Inviting any other address from it is refused, in a plain sentence. Its invitations reach no mailbox, and are not held to the day's limits on invitations, which guard real ones.
-- **It is never public, and no agent of either tier is given it.** Its people have it as authors have theirs; the conference's chairs read it once it was sent in, under a "Test" label. Nobody else is given anything of it (`testSubmissionAccess`).
+- **Its people are test people of its conference only.** Inviting any other address from it is refused, in a plain sentence. Its invitations reach no mailbox, and are not held to the day's limits on invitations, which guard real ones: neither the first one nor one sent again. Sending the same invitation again is held to once an hour, for a test proposal as for a real one: that is part of what a chair is trying out.
+- **It is never public, and no agent of either tier is given it.** Its people have it as authors have theirs; the conference's chairs read it once it was sent in, under a "Test" label. Nobody else is given anything of it (`testSubmissionAccess`): a real person or a test person of another conference is not one of its people, whatever a row says.
+- **And the reverse: a test person is given of a real proposal what the public is,** whatever a row says of them (`submissionAccess`). Both are held by a generated property over every kind of viewer and every status (`packages/policy/src/blindness.test.ts`).
 - **It is counted nowhere.** `loadSubmissionRecords` and `loadSubmission` (`apps/server/src/repo.ts`) give real proposals unless the reader asks otherwise (`Which`), also when one proposal is asked for by its id. So a test proposal is not in the figures on "Manage conference", not in either export, not in the presenter cap, not in what a settings save checks, not in the assignments, the reviews, the decisions, the review emails or the People page's counts, and not in what an agent reads.
 - **The readers that ask:** a proposal's own page and every change its people make to it; an invitation's answer in the app; "My submissions" of a test person; and "Submissions" when a chair turns on the filter "Test proposals", which then lists only those, each labelled. Asked by anyone but a chair of the conference, that filter changes nothing, not even a count.
 - **The call does not bind it.** A test author starts, edits, submits, takes back to draft, withdraws and deletes whatever the phase and whatever the dates say, and a test co-author confirms. `timingAllows()` in `packages/policy` takes the test mark as an input; a real proposal is bound exactly as before.
@@ -57,11 +58,12 @@ A chair wants to see the conference as an author and as a reviewer see it, witho
 
 - Every write by an acting session records the real person as the actor and, in the details, the test person it acted as (`actingAs`).
 - Beginning to act and ending it are audited (`test_person.acting_began`, `test_person.acting_ended` with the reason: returned, signed out, no longer allowed, or the test person was removed).
+- Making the test people is one row (`test_people.created`), written in the transaction that makes them, with the chair who opened the page as its actor and how many it made, and which. A visit that makes nobody writes none. Two chairs who open the page at once make each person once, so there is one row; in general each row counts what its own request made, and the rows add up to the people there are.
 - A reset is one row with counts (`test_data.reset`). IDs and enum values only.
 
 ### 1.7 Reset
 
-- **"Reset test data"** on "Test users", for the chair group, read again under the roles lock in the transaction that removes (as beginning to act is): it removes every test proposal of the conference with all that hangs on it, and the mail kept for its test people. The test people stay as they began: their profiles are cleared and what they agreed to is forgotten. A confirmation in its place says how many proposals and emails will go.
+- **"Reset test data"** on "Test users", for the chair group, read again under the roles lock in the transaction that removes (as beginning to act is): it removes every test proposal of the conference with all that hangs on it, the mail kept for its test people, and their rows in the ledger of invitations (`invitation_sends`), which names a proposal without a foreign key and so does not go with it: the rows that name one of those proposals and the rows a test person sent or was sent, those of test drafts deleted earlier among them. After it no table names a test proposal of the conference, except the audit log, which is never deleted from and holds ids only. The real ledger is not touched. The test people stay as they began: their profiles are cleared and what they agreed to is forgotten. A confirmation in its place says how many proposals and emails will go.
 - It takes the rows of the test proposals first, as every write to a proposal takes its row (the one lock order, spec 02, §1.9), so a test author's write runs wholly before it or wholly after it, and two resets at once remove everything once between them. A test proposal started at the very moment of a reset may outlive it.
 - **The command line** has `reset-test-data <slug>`, which removes the test people as well. Run it before rolling the app back to a version that does not know test people. That version takes what is left for real: it counts and lists and exports the test proposals, hands the kept mail to the mail system (which cannot deliver it), and would make a sign-in link for a test address. After the command it finds nothing of the feature but four unused columns. The test people go too, because a version that does not know them would let someone invite one of their addresses or give it a role; they are made again when a chair next opens "Test users".
 

@@ -760,11 +760,17 @@ export const submissionRoutes = new Hono<AppEnv>()
           throw refusal("per_invitation_hourly");
         }
         // A resend is another email to the same address: it counts toward the daily limits.
-        const budget = await invitationBudget(tx, {
-          ownerId: viewer.personId,
-          email: mine.invitedEmail,
-          now,
-        });
+        // Those guard real mailboxes. A test proposal's invitations reach none and are not
+        // held to them (spec 04, §1.4), as its first invitation is not; the rule above, once
+        // an hour for the same invitation, holds for a test proposal as for any other: it is
+        // part of what a chair is trying out.
+        const budget = rec.submission.test
+          ? { over: null }
+          : await invitationBudget(tx, {
+              ownerId: viewer.personId,
+              email: mine.invitedEmail,
+              now,
+            });
         if (budget.over) throw refusal(budget.over);
         const lang = await invitationLang(tx, id, target, "en");
         const token = await createInvitationToken(tx, {

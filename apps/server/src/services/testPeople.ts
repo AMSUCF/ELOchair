@@ -1,9 +1,16 @@
 import type { PersonViewer } from "@elochair/policy";
 import { isTestAddress, TEST_AUTHORS, testAddress, testAuthorKey } from "@elochair/schema";
-import { and, asc, count, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, or } from "drizzle-orm";
 import { audit } from "../audit";
 import type { Db } from "../db/client";
-import { agreementAcks, outbox, people, sessions, submissions } from "../db/schema";
+import {
+  agreementAcks,
+  invitationSends,
+  outbox,
+  people,
+  sessions,
+  submissions,
+} from "../db/schema";
 import { type ConferenceRow, normalizeEmail } from "../repo";
 import { stillChair } from "./roles";
 
@@ -53,23 +60,50 @@ export async function listTestPeople(db: Db, conference: ConferenceRow): Promise
 /**
  * The conference's test people, made if they are not there yet: two test authors. They come
  * into being when a chair first opens their page, not at a migration. A row that is there is
- * left as it is; two chairs who open the page at once make each person once (the address is
- * unique).
+ * left as it is.
+ *
+ * Making them is on record: one audit row, in the transaction that makes them, with the chair
+ * who opened the page as its actor and how many it made. A visit that makes nobody writes
+ * none. Two chairs who open the page at once make each person once (the address is unique:
+ * the second waits for the first, and then makes nobody), so there is one row; were one of
+ * them to make only some, each row would count what its own request made, and the rows add up
+ * to the people there are.
  */
-export async function ensureTestPeople(db: Db, conference: ConferenceRow): Promise<TestPerson[]> {
+export async function ensureTestPeople(
+  db: Db,
+  conference: ConferenceRow,
+  by: PersonViewer | "system",
+): Promise<TestPerson[]> {
   const wanted = Array.from({ length: TEST_AUTHORS }, (_, i) => testAuthorKey(i + 1));
   const there = new Set((await listTestPeople(db, conference)).map((p) => p.key));
-  for (const key of wanted.filter((k) => !there.has(k))) {
-    await db
-      .insert(people)
-      .values({
-        email: testAddress(conference.slug, key),
-        displayName: firstName(conference, key),
-        testOfConferenceId: conference.id,
-        testKey: key,
-      })
-      .onConflictDoNothing({ target: people.email });
-  }
+  const missing = wanted.filter((k) => !there.has(k));
+  if (missing.length === 0) return listTestPeople(db, conference);
+  await db.transaction(async (txRaw) => {
+    const tx = txRaw as unknown as Db;
+    const made: string[] = [];
+    for (const key of missing) {
+      const [row] = await tx
+        .insert(people)
+        .values({
+          email: testAddress(conference.slug, key),
+          displayName: firstName(conference, key),
+          testOfConferenceId: conference.id,
+          testKey: key,
+        })
+        .onConflictDoNothing({ target: people.email })
+        .returning({ id: people.id });
+      if (row) made.push(key);
+    }
+    if (made.length > 0) {
+      await audit(tx, by, {
+        action: "test_people.created",
+        conferenceId: conference.id,
+        targetType: "conference",
+        targetId: conference.id,
+        details: { count: made.length, keys: made },
+      });
+    }
+  });
   return listTestPeople(db, conference);
 }
 
@@ -188,6 +222,31 @@ export async function resetTestData(
     if (by !== "system") await stillChair(tx, by, conference.id);
     const testPeople = await listTestPeople(tx, conference);
     const ids = testPeople.map((p) => p.id);
+    // The ledger of the day's invitations names a proposal without a foreign key, on purpose:
+    // deleting a real draft must not hand back anyone's budget. So nothing removes its rows
+    // with a test proposal, and they are removed here: the rows that name one of the proposals
+    // removed above, and the rows that a test person of the conference sent or was sent.
+    // Every invitation of a test proposal is from a test person to a test person and no real
+    // proposal has either, so the second is the first again, and also the rows of test
+    // drafts that were deleted before this, which no proposal's id would find. The real
+    // ledger is not touched.
+    const named = [
+      ...(rows.length
+        ? [
+            inArray(
+              invitationSends.submissionId,
+              rows.map((r) => r.id),
+            ),
+          ]
+        : []),
+      ...(ids.length
+        ? [
+            inArray(invitationSends.ownerPersonId, ids),
+            inArray(invitationSends.recipientPersonId, ids),
+          ]
+        : []),
+    ];
+    if (named.length) await tx.delete(invitationSends).where(or(...named));
     const mail = ids.length
       ? await tx
           .delete(outbox)

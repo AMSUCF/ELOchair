@@ -8,6 +8,7 @@ import {
   CONFERENCE_PHASES,
   type ConferenceConfig,
   type ConferencePhase,
+  ConferenceRole,
   ConferenceConfig as ConfigSchema,
   type Conflict,
   type Contribution,
@@ -16,7 +17,7 @@ import {
   type Person,
   reviewersCanRead,
   type Submission,
-  type SubmissionStatus,
+  SubmissionStatus,
 } from "@elochair/schema";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
@@ -902,5 +903,159 @@ describe("track chairs", () => {
     expect(submissionAccess(tc(["narratives_worlds"]), b.rec)).toBe("chair");
     expect(submissionAccess(tc([]), b.rec)).toBe("chair");
     expect(submissionAccess(tc(["hypertexts_fictions"]), b.rec)).toBe("none");
+  });
+});
+
+/**
+ * Test proposals (spec 04) are kept apart from everything real, and the other way round. Both
+ * properties are over anyone at all: a viewer here is made of every part a viewer can have,
+ * the parts that go together and the ones that never should (a test person with a chair's
+ * grants, a real person on a test proposal's row), since the policy is what holds when a row
+ * of the database is wrong.
+ */
+describe("test proposals and test people", () => {
+  const ELSEWHERE = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  const STRANGER = "99999999-9999-4999-8999-999999999999";
+
+  type Who = {
+    /** Whose id they carry: nobody's, the assigned reviewer's, the chair's, or a contributor's. */
+    id: "stranger" | "reviewer" | "chair" | number;
+    roles: { role: ConferenceRole; here: boolean; scope: "all" | "its_track" | "another" }[];
+    siteAdmin: boolean;
+    testOf: "nowhere" | "here" | "elsewhere";
+    /** A chair's session acting as them ("View as"). Only a test person is ever acted as. */
+    acting: boolean;
+    /** Themselves, or an agent of theirs: either tier, a token for this conference or another. */
+    as: "person" | Tier;
+    tokenHere: boolean;
+  };
+  const who: fc.Arbitrary<Who> = fc.record({
+    id: fc.oneof(
+      fc.constantFrom<"stranger" | "reviewer" | "chair">("stranger", "reviewer", "chair"),
+      fc.integer({ min: 0, max: 5 }),
+    ),
+    roles: fc.array(
+      fc.record({
+        role: fc.constantFrom(...ConferenceRole.options),
+        here: fc.boolean(),
+        scope: fc.constantFrom<"all" | "its_track" | "another">("all", "its_track", "another"),
+      }),
+      { maxLength: 4 },
+    ),
+    siteAdmin: fc.boolean(),
+    testOf: fc.constantFrom<Who["testOf"]>("nowhere", "here", "elsewhere"),
+    acting: fc.boolean(),
+    as: fc.constantFrom<Who["as"]>("person", "person", "M", "C"),
+    tokenHere: fc.boolean(),
+  });
+
+  const TRACK = "its_track";
+  /** The record, in any status, sent in or never, in a track, as a test proposal or a real one. */
+  function proposal(b: Built, status: SubmissionStatus, sentIn: boolean, test: boolean): Built {
+    b.rec.submission.status = status;
+    b.rec.submission.submittedAt = status === "draft" || !sentIn ? null : "2027-02-01T12:00:00Z";
+    b.rec.submission.trackKey = TRACK;
+    if (test) b.rec.submission.test = true;
+    return b;
+  }
+  const idOf = (b: Built, w: Who): string =>
+    w.id === "stranger"
+      ? STRANGER
+      : w.id === "reviewer"
+        ? b.reviewerId
+        : w.id === "chair"
+          ? b.chairId
+          : (b.rec.contributions[w.id]?.personId ?? STRANGER);
+  function personOf(b: Built, w: Who): PersonViewer {
+    const testOf =
+      w.testOf === "here" ? b.conferenceId : w.testOf === "elsewhere" ? ELSEWHERE : null;
+    return {
+      kind: "person",
+      personId: idOf(b, w),
+      siteAdmin: w.siteAdmin,
+      grants: w.roles.map((r) => ({
+        conferenceId: r.here ? b.conferenceId : ELSEWHERE,
+        role: r.role,
+        scope: r.scope === "all" ? [] : [r.scope === "its_track" ? TRACK : "another_track"],
+      })),
+      ...(testOf ? { testOf } : {}),
+      ...(testOf && w.acting ? { acting: { by: b.chairId, conferenceId: testOf } } : {}),
+    };
+  }
+  const viewerOf = (b: Built, w: Who): PersonViewer | AgentViewer =>
+    w.as === "person"
+      ? personOf(b, w)
+      : agent(personOf(b, w), w.as, w.tokenHere ? b.conferenceId : ELSEWHERE);
+  const everything = (b: Built) => [
+    ...identity(b),
+    ...unconfirmed(b),
+    ...b.m.content,
+    ...b.m.identifyingFields,
+    ...b.m.otherFields,
+    ...b.m.unknownField,
+  ];
+
+  it("a test proposal is given to its own test people and, once sent in, to the chair group: to nobody else, in any status", () => {
+    fc.assert(
+      fc.property(
+        scenario,
+        fc.constantFrom(...SubmissionStatus.options),
+        fc.boolean(),
+        who,
+        (s, status, sentIn, w) => {
+          const b = proposal(build(s), status, sentIn, true);
+          const out = projectSubmission(viewerOf(b, w), b.rec);
+          expect(projectSubmission({ kind: "public" }, b.rec)).toBeNull();
+
+          const row = typeof w.id === "number" ? b.rec.contributions[w.id] : undefined;
+          const itsOwn =
+            w.as === "person" && w.testOf === "here" && row !== undefined
+              ? row.status === "confirmed"
+                ? "submitter"
+                : row.status === "invited"
+                  ? "invitee"
+                  : null
+              : null;
+          // The chair group: its chairs and admins and the site admins, as real people.
+          const chairs =
+            w.as === "person" &&
+            w.testOf === "nowhere" &&
+            (w.siteAdmin ||
+              w.roles.some((r) => r.here && (r.role === "chair" || r.role === "admin")));
+          const wasSentIn = b.rec.submission.submittedAt !== null;
+          if (itsOwn) expect(out?.view).toBe(itsOwn);
+          else if (chairs && wasSentIn) expect(out?.view).toBe("chair");
+          else {
+            expect(out).toBeNull();
+            expect(findLeaks(out, everything(b))).toEqual([]);
+          }
+        },
+      ),
+      { numRuns: 2000 },
+    );
+  });
+
+  it("a test person is given of a real proposal what the public is, whoever a row says they are", () => {
+    fc.assert(
+      fc.property(
+        scenarioIn(CONFERENCE_PHASES),
+        fc.constantFrom(...SubmissionStatus.options),
+        fc.boolean(),
+        who,
+        fc.constantFrom<"here" | "elsewhere">("here", "elsewhere"),
+        (s, status, sentIn, w, testOf) => {
+          const b = proposal(build(s), status, sentIn, false);
+          const forPublic = projectSubmission({ kind: "public" }, b.rec);
+          expect(forPublic === null).toBe(status !== "published");
+          // The owner, a co-author, the assigned reviewer or the chair, by id; any roles, a site
+          // admin even; themselves or an agent of theirs: and a test person all the same.
+          const out = projectSubmission(viewerOf(b, { ...w, testOf }), b.rec);
+          // An agent whose token is for another conference is given nothing of this one, as ever.
+          expect(out).toEqual(w.as !== "person" && !w.tokenHere ? null : forPublic);
+          if (status !== "published") expect(findLeaks(out, everything(b))).toEqual([]);
+        },
+      ),
+      { numRuns: 1000 },
+    );
   });
 });

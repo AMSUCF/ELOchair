@@ -9,7 +9,13 @@ import {
   reviewersCanRead,
   type Submission,
 } from "@elochair/schema";
-import { hasRole, isConferenceChair, type PersonViewer, type Viewer } from "./viewer";
+import {
+  hasRole,
+  isConferenceChair,
+  isTestPersonOf,
+  type PersonViewer,
+  type Viewer,
+} from "./viewer";
 
 /** Everything needed to decide who may see a submission. */
 export type SubmissionContext = {
@@ -133,7 +139,11 @@ function personAccess(p: PersonViewer, ctx: SubmissionContext, baseline: Access)
  */
 function testSubmissionAccess(viewer: Viewer, ctx: SubmissionContext): Access {
   if (viewer.kind !== "person") return "none";
-  const mine = ctx.contributions.find((c) => c.personId === viewer.personId);
+  // Only a test person of its conference is one of its people, whatever a row says: a real
+  // person, or a test person of another conference, has no part in it.
+  const mine = isTestPersonOf(viewer, ctx.submission.conferenceId)
+    ? ctx.contributions.find((c) => c.personId === viewer.personId)
+    : undefined;
   if (mine?.status === "confirmed") return "submitter";
   if (mine?.status === "invited") return "invitee";
   if (isNeverSubmitted(ctx.submission)) return "none";
@@ -147,6 +157,10 @@ function testSubmissionAccess(viewer: Viewer, ctx: SubmissionContext): Access {
 export function submissionAccess(viewer: Viewer, ctx: SubmissionContext): Access {
   if (ctx.submission.test) return testSubmissionAccess(viewer, ctx);
   const baseline: Access = ctx.submission.status === "published" ? "public" : "none";
+  // And the reverse: a test person (spec 04) is given of a real proposal what the public is,
+  // whatever a row says of them. No real proposal has a test person on it, and none is theirs
+  // to chair or to review.
+  if (viewer.kind === "person" && viewer.testOf) return baseline;
   if (viewer.kind === "public") return baseline;
   if (viewer.kind === "person") return personAccess(viewer, ctx, baseline);
 

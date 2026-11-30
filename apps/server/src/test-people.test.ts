@@ -1,11 +1,12 @@
 import { findLeaks } from "@elochair/policy/testing";
 import { isTestAddress, TEST_PEOPLE_DOMAIN } from "@elochair/schema";
-import { and, desc, eq, like } from "drizzle-orm";
+import { and, desc, eq, like, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type CliContext, runCli } from "./cli";
 import {
   auditLog,
   conferences,
+  invitationSends,
   loginTokens,
   outbox,
   people,
@@ -138,10 +139,30 @@ describe("test people", () => {
       ["author2", "Test author 2", `${K}.author2@${TEST_PEOPLE_DOMAIN}`],
     ]);
     expect(authors.every((p) => isTestAddress(p.email))).toBe(true);
-    // Opening the page again, by another chair, makes nobody twice.
+    // Making them is on record: one row, under the chair who opened the page, with how many.
+    const made = () =>
+      t.db
+        .select()
+        .from(auditLog)
+        .where(
+          and(
+            eq(auditLog.action, "test_people.created"),
+            eq(auditLog.conferenceId, ids[K] as string),
+          ),
+        );
+    expect(await made()).toHaveLength(1);
+    expect((await made())[0]).toMatchObject({
+      actorKind: "human",
+      actorPersonId: await personId(t, "tp-chair@example.org"),
+      targetType: "conference",
+      targetId: ids[K],
+      details: { count: 2, keys: ["author1", "author2"] },
+    });
+    // Opening the page again, by another chair, makes nobody twice, and writes no row.
     expect((await page(cookies.admin)).people.map((p: { id: string }) => p.id)).toEqual(
       authors.map((p) => p.id),
     );
+    expect(await made()).toHaveLength(1);
     // Another conference has none until one of its chairs opens its page.
     const elsewhere = await t.db
       .select()
@@ -504,6 +525,34 @@ describe("a test person exists only in its conference, and a test proposal is ke
     ).toBe(0);
     const invited = await invite(authors[1]?.email ?? "");
     expect(invited.status, JSON.stringify(invited.json)).toBe(201);
+    // Sent again. The rule that holds for every invitation holds here: not within the hour.
+    // The day's limits (five to one address, for a real proposal) do not: they guard real
+    // mailboxes, and this reaches none. Seven more in a day, an hour and a minute apart.
+    const resend = async () =>
+      call(t.public, "POST", `/api/submissions/${testId}/contributors/${authors[1]?.id}/resend`, {
+        cookie: cookies.chair,
+        body: {
+          version: (
+            await call(t.public, "GET", `/api/submissions/${testId}`, { cookie: cookies.chair })
+          ).json.version,
+        },
+      });
+    const tooSoon = await resend();
+    expect(tooSoon.status).toBe(429);
+    const started = t.deps.now();
+    for (let i = 1; i <= 7; i++) {
+      t.setNow(new Date(started.getTime() + i * 61 * 60 * 1000));
+      const again = await resend();
+      expect(again.status, `resend ${i}: ${JSON.stringify(again.json)}`).toBe(204);
+    }
+    expect((await resend()).status).toBe(429);
+    t.setNow(started);
+    // The ledger of invitations has them, as it has every invitation sent.
+    const ledger = await t.db
+      .select()
+      .from(invitationSends)
+      .where(eq(invitationSends.submissionId, testId));
+    expect(ledger.map((r) => r.kind).sort()).toEqual(["invite", ...Array(7).fill("resend")]);
     await back(cookies.chair);
     // The invitation is kept for the second test author, with the link it would carry. That
     // link does not work, for whoever holds it: nobody is a test person by a link, and to it
@@ -552,6 +601,9 @@ describe("a test person exists only in its conference, and a test proposal is ke
     await setPhase(K, "cfp_open");
     const draft = await start(cookies.author);
     expect(draft.status).toBe(201);
+    // (A real invitation, for the reset below: its row in the ledger is not the reset's.)
+    const realInvite = await invite("tp-stranger@example.org", draft.json.id, cookies.author);
+    expect(realInvite.status, JSON.stringify(realInvite.json)).toBe(201);
     for (const email of [authors[0]?.email ?? "", `nobody.author7@${TEST_PEOPLE_DOMAIN}`]) {
       const refused = await invite(email, draft.json.id, cookies.author);
       expect(refused.status, email).toBe(422);
@@ -764,9 +816,68 @@ describe("a test person exists only in its conference, and a test proposal is ke
     const realMail = (await t.db.select().from(outbox)).filter(
       (m) => !isTestAddress(m.toEmail),
     ).length;
+    // What names a test proposal, in any table: every column called submission_id (the
+    // database is asked which, so that a table added later is looked at too) and the audit
+    // log's target. The ledger of invitations is among them, and has no foreign key.
+    const rowsOf = (result: unknown) =>
+      (Array.isArray(result) ? result : (result as { rows: unknown[] }).rows) as Record<
+        string,
+        unknown
+      >[];
+    const testIds = (
+      await t.db.select({ id: submissions.id }).from(submissions).where(eq(submissions.test, true))
+    ).map((r) => r.id);
+    const tables = rowsOf(
+      await t.db.execute(
+        sql`select table_name from information_schema.columns where table_schema = 'public' and column_name = 'submission_id' order by table_name`,
+      ),
+    ).map((r) => String(r.table_name));
+    expect(tables).toContain("invitation_sends");
+    expect(tables.length).toBeGreaterThan(5);
+    const naming = async () => {
+      const found: Record<string, number> = {};
+      for (const table of tables) {
+        const [row] = rowsOf(
+          await t.db.execute(
+            sql`select count(*)::int as n from ${sql.identifier(table)} where submission_id::text in (${sql.join(
+              testIds.map((id) => sql`${id}`),
+              sql`, `,
+            )})`,
+          ),
+        );
+        if (Number(row?.n) > 0) found[table] = Number(row?.n);
+      }
+      return found;
+    };
+    const namedBefore = await naming();
+    expect(Object.keys(namedBefore)).toEqual(
+      expect.arrayContaining(["contributions", "invitation_sends"]),
+    );
+    const testPeopleIds = authors.map((p) => p.id);
+    const ledgerOf = async (who: "test" | "real") =>
+      (await t.db.select().from(invitationSends)).filter(
+        (r) =>
+          (testPeopleIds.includes(r.ownerPersonId) ||
+            testPeopleIds.includes(r.recipientPersonId)) ===
+          (who === "test"),
+      ).length;
+    expect(await ledgerOf("test")).toBe(8);
+    const realLedger = await ledgerOf("real");
+    expect(realLedger).toBeGreaterThanOrEqual(1);
     // A conference admin resets as a chair does.
     const reset = await call(t.public, "POST", at("/reset"), { cookie: cookies.admin, body: {} });
     expect(reset.status).toBe(200);
+    // No row anywhere names a test proposal of this conference any more, and the ledger has
+    // nothing of its test people. The real ledger is as it was.
+    expect(await naming()).toEqual({});
+    expect(await ledgerOf("test")).toBe(0);
+    expect(await ledgerOf("real")).toBe(realLedger);
+    // The one exception is the audit log, which keeps the ids of what happened, as it does
+    // for a draft that was deleted.
+    const logged = (await t.db.select().from(auditLog)).filter(
+      (r) => r.targetId !== null && testIds.includes(r.targetId),
+    );
+    expect(logged.length).toBeGreaterThan(0);
     expect(reset.json).toEqual({ proposals: before.proposals, mail: before.mail, people: 0 });
     expect((await t.db.select().from(submissions).where(eq(submissions.test, true))).length).toBe(
       0,
@@ -930,6 +1041,12 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
       expect(pages.map((p) => p.status)).toEqual([200, 200, 200, 200]);
       const rows = await pg.db.select().from(people).where(eq(people.testOfConferenceId, idB));
       expect(rows.map((p) => p.testKey).sort()).toEqual(["author1", "author2"]);
+      // On record once between them: each row counts what its own request made.
+      const made = await pg.db
+        .select()
+        .from(auditLog)
+        .where(and(eq(auditLog.action, "test_people.created"), eq(auditLog.conferenceId, idB)));
+      expect(made.reduce((n, r) => n + Number((r.details as { count: number }).count), 0)).toBe(2);
     });
 
     it("two chairs resetting at once remove everything once between them", async () => {

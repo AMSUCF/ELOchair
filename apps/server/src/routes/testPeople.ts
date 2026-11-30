@@ -33,9 +33,9 @@ export const testPeopleRoutes = new Hono<AppEnv>()
   // The page: the conference's test people (made on the first visit), how much test data
   // there is, and the first page of the mail kept for them.
   .get("/", async (c) => {
-    const { k } = await chairInPerson(c);
+    const { viewer, k } = await chairInPerson(c);
     const { db } = c.get("deps");
-    const testPeople = await ensureTestPeople(db, k);
+    const testPeople = await ensureTestPeople(db, k, viewer);
     return c.json({
       view: "test_people",
       people: testPeople,
