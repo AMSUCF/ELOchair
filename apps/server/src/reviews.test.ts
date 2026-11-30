@@ -542,6 +542,7 @@ describe("who may read and write a review", () => {
         account: null,
         submissions: false,
         reviews: false,
+        manages: { count: 0, open: null },
       });
     }
     // A content-tier token never gets as far as a route on the public listener.
@@ -1094,6 +1095,7 @@ describe("my reviews: a reviewer's own list", () => {
       account: null,
       submissions: false,
       reviews: false,
+      manages: { count: 0, open: null },
     });
   });
 });

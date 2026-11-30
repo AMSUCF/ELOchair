@@ -55,7 +55,7 @@ export const decisionsEs: Record<keyof typeof decisionsEn, string> = {
   decisionsTitle: "Decisiones",
   decisionsNoAccess: "Solo quienes presiden este congreso pueden ver sus decisiones.",
   decisionsIntro:
-    "Todas las propuestas que aún esperan una decisión, bajo el comité que las revisa. Primero aparecen las que aún no tienen ninguna. Para registrar una decisión, abre la propuesta: sus revisiones están en la misma página. Registrarla no avisa a nadie. Una propuesta a la que ya se comunicó «aceptada» o «no aceptada» deja de aparecer aquí: la encuentras en «Gestionar envíos», por su estado.",
+    "Todas las propuestas que aún esperan una decisión, bajo el comité que las revisa. Primero aparecen las que aún no tienen ninguna. Para registrar una decisión, abre la propuesta: sus revisiones están en la misma página. Registrarla no avisa a nadie. Una propuesta a la que ya se comunicó «aceptada» o «no aceptada» deja de aparecer aquí: la encuentras en «Envíos», por su estado.",
   decisionsNotYet:
     "Todavía no se puede registrar ninguna decisión: el congreso no está en revisión.",
   decisionsExcludedOne: "No aparece 1 propuesta: es tuya, o tienes un conflicto con ella.",

@@ -17,6 +17,10 @@ describe("where a person may be sent after signing in", () => {
     `/en/s/${ID}`,
     `/pt/s/${ID}/cannot-review`,
     "/en/c/made-up-call/manage",
+    // The list of proposals, which has a page of its own, and the list of the conferences a
+    // person manages.
+    "/en/c/made-up-call/submissions",
+    "/pt/manage",
     "/en/c/made-up-call/settings",
     "/en/c/made-up-call/people",
     "/en/c/made-up-call/assignments",

@@ -1,7 +1,7 @@
 import type { ConferenceConfig } from "@elochair/schema";
 import { LIMITS, localize, ROLE_INVITATIONS } from "@elochair/schema/pure";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { Link, useParams } from "react-router";
+import { useParams } from "react-router";
 import {
   type ApiResult,
   api,
@@ -17,6 +17,7 @@ import { Ask, type Asking, type Outcome, type Said, StatusLine, useSaid } from "
 import { formatDateTime, viewerTimeZone } from "../format";
 import { cleanName } from "../forms";
 import { LANG_NAMES, LANGS, type Lang, type MessageKey, useT } from "../i18n";
+import { ManageMenu } from "../manage";
 import { nobodySignedIn, SignInHere } from "../signIn";
 import { Localized, PageHeading } from "../ui";
 import { useApi } from "../useApi";
@@ -350,12 +351,8 @@ export function PeoplePage() {
       <p className="meta">
         <Localized text={config.title} fallback={config.defaultLanguage} />
       </p>
+      <ManageMenu slug={slug} me={me.ok ? me.data : null} />
       <p>{t("peopleIntro")}</p>
-      <p>
-        <Link className="block-link" to={`/${lang}/c/${slug}/manage`}>
-          {t("settingsBackToManage")}
-        </Link>
-      </p>
 
       <section aria-labelledby="people-invite-title">
         <h2 id="people-invite-title">{t("peopleInviteTitle")}</h2>

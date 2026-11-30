@@ -1,4 +1,4 @@
-import { projectMenu, projectSelf, projectSubmission } from "@elochair/policy";
+import { projectManaged, projectMenu, projectSelf, projectSubmission } from "@elochair/policy";
 import {
   AnswerInvitationInput,
   isCallOpen,
@@ -9,7 +9,7 @@ import { and, eq, exists, inArray, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { audit } from "../audit";
 import type { AppEnv } from "../context";
-import { contributions, people, submissions } from "../db/schema";
+import { conferences, contributions, people, submissions } from "../db/schema";
 import { type ConferenceRow, getPerson, listConferences, loadSubmissionRecords } from "../repo";
 import { readEmailChoices, saveEmailChoices } from "../services/notifications";
 import { myReviews } from "../services/reviews";
@@ -97,6 +97,10 @@ export const meRoutes = new Hono<AppEnv>()
   // reviews". The public and an agent are told that nobody is signed in, and nothing is read.
   // It is asked on every page, so a person costs one read: the two fields the frame shows of
   // them, and whether there is any proposal of theirs.
+  // It also says what "Manage conference" in the menu leads to. For that, someone who holds a
+  // role that manages (a chair, an admin, a track chair, a site admin) costs one read more:
+  // each conference's address and phase, from which the projection keeps theirs. Nobody else
+  // causes that read.
   .get("/menu", async (c) => {
     const viewer = c.get("viewer");
     if (viewer.kind !== "person") return c.json(projectMenu(viewer, null, { submissions: false }));
@@ -119,8 +123,26 @@ export const meRoutes = new Hono<AppEnv>()
       })
       .from(people)
       .where(eq(people.id, viewer.personId));
-    return c.json(projectMenu(viewer, own ?? null, { submissions: own?.submissions === true }));
+    const mayManage =
+      viewer.siteAdmin ||
+      viewer.grants.some((g) => ["admin", "chair", "track_chair"].includes(g.role));
+    const all = mayManage
+      ? await db
+          .select({ id: conferences.id, slug: conferences.slug, phase: conferences.phase })
+          .from(conferences)
+      : [];
+    return c.json(
+      projectMenu(viewer, own ?? null, {
+        submissions: own?.submissions === true,
+        conferences: all,
+      }),
+    );
   })
+  // The conferences the person manages, for the list that "Manage conference" leads to
+  // (projectManaged). In person: an agent manages nothing, and is refused as the public is.
+  .get("/conferences", async (c) =>
+    c.json(projectManaged(person(c), await listConferences(c.get("deps").db))),
+  )
   .get("/submissions", async (c) => c.json({ items: await mine(c, ["invited", "confirmed"]) }))
   .get("/invitations", async (c) => c.json({ items: await mine(c, ["invited"]) }))
   // "My reviews" (spec 03, §1.4): the person's own assignments, at each conference where they

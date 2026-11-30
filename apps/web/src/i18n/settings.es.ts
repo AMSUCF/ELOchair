@@ -2,14 +2,13 @@ import type { settingsEn } from "./settings.en";
 
 /** Machine-drafted; to be reviewed by the ELO 2027 team. */
 export const settingsEs: Record<keyof typeof settingsEn, string> = {
-  manageSettingsLink: "Configuración del congreso",
+  manageSettingsLink: "Configuración",
   settingsTitle: "Configuración del congreso",
   settingsNoAccess: "Solo quienes presiden este congreso pueden cambiar su configuración.",
   settingsIntro:
     "Cambia aquí los datos, las fechas, los límites y los textos del congreso, cómo se revisan las propuestas, la redacción de los correos que envía la aplicación y los acuerdos que aceptan las personas. Revisas cada cambio antes de guardarlo, y cada guardado queda registrado.",
   settingsScopeNote:
     "Los formatos, los campos, los idiomas, los grupos de revisión, los criterios y los acuerdos se añaden o se quitan importando una configuración en el servidor, no aquí.",
-  settingsBackToManage: "Volver a los envíos",
   settingsSectionConference: "El congreso",
   settingsSectionDeadlines: "Plazos",
   settingsSectionRules: "Reglas",

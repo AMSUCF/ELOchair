@@ -155,6 +155,8 @@
 /* The wordmark: ELO in mist, "chair" in lime with a soft glow, after the ELO27 mark. */
 .brand {
   flex: none;
+  /* Beside the first line of the links, where they take more than one. */
+  align-self: flex-start;
   display: inline-flex;
   align-items: center;
   min-height: var(--touch);
@@ -171,9 +173,12 @@
   text-shadow: 0 0 14px rgb(201 229 154 / 0.55);
 }
 
-/* Beside the wordmark where the links fit, and on a row of their own where they do not. */
+/* Beside the wordmark, in the room that is left there: links that do not fit on its line go
+   on under the first of them. Where not even the longest fits beside the wordmark, they have
+   rows of their own. */
 .site-nav {
-  min-width: 0;
+  flex: 1 1 0;
+  min-width: min-content;
   display: flex;
   flex-wrap: wrap;
   gap: 0 18px;
@@ -272,7 +277,6 @@
 
 @media (min-width: 46rem) {
   .nav-pill {
-    flex-wrap: nowrap;
     border-radius: var(--radius-pill);
     padding-left: 22px;
   }
@@ -284,10 +288,14 @@
 
   /* The languages and the name go to the right, whether or not there are links before them.
      Only the name gives way when the row is full: it is cut short, and the links and the
-     languages stay whole. */
+     languages stay whole. Where the name has no room at all beside the links (12.5rem is
+     the languages and a name of the least width: someone with all three links, on a screen
+     under some 50rem), the languages and the name take a second row, at its right end:
+     nothing is laid over anything else. */
   .nav-end {
-    flex: 0 1 auto;
-    margin: 0 0 0 auto;
+    flex: 1 1 12.5rem;
+    justify-content: flex-end;
+    margin: 0;
     border-top: 0;
   }
 

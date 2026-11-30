@@ -2,7 +2,6 @@
 export const submissionEn = {
   navMySubmissions: "My submissions",
   confSubmitCta: "Submit a proposal",
-  confManageLink: "Manage submissions",
 
   startTitle: "Start a proposal",
   startIntro: "You can save a draft and come back until the deadline.",
@@ -211,7 +210,14 @@ export const submissionEn = {
   invClosed: "The call has closed. You can still decline.",
   invInvalid: "This invitation link has expired or was already used.",
 
-  manageTitle: "Manage submissions",
+  manageTitle: "Manage conference",
+  manageMenuLabel: "Conference management",
+  manageAllConferences: "Your conferences",
+  managedTitle: "Conferences you manage",
+  managedNone: "You manage no conference.",
+  managedNeedSignIn: "Sign in to see the conferences you manage.",
+  submissionsTitle: "Submissions",
+  backToSubmissions: "Back to the submissions",
   manageNoAccess: "You do not chair this conference.",
   manageCsv: "Download proposals (CSV)",
   manageContribCsv: "Download people (CSV)",
@@ -235,7 +241,7 @@ export const submissionEn = {
   manageNoChair: "{n} that no chair can manage",
   manageIssues: "Problems",
   /*
-   * The phase control on "Manage submissions", for chairs. Each phaseDoes_ sentence says what
+   * The phase control on "Manage conference", for chairs. Each phaseDoes_ sentence says what
    * its phase does in the code as it is (visible() in the server's routes/conferences.ts,
    * isCallOpen, WITHDRAW_PHASES, reviewersCanRead, reviewsOpen in packages/policy,
    * decisionsCanBeRecorded and decisionsCanBeSent, the phase badge on the home page), and reads

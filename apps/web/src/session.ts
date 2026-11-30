@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { api } from "./api";
 
@@ -134,7 +134,20 @@ export type Menu = {
   account: { name: string | null; email: string } | null;
   submissions: boolean;
   reviews: boolean;
+  /**
+   * "Manage conference": how many conferences the person manages, and the one the entry opens
+   * straight away (their only one that is not archived). With none to open it leads to the
+   * list of them.
+   */
+  manages: { count: number; open: string | null };
 };
+
+/**
+ * What the frame knows of whoever is looking, for a page that shows something by it: the menu
+ * of a conference's management pages has a link to the list of conferences for someone who
+ * manages more than one. Null until the server has said, and on a page outside the frame.
+ */
+export const FrameMenu = createContext<Menu | null>(null);
 
 /** What the frame shows of whoever is looking. Null until the server has said. */
 export function useMenu(): Menu | null {
@@ -149,7 +162,9 @@ export function useMenu(): Menu | null {
     asked.current += 1;
     const mine = asked.current;
     api<Menu>("/api/me/menu").then((r) => {
-      if (mine === asked.current) show(r.ok ? r.data : null);
+      if (mine !== asked.current) return;
+      // (An answer from a server of the version before this one says nothing of managing.)
+      show(r.ok ? { ...r.data, manages: r.data.manages ?? { count: 0, open: null } } : null);
     });
   }, [show]);
   const forget = useCallback(() => {
