@@ -13,18 +13,20 @@ import { describedBy, ErrorSummary, FieldError, fieldId, RestoredNotice } from "
 import { LANG_NAMES, type Lang, useT } from "../i18n";
 import { conferenceRoleKey } from "../labels";
 import {
+  asLanguageCode,
   countryCode,
   countryName,
   countryNames,
+  isLanguageCode,
   languageCode,
   languageName,
   languageNames,
-  startsAnotherLanguage,
+  languagesTyped,
 } from "../names";
 import { menuChanged, sessionChanged } from "../session";
 import { nobodySignedIn, SignInHere } from "../signIn";
 import { PageHeading } from "../ui";
-import { sortUnsaved, type UnsavedValues } from "../unsaved";
+import { sortUnsaved, type Unsaved, type UnsavedValues } from "../unsaved";
 import { useApi } from "../useApi";
 import { forgetUnsaved, useUnsaved } from "../useUnsaved";
 import { EmailChoicesSection } from "./EmailChoices";
@@ -58,14 +60,12 @@ const PATHS: readonly string[] = [
 const bioLang = (path: string) => BIO_LANGS.find((l) => path === `bios.${l}`);
 /** The most languages a profile takes (`ProfileInput` in packages/schema). */
 const MAX_LANGUAGES = 10;
-/** A language's code as the server takes it (`LanguageCode` in packages/schema). */
-const LANGUAGE_CODE = /^[a-z]{2,3}(-[A-Z]{2})?$/;
 /** Languages as the form holds them. What the browser kept is asked this before it is used. */
 const isLanguages = (v: unknown): v is string[] =>
   Array.isArray(v) &&
   v.length <= MAX_LANGUAGES &&
   new Set(v).size === v.length &&
-  v.every((code) => typeof code === "string" && LANGUAGE_CODE.test(code));
+  v.every((code) => typeof code === "string" && isLanguageCode(code));
 /** Is `v` a value the form can hold at `path`? */
 const fits = (path: string, v: unknown): v is Value =>
   path === "languages" ? isLanguages(v) : typeof v === "string";
@@ -120,6 +120,24 @@ function withLanguage(chosen: string[], code: string | null): string[] | null {
 function shownValue(path: string, value: Value, lang: Lang): string {
   if (typeof value !== "string") return value.map((code) => languageName(code, lang)).join(", ");
   return path === "country" ? countryName(value, lang) : value;
+}
+
+/**
+ * A kept copy as the form before this one wrote it: the languages were one line of text, codes
+ * between commas or spaces, kept on the saved line of text. It is read as what it was, and
+ * then treated like any other kept value. A draft is never dropped for its shape.
+ */
+function readOlder(found: Unsaved | null): Unsaved | null {
+  if (!found) return null;
+  const older = (values: UnsavedValues): UnsavedValues =>
+    typeof values.languages === "string"
+      ? { ...values, languages: languagesTyped(values.languages).slice(0, MAX_LANGUAGES) }
+      : values;
+  return {
+    ...found,
+    values: older(found.values),
+    ...(found.bases ? { bases: older(found.bases) } : {}),
+  };
 }
 
 /** What differs from `base`, by form path ("affiliation", "bios.es"), as the browser keeps it. */
@@ -261,11 +279,12 @@ function ProfileForm({
    * What an earlier visit left unsaved in this browser. A profile has no versions, so each change
    * was kept with the saved value it was typed on: where that is still the saved value, the
    * change goes back into the form; where the profile was saved somewhere else since, it is a
-   * conflict, and the form shows the saved text until the person has chosen. A value of another
-   * kind than the form holds there (text where the languages are) is left out.
+   * conflict, and the form shows the saved text until the person has chosen. What the form
+   * before this one kept is read first as what it was (readOlder); a value of another kind
+   * than the form holds there is left out.
    */
   const [start] = useState(() => {
-    const sorted = sortUnsaved(found, valuesOf(base));
+    const sorted = sortUnsaved(readOlder(found), valuesOf(base));
     const kept = withUnsaved(base, sorted.restore);
     const conflicts: Conflicts = {};
     for (const [path, { mine, base: typedOn }] of Object.entries(sorted.conflicts)) {
@@ -296,6 +315,8 @@ function ProfileForm({
   const statusRef = useRef<HTMLParagraphElement>(null);
   const addRef = useRef<HTMLInputElement>(null);
   const chosenRef = useRef<HTMLUListElement>(null);
+  /** Is a mouse button down? A tap is one too: the page hears a finger as a mouse button. */
+  const pressed = useRef(false);
   /** A change the person makes. Whatever the status line said ("Profile saved.") is over. */
   const edit = (change: (f: ProfileFields) => ProfileFields) => {
     setForm(change);
@@ -342,6 +363,21 @@ function ProfileForm({
     keep(buffer.values, null, buffer.bases);
   }, [keep, buffer]);
 
+  useEffect(() => {
+    const down = () => {
+      pressed.current = true;
+    };
+    const up = () => {
+      pressed.current = false;
+    };
+    window.addEventListener("mousedown", down, true);
+    window.addEventListener("mouseup", up, true);
+    return () => {
+      window.removeEventListener("mousedown", down, true);
+      window.removeEventListener("mouseup", up, true);
+    };
+  }, []);
+
   /** Back to the saved profile. The notice goes away: focus moves to the line that says so. */
   function discardRestored() {
     setForm(base);
@@ -386,11 +422,13 @@ function ProfileForm({
   };
 
   /**
-   * Add the language that `text` names to the list, and empty the field for the next one. False
-   * when `text` names no language, or the list is full: the text then stays where it is.
+   * Add the language that `text` stands for to the list, and empty the field for the next one:
+   * a language of the list by its name or its code and, with `byCode`, whatever has the form of
+   * a language code, for a language that is in no list. False when `text` is neither, or the
+   * list is full: the text then stays where it is.
    */
-  function addLanguage(text: string): boolean {
-    const code = languageCode(text, lang);
+  function addLanguage(text: string, byCode = false): boolean {
+    const code = languageCode(text, lang) ?? (byCode ? asLanguageCode(text) : null);
     const chosen = withLanguage(form.languages, code);
     if (!code || !chosen) return false;
     edit((f) => ({ ...f, languages: chosen }));
@@ -400,26 +438,60 @@ function ProfileForm({
   }
 
   /**
-   * A name picked from the suggestions is added at once. So is one typed to its end, unless it
-   * is also the beginning of another ("Malay", "Malayalam"): that one waits for Enter, or for
-   * the save. A browser says that a suggestion was picked by the kind of the event, or (Chrome)
-   * by an event that has no kind; typing always has one.
+   * A name picked from the suggestions is added at once. What is typed waits in the field, in
+   * sight, for Enter or the Add button: typing alone adds nothing, so that "Malay" is not taken
+   * before "Malayalam" is written, nor the code "no" before "Norwegian". A browser says that a
+   * suggestion was picked by the kind of the event, or (Chrome) by an event that has no kind;
+   * typing always has one.
    */
   function typeLanguage(e: ChangeEvent<HTMLInputElement>) {
     const text = e.target.value;
     const kind = (e.nativeEvent as InputEvent).inputType;
     const picked = kind === undefined || kind === "insertReplacementText";
-    if ((picked || !startsAnotherLanguage(text, lang)) && addLanguage(text)) return;
+    if (picked && addLanguage(text)) return;
     setAdding(text);
+    // An edit like any other: whatever the status line said ("Profile saved.") is over.
+    setMessage("");
   }
 
   /**
-   * Enter in the languages' field adds the language typed there, and saves nothing. With text
-   * that names no language it is Enter as in any other field: the save says what is wrong.
+   * Enter in the field, or the Add button: what is typed is added, a language that is in no
+   * list by its code. Text that is neither a name nor a code stays, and the page says what the
+   * field takes, as it says its other errors.
    */
+  function addTyped() {
+    if (!adding.trim() || addLanguage(adding, true)) return;
+    setIssues((now) => [
+      ...now.filter((i) => i.path !== "languages"),
+      { path: "languages", code: "choose_language" },
+    ]);
+    setMessage("");
+  }
+
+  /** Enter in the languages' field adds what is typed there, and saves nothing. */
   function enterLanguage(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key !== "Enter" || e.nativeEvent.isComposing || !adding.trim()) return;
-    if (addLanguage(adding)) e.preventDefault();
+    e.preventDefault();
+    addTyped();
+  }
+
+  /** Text that waits in the field and stands for a language of the list is added. */
+  function addWaiting() {
+    if (adding.trim()) addLanguage(adding);
+  }
+  const waiting = useRef(addWaiting);
+  waiting.current = addWaiting;
+
+  /**
+   * When the field is left, a name or a code of the list that waits in it is added: nothing
+   * complete is left waiting. Left by a press on something else, it is added once the press is
+   * over and has done its work: a row added under the finger would move what was pressed away,
+   * and the press would do nothing.
+   */
+  function leaveLanguages() {
+    if (!pressed.current) addWaiting();
+    else
+      window.addEventListener("mouseup", () => setTimeout(() => waiting.current()), { once: true });
   }
 
   /**
@@ -445,8 +517,9 @@ function ProfileForm({
     if (form.country && form.country !== base.country && !countryCode(form.country, lang)) {
       problems.push({ path: "country", code: "choose_country" });
     }
-    // Text still waiting in the languages' field: a language's name is taken as chosen, and
-    // anything else is said, never dropped in silence.
+    // Text still waiting in the languages' field. A language of the list is taken as chosen
+    // (the field adds it when it is left, and not every browser leaves a field for a button).
+    // Anything else is said, never dropped in silence; a code of no list is not guessed at.
     const chosen = adding.trim()
       ? withLanguage(form.languages, languageCode(adding, lang))
       : form.languages;
@@ -547,17 +620,32 @@ function ProfileForm({
       <label htmlFor={fieldId("languages")}>{t("profileLanguages")}</label>
       {/* At the limit the field takes no more, and the line under it says why. It is read-only
           and not disabled, so that it keeps the focus it may have. */}
-      <input
-        id={fieldId("languages")}
-        ref={addRef}
-        list="language-names"
-        autoComplete="off"
-        value={adding}
-        readOnly={full}
-        onChange={typeLanguage}
-        onKeyDown={enterLanguage}
-        aria-describedby={describedBy("languages", issues, "languages-help")}
-      />
+      <div className="with-button">
+        <input
+          id={fieldId("languages")}
+          ref={addRef}
+          list="language-names"
+          autoComplete="off"
+          value={adding}
+          readOnly={full}
+          onChange={typeLanguage}
+          onKeyDown={enterLanguage}
+          onBlur={leaveLanguages}
+          aria-describedby={describedBy("languages", issues, "languages-help")}
+        />
+        <button
+          type="button"
+          className="secondary"
+          aria-label={t("profileLanguageAdd")}
+          aria-disabled={full ? "true" : undefined}
+          onClick={() => {
+            addTyped();
+            addRef.current?.focus();
+          }}
+        >
+          {t("profileAdd")}
+        </button>
+      </div>
       <datalist id="language-names">
         {languages.map((name) => (
           <option key={name} value={name} />

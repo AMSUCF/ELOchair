@@ -172,7 +172,8 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   issue_not_integer: "Escribe un número entero.",
   issue_generic: "Revisa este valor.",
   issue_choose_country: "Elige un país de la lista o deja el campo vacío.",
-  issue_choose_language: "Elige un idioma de la lista o borra lo que escribiste.",
+  issue_choose_language:
+    "Elige un idioma de la lista, o escribe su nombre o su código ISO 639 y pulsa Añadir. Para no añadir ninguno, vacía el campo.",
 
   myTitle: "Mis envíos",
   myEmpty: "Aún no tienes propuestas.",
@@ -187,10 +188,12 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   profileCountryHelp: "Empieza a escribir y elige tu país de la lista.",
   profileLanguages: "Idiomas en los que trabajas",
   profileLanguagesHelp:
-    "Empieza a escribir y elige un idioma de la lista. Se añade abajo. Puedes añadir hasta {max}.",
+    "Empieza a escribir y elige un idioma de la lista, o escribe su nombre y pulsa Añadir. Un idioma que no esté en la lista se puede añadir con su código ISO 639, como nah. Puedes añadir hasta {max}.",
   profileLanguagesFull:
     "Has elegido {max} idiomas, el máximo de un perfil. Quita uno para añadir otro.",
   profileLanguagesChosen: "Idiomas que has elegido",
+  profileAdd: "Añadir",
+  profileLanguageAdd: "Añadir idioma",
   profileRemove: "Quitar",
   profileLanguageRemove: "Quitar {language}",
   profileLanguageAdded: "{language} está en tu lista.",

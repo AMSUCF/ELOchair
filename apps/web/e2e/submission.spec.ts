@@ -1214,13 +1214,13 @@ test("unsaved text in a proposal survives a reload or a lost tab, until it is sa
  * "Your profile" takes a country and languages by name, and "Save profile" is there to press
  * only when something changed (spec 02, §1.6). It runs on a session a test already has, on
  * "Your account": a sign-in of its own would be one more of the sign-in links the server
- * rations. It needs listenForAnnouncements, and leaves a country and two languages saved and
+ * rations. It needs listenForAnnouncements, and leaves a country and six languages saved and
  * nothing unsaved.
  */
 async function profileByName(page: Page) {
   const NOTHING = "There are no changes to save.";
   const UNSAVED = "You have unsaved changes.";
-  const sent: unknown[] = [];
+  const sent: { country: string | null; languages: string[] }[] = [];
   const listen = (r: Request) => {
     if (r.method() === "PUT" && new URL(r.url()).pathname === "/api/me/profile") {
       sent.push(r.postDataJSON());
@@ -1234,6 +1234,7 @@ async function profileByName(page: Page) {
   const summary = page.locator(".error-summary");
   const country = page.getByLabel("Country");
   const add = page.getByLabel("Languages you work in");
+  const addButton = page.getByRole("button", { name: "Add language", exact: true });
   const chosen = page.getByRole("list", { name: "Languages you have chosen" });
   const pronouns = page.getByLabel("Pronouns (optional)");
   // What a browser does when a suggestion is picked: the whole name at once, in an event that
@@ -1243,6 +1244,21 @@ async function profileByName(page: Page) {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(el, value);
       el.dispatchEvent(new Event("input", { bubbles: true }));
     }, name);
+  /**
+   * The languages the page offers, with those already chosen from the list: every language of
+   * the list, and no two that read the same. In this browser's own names, which are not the
+   * unit tests' (it has none for some fifty of them).
+   */
+  const expectEveryLanguageOnce = async (offered: number) => {
+    const suggested = await page
+      .locator("#language-names option")
+      .evaluateAll((all) => all.map((option) => (option as HTMLOptionElement).value));
+    expect(suggested).toHaveLength(offered);
+    const names = [...suggested, ...(await page.locator("ul.chosen span").allTextContents())];
+    const read = names.map((name) => name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase());
+    expect(new Set(read).size).toBe(names.length);
+    return suggested;
+  };
 
   // On arrival there is nothing to save. The button is in its place and says that it does
   // nothing; the line under it says why, to the eye and, as the button's description, to a
@@ -1266,11 +1282,20 @@ async function profileByName(page: Page) {
   await expect(state).toHaveText(NOTHING);
 
   // The country is a text field with the browser's own suggestions: every country's name, in
-  // the language of the page. Browsers may still fill it.
+  // the language of the page, Kosovo's among them. Browsers may still fill it.
   await expect(country).toHaveAttribute("list", "country-names");
   await expect(country).toHaveAttribute("autocomplete", "country-name");
-  await expect(page.locator("#country-names option")).toHaveCount(249);
+  await expect(page.locator("#country-names option")).toHaveCount(250);
   await expect(page.locator('#country-names option[value="Colombia"]')).toHaveCount(1);
+  await expect(page.locator('#country-names option[value="Kosovo"]')).toHaveCount(1);
+  // So are the languages: all 186 of the list, each under a name of its own. Where the browser
+  // has no name for one, or one name for two, the code is beside the name.
+  const suggested = await expectEveryLanguageOnce(186);
+  expect(suggested).toContain("Spanish");
+  expect(suggested).toContain("Twi (tw)");
+  expect(suggested.some((name) => /^Akan( \(ak\))?$/.test(name))).toBe(true);
+  expect(suggested.some((name) => /^Tibetan( \(bo\))?$/.test(name))).toBe(true);
+  expect(suggested.some((name) => /^Nahuatl( \(nah\))?$/.test(name))).toBe(true);
 
   // Text that is no country's name is not sent: the page says what to do, in the summary that
   // takes the focus and under the field, and the summary's link leads to the field.
@@ -1293,48 +1318,72 @@ async function profileByName(page: Page) {
   await page.keyboard.type("colombia");
   await page.keyboard.press("Tab");
   await expect(country).toHaveValue("Colombia");
-  // The next field takes languages, one at a time: a name typed to its end is added to the
-  // list under the field, which is empty again for the next one.
+  // The next field takes languages, one at a time. What is typed waits in the field, in sight:
+  // typing adds nothing by itself. Enter adds it to the list under the field, saves nothing,
+  // and the field is empty for the next one.
   await expect(add).toBeFocused();
   await page.keyboard.type("Spanish");
+  await expect(add).toHaveValue("Spanish");
+  await expect(chosen).toHaveCount(0);
+  await page.keyboard.press("Enter");
   await expect(add).toHaveValue("");
   await expect(chosen.locator("span")).toHaveText(["Spanish"]);
   await expect.poll(() => announcements(page)).toContain("Spanish is in your list.");
-  // "Malay" is also how "Malayalam" begins: typed, it waits. Enter adds it, and saves nothing.
-  await page.keyboard.type("Malay");
-  await expect(add).toHaveValue("Malay");
-  await page.keyboard.press("Enter");
-  await expect(add).toHaveValue("");
-  await expect(chosen.locator("span")).toHaveText(["Spanish", "Malay"]);
   expect(sent).toEqual([]);
-  // Picked from the suggestions, a name is added at once, also one that begins another
-  // ("Norwegian Bokmål"). What is chosen is no longer suggested.
+  // A name that is complete is not left waiting when the field is left: it is added. The Add
+  // button is next, named for what it does.
+  await page.keyboard.type("Malay");
+  await page.keyboard.press("Tab");
+  await expect(addButton).toBeFocused();
+  await expectTouchTarget(addButton);
+  await expect(chosen.locator("span")).toHaveText(["Spanish", "Malay"]);
+  // Picked from the suggestions, a name is added at once. What is chosen is no longer suggested.
   await pick(add, "Norwegian");
   await expect(chosen.locator("span")).toHaveText(["Spanish", "Malay", "Norwegian"]);
   await expect(page.locator('#language-names option[value="Norwegian"]')).toHaveCount(0);
   await expect(page.locator('#language-names option[value="Portuguese"]')).toHaveCount(1);
+  // A code is a way in as well, with Enter or Add and never by typing alone: a code of the
+  // list is its language, and a language that is in no list is entered by its code, and shown
+  // by it. Akan and Twi, which the browser calls by one name, are two languages here.
+  await add.fill("nah");
+  await expect(add).toHaveValue("nah");
+  await addButton.click();
+  await expect(add).toBeFocused();
+  await expect(chosen.locator("span").nth(3)).toHaveText(/^Nahuatl( \(nah\))?$/);
+  await add.fill("quc");
+  await expect(chosen.locator("span")).toHaveCount(4);
+  await addButton.click();
+  await add.fill("Twi");
+  await page.keyboard.press("Enter");
+  await expect(chosen.locator("span")).toHaveText([
+    "Spanish",
+    "Malay",
+    "Norwegian",
+    /^Nahuatl( \(nah\))?$/,
+    "quc",
+    "Twi (tw)",
+  ]);
   // Each language has a button that removes it, named for it. The focus goes on to the next
   // one's, so that nobody is left nowhere, and a screen reader is told what went.
-  await page.keyboard.press("Tab");
-  await expect(chosen.getByRole("button", { name: "Remove Spanish" })).toBeFocused();
-  await page.keyboard.press("Tab");
   const removeMalay = chosen.getByRole("button", { name: "Remove Malay" });
-  await expect(removeMalay).toBeFocused();
+  await removeMalay.focus();
   await expectTouchTarget(removeMalay);
   await page.keyboard.press("Enter");
-  await expect(chosen.locator("span")).toHaveText(["Spanish", "Norwegian"]);
+  await expect(chosen.locator("span")).toHaveCount(5);
   await expect(chosen.getByRole("button", { name: "Remove Norwegian" })).toBeFocused();
   await expect.poll(() => announcements(page)).toContain("Malay is no longer in your list.");
 
-  // Text left in the field that is no language is said, not dropped: nothing is sent.
-  await add.fill("Klingon");
-  await save.click();
+  // Text that is neither a name nor a code is not added: the page says what the field takes.
+  // Left waiting, it is said at the save too, and nothing is sent.
+  const what =
+    "Choose a language from the list, or type its name or its ISO 639 code and press Add. To add none, clear the field.";
+  await add.fill("Klingon language");
+  await addButton.click();
   await expect(summary).toBeFocused();
-  await expect(
-    summary.getByRole("link", {
-      name: "Choose a language from the list, or clear what you typed.",
-    }),
-  ).toBeVisible();
+  await expect(summary.getByRole("link", { name: what })).toBeVisible();
+  await expect(add).toHaveValue("Klingon language");
+  await save.click();
+  await expect(summary.getByRole("link", { name: what })).toBeVisible();
   expect(sent).toEqual([]);
   await add.fill("");
 
@@ -1345,7 +1394,7 @@ async function profileByName(page: Page) {
   await page.keyboard.press("Enter");
   await expect(saved).toBeVisible();
   expect(sent).toHaveLength(1);
-  expect(sent[0]).toMatchObject({ country: "CO", languages: ["es", "no"] });
+  expect(sent[0]).toMatchObject({ country: "CO", languages: ["es", "no", "nah", "quc", "tw"] });
   await expect(save).toBeDisabled();
   await expect(save).toBeFocused();
   await expect(state).toHaveText(NOTHING);
@@ -1355,57 +1404,98 @@ async function profileByName(page: Page) {
   await page.setViewportSize({ width: 360, height: 780 });
   await expectNoHorizontalScroll(page);
   await page.setViewportSize({ width: 390, height: 844 });
-  // The next change enables the button, and "Profile saved." is no longer said.
-  await pronouns.fill("she");
+  // The next change enables the button, and "Profile saved." is no longer said. Text typed in
+  // the languages' field is such a change, though it is not a language yet.
+  await add.pressSequentially("Fre");
   await expect(save).toBeEnabled();
   await expect(saved).toHaveCount(0);
-  await pronouns.fill("");
+  // A complete name that waits is saved with the rest. On a screen tall enough to show the
+  // field and the button together, the press on the button is not lost to the row that the
+  // name becomes, which moves the button down: the row is added once the press is over.
+  await add.pressSequentially("nch");
+  await expect(add).toHaveValue("French");
+  await page.setViewportSize({ width: 390, height: 2400 });
+  await save.click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(saved).toBeVisible();
+  expect(sent[1]?.languages).toEqual(["es", "no", "nah", "quc", "tw", "fr"]);
+  await expect(chosen.locator("span")).toHaveCount(6);
   await expect(save).toBeDisabled();
 
   // A profile takes ten languages. With ten the field takes no more and says so, until one
   // is removed.
-  for (const name of ["French", "Italian", "German", "Quechua", "Guarani", "Aymara", "Catalan"]) {
+  for (const name of ["Italian", "German", "Quechua"]) {
     await add.fill(name);
+    await add.press("Enter");
   }
   await expect(add).toBeEditable();
-  await add.fill("Galician");
+  await add.fill("Guarani");
+  await add.press("Enter");
   await expect(chosen.locator("span")).toHaveCount(10);
   await expect(add).not.toBeEditable();
+  await expect(addButton).toBeDisabled();
   await expect(add).toHaveAccessibleDescription(
     "You have chosen 10 languages, the most a profile can have. Remove one to add another.",
   );
   await expectNoHorizontalScroll(page);
-  for (const name of ["French", "Italian", "German", "Quechua", "Guarani", "Aymara", "Catalan"]) {
+  for (const name of ["Italian", "German", "Quechua", "Guarani"]) {
     await chosen.getByRole("button", { name: `Remove ${name}` }).click();
   }
   await expect(add).toBeEditable();
-  await chosen.getByRole("button", { name: "Remove Galician" }).click();
   await expect(save).toBeDisabled();
+  await expect.poll(() => unsavedKeys(page)).toEqual([]);
 
-  // A country and a language that were not saved are kept by the browser like any unsaved
-  // text. Put back after a reload, they are something to save; discarded, they are not.
-  await country.fill("Brazil");
-  await add.fill("Portuguese");
-  await expect.poll(() => unsavedKeys(page)).toHaveLength(1);
+  // What the form before this one kept in the browser was one line of text: codes between
+  // commas, on the saved line of text. It is read as what it was and put back like any other
+  // kept change; what the server would not take ("EN") is left out.
+  await page.evaluate(async () => {
+    const { person } = await (await fetch("/api/me", { credentials: "same-origin" })).json();
+    localStorage.setItem(
+      `elochair:unsaved:1:${encodeURIComponent(person.id)}:profile`,
+      JSON.stringify({
+        version: null,
+        at: Date.now(),
+        values: { languages: `${person.languages.join(", ")}, pt EN` },
+        bases: { languages: person.languages.join(", ") },
+      }),
+    );
+  });
   await page.reload();
   await expect(page.getByText(RESTORED)).toBeVisible();
-  await expect(country).toHaveValue("Brazil");
-  await expect(chosen.locator("span")).toHaveText(["Spanish", "Norwegian", "Portuguese"]);
+  await expect(chosen.locator("span")).toHaveCount(7);
+  await expect(chosen.locator("span").last()).toHaveText("Portuguese");
   await expect(save).toBeEnabled();
   await expect(state).toHaveText(UNSAVED);
-  // The names are in the language of the page, whichever it was typed in.
+  // A country that was not saved is kept like any unsaved text, as its code: put back after a
+  // reload, in whichever language the page is then. The names are in the language of the page.
+  await country.fill("Brazil");
+  await expect.poll(() => wholeStore(page)).toContain('\\"country\\":\\"BR\\"');
   await page.goto("/es/me");
   await expect(page.getByLabel("País")).toHaveValue("Brasil");
   await expect(
     page.getByRole("list", { name: "Idiomas que has elegido" }).locator("span"),
-  ).toHaveText(["Español", "Noruego", "Portugués"]);
+  ).toHaveText([
+    "Español",
+    "Noruego",
+    /^Náhuatl( \(nah\))?$/,
+    "quc",
+    "Twi (tw)",
+    "Francés",
+    "Portugués",
+  ]);
+  await expectEveryLanguageOnce(180);
+  await page.goto("/pt/me");
+  await expect(page.getByLabel("País")).toHaveValue("Brasil");
+  await expectEveryLanguageOnce(180);
+  // Discarded, they are nothing to save.
   await page.goto("/en/me");
+  await expect(country).toHaveValue("Brazil");
   await page.getByRole("button", { name: "Discard unsaved changes" }).click();
   await expect(country).toHaveValue("Colombia");
-  await expect(chosen.locator("span")).toHaveText(["Spanish", "Norwegian"]);
+  await expect(chosen.locator("span")).toHaveCount(6);
   await expect(save).toBeDisabled();
   await expect.poll(() => unsavedKeys(page)).toEqual([]);
-  expect(sent).toHaveLength(1);
+  expect(sent).toHaveLength(2);
   page.off("request", listen);
 }
 

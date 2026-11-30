@@ -75,6 +75,18 @@ input[readonly] {
   background: var(--sunken);
 }
 
+/* A field and the button that acts on what is typed in it, side by side (the profile's
+   languages and Add). */
+.with-button {
+  display: flex;
+  gap: 8px;
+}
+
+.with-button > input {
+  flex: 1;
+  min-width: 0;
+}
+
 /*
  * What a person has chosen with the field above it (the profile's languages): a row to each,
  * its name and the button that removes it. No wider than a field of a short form.

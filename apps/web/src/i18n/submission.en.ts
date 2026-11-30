@@ -166,7 +166,8 @@ export const submissionEn = {
   issue_not_integer: "Enter a whole number.",
   issue_generic: "Check this value.",
   issue_choose_country: "Choose a country from the list, or leave the field empty.",
-  issue_choose_language: "Choose a language from the list, or clear what you typed.",
+  issue_choose_language:
+    "Choose a language from the list, or type its name or its ISO 639 code and press Add. To add none, clear the field.",
 
   myTitle: "My submissions",
   myEmpty: "You have no proposals yet.",
@@ -181,10 +182,12 @@ export const submissionEn = {
   profileCountryHelp: "Start typing, then choose your country from the list.",
   profileLanguages: "Languages you work in",
   profileLanguagesHelp:
-    "Start typing, then choose a language from the list. It is added below. You can add up to {max}.",
+    "Start typing, then choose a language from the list, or type its name and press Add. A language that is not in the list can be added by its ISO 639 code, such as nah. You can add up to {max}.",
   profileLanguagesFull:
     "You have chosen {max} languages, the most a profile can have. Remove one to add another.",
   profileLanguagesChosen: "Languages you have chosen",
+  profileAdd: "Add",
+  profileLanguageAdd: "Add language",
   profileRemove: "Remove",
   profileLanguageRemove: "Remove {language}",
   profileLanguageAdded: "{language} is in your list.",

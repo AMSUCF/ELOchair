@@ -1,41 +1,47 @@
-import { ProfileInput } from "@elochair/schema";
+import { LanguageCode, ProfileInput } from "@elochair/schema";
 import { describe, expect, it } from "vitest";
 import { LANGS } from "./i18n";
 import {
+  asLanguageCode,
   COUNTRY_CODES,
   countryCode,
   countryName,
   countryNames,
+  isLanguageCode,
   LANGUAGE_CODES,
   languageCode,
+  languageLabels,
   languageName,
   languageNames,
-  startsAnotherLanguage,
+  languagesTyped,
 } from "./names";
 
 /** A profile the server takes, to ask it about one country or one list of languages. */
 const profile = { displayName: "Ana", affiliation: null, pronouns: null, orcid: null, bios: {} };
+/** As a reader compares two names: without capitals or accents. */
+const read = (name: string) => name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
 describe("the two lists of codes", () => {
-  it("has ISO 3166-1's 249 countries, each once, and the server takes every one", () => {
-    expect(COUNTRY_CODES).toHaveLength(249);
-    expect(new Set(COUNTRY_CODES).size).toBe(249);
+  it("has ISO 3166-1's 249 countries and Kosovo, each once, and the server takes every one", () => {
+    expect(COUNTRY_CODES).toHaveLength(250);
+    expect(new Set(COUNTRY_CODES).size).toBe(250);
     for (const country of COUNTRY_CODES) {
       expect(ProfileInput.safeParse({ ...profile, country, languages: [] }).success, country).toBe(
         true,
       );
     }
-    // The United Kingdom is GB there, and Kosovo's XK is not one of its codes.
+    // The United Kingdom is GB there; Kosovo's XK is not ISO's, and is in the list all the same.
     expect(COUNTRY_CODES).toContain("GB");
     expect(COUNTRY_CODES).not.toContain("UK");
-    expect(COUNTRY_CODES).not.toContain("XK");
+    expect(COUNTRY_CODES).toContain("XK");
   });
 
-  it("has ISO 639-1's 183 languages, each once, and the server takes every one", () => {
-    expect(LANGUAGE_CODES).toHaveLength(183);
-    expect(new Set(LANGUAGE_CODES).size).toBe(183);
+  it("has ISO 639-1's 183 languages and three more, each once, and the server takes every one", () => {
+    expect(LANGUAGE_CODES).toHaveLength(186);
+    expect(new Set(LANGUAGE_CODES).size).toBe(186);
+    expect(LANGUAGE_CODES.filter((code) => code.length === 2)).toHaveLength(183);
+    expect(LANGUAGE_CODES.filter((code) => code.length === 3)).toEqual(["nah", "arn", "guc"]);
     for (const code of LANGUAGE_CODES) {
-      expect(code).toMatch(/^[a-z]{2}$/);
       expect(
         ProfileInput.safeParse({ ...profile, country: null, languages: [code] }).success,
         code,
@@ -78,6 +84,15 @@ describe("countries by name", () => {
     expect(countryCode("España", "pt")).toBe("ES");
   });
 
+  it("knows Kosovo, by its name and by its code", () => {
+    for (const lang of LANGS) {
+      expect(countryCode("Kosovo", lang)).toBe("XK");
+      expect(countryCode("XK", lang)).toBe("XK");
+      expect(countryName("XK", lang)).toBe("Kosovo");
+      expect(countryNames(lang)).toContain("Kosovo");
+    }
+  });
+
   it("answers null for text that is no country's name", () => {
     for (const lang of LANGS) {
       for (const text of ["", "   ", "Atlantis", "Colomb", "Colombia and more", "U", "USA"]) {
@@ -86,7 +101,7 @@ describe("countries by name", () => {
     }
   });
 
-  it("takes a code typed as it is stored, and only so", () => {
+  it("takes a code of the list typed as it is stored, and only so", () => {
     expect(countryCode("CO", "en")).toBe("CO");
     expect(countryCode(" CO ", "es")).toBe("CO");
     // In small letters it is the beginning of a name, not a code; and XX is no country.
@@ -106,10 +121,10 @@ describe("countries by name", () => {
   it("suggests every country once, by a name that leads back to it", () => {
     for (const lang of LANGS) {
       const names = countryNames(lang);
-      expect(names).toHaveLength(249);
-      expect(new Set(names).size).toBe(249);
+      expect(names).toHaveLength(250);
+      expect(new Set(names).size).toBe(250);
       const codes = names.map((name) => countryCode(name, lang));
-      expect(new Set(codes).size).toBe(249);
+      expect(new Set(codes).size).toBe(250);
       for (const [i, name] of names.entries()) {
         expect(countryName(codes[i] as string, lang)).toBe(name);
       }
@@ -145,10 +160,40 @@ describe("languages by name", () => {
     expect(languageCode("French", "pt")).toBe("fr");
   });
 
-  it("answers null for text that is no language's name, a code included", () => {
+  it("takes a code of the list for its language, however a keyboard set its capitals", () => {
     for (const lang of LANGS) {
-      for (const text of ["", "  ", "Klingon", "Spani", "es", "en", "pt-BR"]) {
+      expect(languageCode("es", lang)).toBe("es");
+      expect(languageCode(" bo ", lang)).toBe("bo");
+      expect(languageCode("nah", lang)).toBe("nah");
+      expect(languageCode("Nah", lang)).toBe("nah");
+      expect(languageCode("TW", lang)).toBe("tw");
+    }
+  });
+
+  it("answers null for what is neither a name nor a code of the list", () => {
+    for (const lang of LANGS) {
+      for (const text of ["", "  ", "Klingon", "Spani", "quc", "pt-BR", "xx", "es, en"]) {
         expect(languageCode(text, lang), text).toBeNull();
+      }
+    }
+  });
+
+  it("knows the three languages added by hand, by their names in the three languages", () => {
+    for (const lang of LANGS) {
+      for (const name of ["Nahuatl", "náhuatl", "Náuatle", "nahuatl"]) {
+        expect(languageCode(name, lang), name).toBe("nah");
+      }
+      for (const name of ["Mapudungun", "mapudungun"]) {
+        expect(languageCode(name, lang), name).toBe("arn");
+      }
+      for (const name of ["Wayuunaiki", "wayuunaiki"]) {
+        expect(languageCode(name, lang), name).toBe("guc");
+      }
+      // Whatever each is called here (a browser may have its own name for it), the name is
+      // suggested and leads back to it.
+      for (const code of ["nah", "arn", "guc"]) {
+        expect(languageNames(lang)).toContain(languageName(code, lang));
+        expect(languageCode(languageName(code, lang), lang)).toBe(code);
       }
     }
   });
@@ -156,37 +201,134 @@ describe("languages by name", () => {
   it("shows a stored code that is not in the list as the code itself", () => {
     for (const lang of LANGS) {
       expect(languageName("pt-BR", lang)).toBe("pt-BR");
-      expect(languageName("nah", lang)).toBe("nah");
+      expect(languageName("quc", lang)).toBe("quc");
       expect(languageName("xx", lang)).toBe("xx");
     }
   });
 
-  it("suggests each name once, and every name leads to a language that shows as it", () => {
+  it("offers every language of the list, and no two suggestions read the same", () => {
     for (const lang of LANGS) {
       const names = languageNames(lang);
-      expect(new Set(names).size).toBe(names.length);
-      // Nearly every code has a name of its own. (Where two share one, it is suggested once.)
-      expect(names.length).toBeGreaterThan(170);
-      for (const name of names) {
-        const code = languageCode(name, lang);
-        expect(LANGUAGE_CODES, name).toContain(code);
-        expect(languageName(code as string, lang)).toBe(name);
-      }
-      for (const wanted of ["en", "es", "pt", "fr", "qu", "gn", "ay"]) {
-        expect(names).toContain(languageName(wanted, lang));
+      expect(names).toHaveLength(LANGUAGE_CODES.length);
+      expect(new Set(names.map(read)).size).toBe(names.length);
+      const codes = names.map((name) => languageCode(name, lang));
+      expect(new Set(codes)).toEqual(new Set(LANGUAGE_CODES));
+      for (const [i, name] of names.entries()) {
+        expect(languageName(codes[i] as string, lang)).toBe(name);
       }
     }
   });
 
-  it("says when a name is also the beginning of another", () => {
-    expect(startsAnotherLanguage("Malay", "en")).toBe(true);
-    expect(startsAnotherLanguage("malay", "en")).toBe(true);
-    expect(startsAnotherLanguage("Malayalam", "en")).toBe(false);
-    expect(startsAnotherLanguage("Spanish", "en")).toBe(false);
-    expect(startsAnotherLanguage("Español", "es")).toBe(false);
-    expect(startsAnotherLanguage("Português", "pt")).toBe(false);
-    // A name of another language that the page's language goes on from, or its own does.
-    expect(startsAnotherLanguage("Portugues", "en")).toBe(true);
-    expect(startsAnotherLanguage("turco", "en")).toBe(true);
+  it("tells Akan and Twi apart, which browsers call by one name", () => {
+    for (const lang of LANGS) {
+      expect(languageCode("Akan", lang)).toBe("ak");
+      expect(languageCode("Twi", lang)).toBe("tw");
+      expect(read(languageName("ak", lang))).not.toBe(read(languageName("tw", lang)));
+      expect(languageCode(languageName("ak", lang), lang)).toBe("ak");
+      expect(languageCode(languageName("tw", lang), lang)).toBe("tw");
+    }
+  });
+});
+
+describe("what a language is called, whatever the browser knows", () => {
+  /** Every label, for a browser that answers `nameOf`; and that no two read the same. */
+  const labelsFor = (locale: string, nameOf: (code: string) => string | undefined) => {
+    const labels = languageLabels(locale, nameOf);
+    expect([...labels.keys()]).toEqual(LANGUAGE_CODES);
+    expect(new Set([...labels.values()].map(read)).size).toBe(LANGUAGE_CODES.length);
+    return labels;
+  };
+
+  it("uses the browser's name where it has one of its own", () => {
+    const labels = labelsFor("es", (code) => ({ es: "español", en: "inglés" })[code]);
+    expect(labels.get("es")).toBe("Español");
+    expect(labels.get("en")).toBe("Inglés");
+  });
+
+  it("gives a language the browser does not name its name from the list, with its code", () => {
+    // What Playwright's Chromium does: no name for Tibetan, Navajo, Northern Sami and others.
+    const knows: Record<string, string> = { es: "Spanish", ak: "Akan", tw: "Akan" };
+    const labels = labelsFor("en", (code) => knows[code]);
+    expect(labels.get("es")).toBe("Spanish");
+    expect(labels.get("bo")).toBe("Tibetan (bo)");
+    expect(labels.get("nv")).toBe("Navajo (nv)");
+    expect(labels.get("se")).toBe("Northern Sami (se)");
+    expect(labels.get("nah")).toBe("Nahuatl (nah)");
+    expect(labels.get("arn")).toBe("Mapudungun (arn)");
+    expect(labels.get("guc")).toBe("Wayuunaiki (guc)");
+  });
+
+  it("names the three languages added by hand in the language of the page", () => {
+    expect(labelsFor("es", () => undefined).get("nah")).toBe("Náhuatl (nah)");
+    expect(labelsFor("es", () => undefined).get("arn")).toBe("Mapudungun (arn)");
+    expect(labelsFor("pt-PT", () => undefined).get("nah")).toBe("Náuatle (nah)");
+    expect(labelsFor("pt-PT", () => undefined).get("guc")).toBe("Wayuunaiki (guc)");
+    // Every other language the browser does not name has its English name.
+    expect(labelsFor("es", () => undefined).get("bo")).toBe("Tibetan (bo)");
+  });
+
+  it("gives two codes with one name their codes, and Twi its own name", () => {
+    const labels = labelsFor("en", (code) => ({ ak: "Akan", tw: "Akan", fr: "French" })[code]);
+    expect(labels.get("ak")).toBe("Akan (ak)");
+    expect(labels.get("tw")).toBe("Twi (tw)");
+    expect(labels.get("fr")).toBe("French");
+  });
+
+  it("keeps every label apart from every other, for any answers at all", () => {
+    labelsFor("en", () => "One name");
+    labelsFor("en", (code) => (code < "m" ? "First half" : "Second half"));
+    // A name that is another language's whole label.
+    const borrowed: Record<string, string> = { aa: "Twi (tw)", ak: "Akan", tw: "Akan" };
+    labelsFor("en", (code) => borrowed[code]);
+    labelsFor("en", (code) => (code === "aa" ? "Tibetan (bo)" : undefined));
+    // What this machine's own data says, in the four languages names are read in.
+    for (const locale of ["en", "es", "pt-PT", "pt"]) {
+      const display = new Intl.DisplayNames([locale], { type: "language", fallback: "none" });
+      labelsFor(locale, (code) => display.of(code));
+    }
+  });
+});
+
+describe("a language by its code", () => {
+  it("reads what was typed as a code, written as the server takes one", () => {
+    expect(asLanguageCode("quc")).toBe("quc");
+    expect(asLanguageCode(" Quc ")).toBe("quc");
+    expect(asLanguageCode("pt-br")).toBe("pt-BR");
+    expect(asLanguageCode("PT-BR")).toBe("pt-BR");
+    expect(asLanguageCode("nah")).toBe("nah");
+    for (const text of ["quc", "Quc", "pt-br", "zh", "ES"]) {
+      expect(LanguageCode.safeParse(asLanguageCode(text)).success, text).toBe(true);
+    }
+  });
+
+  it("answers null for what has not the form of a code", () => {
+    for (const text of [
+      "",
+      " ",
+      "q",
+      "quch",
+      "Klingon",
+      "es, en",
+      "pt-",
+      "pt-BRA",
+      "pt_BR",
+      "e5",
+    ]) {
+      expect(asLanguageCode(text), text).toBeNull();
+    }
+  });
+
+  it("says what has the form of a code as the server does", () => {
+    for (const code of ["es", "nah", "pt-BR", "ES", "Nah", "pt-br", "english", "", "e", "es-"]) {
+      expect(isLanguageCode(code), code).toBe(LanguageCode.safeParse(code).success);
+    }
+  });
+
+  it("reads the older form's line of text: the codes the server would take, each once", () => {
+    expect(languagesTyped("en, es")).toEqual(["en", "es"]);
+    expect(languagesTyped("es en,pt-BR  nah")).toEqual(["es", "en", "pt-BR", "nah"]);
+    expect(languagesTyped(" es, es ,EN, english, fr,")).toEqual(["es", "fr"]);
+    expect(languagesTyped("")).toEqual([]);
+    expect(languagesTyped("Spanish and English")).toEqual(["and"]);
   });
 });
