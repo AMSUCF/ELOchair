@@ -69,6 +69,10 @@ export const assignmentsEs: Record<keyof typeof assignmentsEn, string> = {
     "Todavía no se puede asignar a nadie: la convocatoria no ha cerrado. Se podrá asignar cuando pase su fecha de cierre, o cuando el congreso esté en revisión.",
   reviewersTakes_not_under_consideration:
     "Esta propuesta ya no admite nuevas asignaciones: fue retirada, o su decisión ya se envió a las personas autoras. Todavía puedes quitar a quien la tiene asignada.",
+  reviewersTestDoes:
+    "Esta es una propuesta de prueba: solo se le pueden asignar las personas revisoras de prueba de su comité. Quien asignes aquí podrá leerla desde ese momento, {how}, y revisarla en cualquier fase del congreso. Para ser esa persona, pulsa «Ver como» en la página «Usuarios de prueba». El correo que recibiría se guarda allí, y no se envía a nadie.",
+  reviewersTestNoCandidates:
+    "No se puede asignar a esta propuesta a ninguna otra persona revisora de prueba de este comité.",
   reviewersNoCandidates:
     "Nadie de este comité puede revisar esta propuesta. La presidencia invita a quienes revisan en la página Personas.",
   reviewersFind: "Buscar por nombre o dirección de correo",

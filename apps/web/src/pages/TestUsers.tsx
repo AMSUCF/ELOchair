@@ -9,7 +9,15 @@ import { nobodySignedIn, SignInHere } from "../signIn";
 import { Localized, PageHeading } from "../ui";
 import { useApi } from "../useApi";
 
-type TestPerson = { id: string; key: string; name: string; email: string };
+type TestPerson = {
+  id: string;
+  key: string;
+  kind: "author" | "reviewer";
+  /** A test reviewer's committee (its review pool); null for a test author. */
+  committee: { key: string; name: Record<string, string> } | null;
+  name: string;
+  email: string;
+};
 type KeptMail = {
   id: string;
   to: string;
@@ -91,9 +99,39 @@ export function TestUsersPage() {
     }
     // Who the browser is signed in as has changed: the frame and the other tabs are told.
     sessionChanged(person.email);
-    // To where a test author begins: starting a proposal, which the call does not hold back.
-    navigate(`/${lang}/c/${slug}/submit`);
+    // To where each begins: a test author at starting a proposal, which the call does not
+    // hold back; a test reviewer at "My reviews", which is there whatever the phase.
+    navigate(person.kind === "reviewer" ? `/${lang}/reviews` : `/${lang}/c/${slug}/submit`);
   }
+
+  const authors = people.filter((p) => p.kind === "author");
+  /** The test reviewers by committee, in the order the conference lists its committees. */
+  const committees = config.reviewPools
+    .map((pool) => ({
+      pool,
+      reviewers: people.filter((p) => p.kind === "reviewer" && p.committee?.key === pool.key),
+    }))
+    .filter((c) => c.reviewers.length > 0);
+  const list = (them: TestPerson[], labelledBy: string) => (
+    // biome-ignore lint/a11y/noRedundantRoles: Safari drops the role with the markers
+    <ul className="test-people" role="list" aria-labelledby={labelledBy}>
+      {them.map((person) => (
+        <li key={person.id}>
+          <span className="test-person">
+            <strong>{person.name}</strong>
+            <span className="meta">{person.email}</span>
+          </span>
+          <button
+            type="button"
+            aria-disabled={busy ? "true" : undefined}
+            onClick={() => viewAs(person)}
+          >
+            {t("testViewAs", { name: person.name })}
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
 
   async function more() {
     if (!mail || mail.nextOffset === null || busy) return;
@@ -130,26 +168,24 @@ export function TestUsersPage() {
 
       <section aria-labelledby="test-authors">
         <h2 id="test-authors">{t("testAuthorsTitle")}</h2>
-        {/* biome-ignore lint/a11y/noRedundantRoles: Safari drops the role with the markers */}
-        <ul className="test-people" role="list">
-          {people.map((person) => (
-            <li key={person.id}>
-              <span className="test-person">
-                <strong>{person.name}</strong>
-                <span className="meta">{person.email}</span>
-              </span>
-              <button
-                type="button"
-                aria-disabled={busy ? "true" : undefined}
-                onClick={() => viewAs(person)}
-              >
-                {t("testViewAs", { name: person.name })}
-              </button>
-            </li>
-          ))}
-        </ul>
+        {list(authors, "test-authors")}
         <p className="meta">{t("testAuthorsHint")}</p>
       </section>
+
+      {committees.length > 0 && (
+        <section aria-labelledby="test-reviewers">
+          <h2 id="test-reviewers">{t("testReviewersTitle")}</h2>
+          <p>{t("testReviewersIntro")}</p>
+          {committees.map(({ pool, reviewers }) => (
+            <div key={pool.key}>
+              <h3 id={`test-reviewers-${pool.key}`}>
+                <Localized text={pool.name} fallback={config.defaultLanguage} />
+              </h3>
+              {list(reviewers, `test-reviewers-${pool.key}`)}
+            </div>
+          ))}
+        </section>
+      )}
 
       <section aria-labelledby="test-mail">
         <h2 id="test-mail">{t("testMailTitle")}</h2>

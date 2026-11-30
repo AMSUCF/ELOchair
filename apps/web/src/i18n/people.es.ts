@@ -177,6 +177,9 @@ export const peopleEs: Record<keyof typeof peopleEn, string> = {
   testAuthorsTitle: "Autores de prueba",
   testAuthorsHint:
     "Para añadir un autor de prueba a la propuesta del otro, invítalo con la dirección que aparece aquí. Una propuesta de prueba solo admite usuarios de prueba.",
+  testReviewersTitle: "Personas revisoras de prueba",
+  testReviewersIntro:
+    "Dos por cada comité de revisión. Una persona revisora de prueba solo revisa propuestas de prueba, para su propio comité, en cualquier fase del congreso. Para probarlo: envía una propuesta como autor de prueba; ábrela desde «Envíos», con «Propuestas de prueba», y asigna allí a una persona revisora de prueba; después pulsa «Ver como» aquí, y tendrás «Mis revisiones» tal como las tiene esa persona.",
   testViewAs: "Ver como {name}",
   testMailTitle: "Correo para las personas de prueba",
   testMailIntro:
@@ -199,7 +202,7 @@ export const peopleEs: Record<keyof typeof peopleEn, string> = {
   actingReturnFailed: "No funcionó. Inténtalo de nuevo o cierra la sesión.",
   testLabel: "Prueba",
   testProposalNote:
-    "Esta es una propuesta de prueba, hecha por un usuario de prueba. No se cuenta en ningún sitio, y «Borrar los datos de prueba» en la página «Usuarios de prueba» la elimina.",
+    "Esta es una propuesta de prueba, hecha por un usuario de prueba. No se cuenta en ningún sitio y solo admite personas revisoras de prueba. No se registra ninguna decisión sobre ella. «Borrar los datos de prueba» en la página «Usuarios de prueba» la elimina.",
   submissionsTestFilter: "Propuestas de prueba",
   submissionsTestNote:
     "Se muestran solo las propuestas de prueba. No están en ninguna exportación.",

@@ -8,7 +8,9 @@ import {
   assignmentsRank,
   canManageReviewers,
   type PersonViewer,
+  type ProposalReviewers,
   projectAssignments,
+  projectProposalReviewers,
   type ReviewersRecord,
   reviewerCandidate,
   reviewerOffer,
@@ -20,7 +22,7 @@ import {
   DECLINE_REASONS,
   type DeclineReason,
 } from "@elochair/schema";
-import { and, eq, inArray, isNotNull, notInArray } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, notInArray } from "drizzle-orm";
 import { audit } from "../audit";
 import type { Deps } from "../context";
 import type { CursorCodec } from "../cursor";
@@ -45,6 +47,7 @@ import { Refusal } from "../routes/common";
 import { recordNotifications } from "./notifications";
 import { stillChair } from "./roles";
 import { cursorContext } from "./submissions";
+import { testReviewers } from "./testPeople";
 
 /*
  * Assigning reviewers to proposals (spec 03, §1.3): what the chairs' two views are rendered
@@ -85,26 +88,53 @@ import { cursorContext } from "./submissions";
  *   reviewer: after, it releases the assignment; before, the reviewer is no longer offered.
  * - The conference's row does the same against a settings save and a phase move: the save's
  *   guard on anonymity never reads assignments that are changing under it.
+ *
+ * Test proposals and test reviewers (spec 04) are a world of their own. Who reviews what is
+ * loaded for one world at a time (loadReviewersRecord): the real one, which is what every
+ * reader gets unless it asks, holds real proposals and the people who hold the reviewer's role,
+ * and nothing of a test proposal; the test one holds the conference's test proposals and its
+ * test reviewers, and nothing real. The two writes read the world of the proposal they are
+ * about, so a test proposal is offered and takes test reviewers of its committee only, and a
+ * real one never a test reviewer, whatever a request says: the same refusal, `not_offered`.
  */
 
-/** Everything packages/policy needs to say who reviews what at a conference, and who could. */
+/**
+ * Everything packages/policy needs to say who reviews what at a conference, and who could: in
+ * the real world, or among its test proposals and test reviewers (`which`).
+ */
 export async function loadReviewersRecord(
   db: Db,
   conference: ConferenceRow,
+  which: "real" | "test" = "real",
 ): Promise<ReviewersRecord> {
-  const records = await loadSubmissionRecords(db, conference);
-  const reviewers = await db
-    .select({ personId: conferenceRoles.personId, scope: conferenceRoles.scope })
-    .from(conferenceRoles)
-    .where(
-      and(eq(conferenceRoles.conferenceId, conference.id), eq(conferenceRoles.role, "reviewer")),
-    );
-  const profiles = await db
-    .select()
-    .from(reviewerProfiles)
-    .where(eq(reviewerProfiles.conferenceId, conference.id));
+  const records = await loadSubmissionRecords(db, conference, undefined, which);
+  const inThisWorld = new Set(records.map((r) => r.submission.id));
+  // Real reviewers hold the role, by a row. A test reviewer has no such row; one that existed
+  // all the same would not make a test person a real reviewer.
+  const reviewers =
+    which === "test"
+      ? await testReviewers(db, conference)
+      : await db
+          .select({ personId: conferenceRoles.personId, scope: conferenceRoles.scope })
+          .from(conferenceRoles)
+          .innerJoin(people, eq(people.id, conferenceRoles.personId))
+          .where(
+            and(
+              eq(conferenceRoles.conferenceId, conference.id),
+              eq(conferenceRoles.role, "reviewer"),
+              isNull(people.testOfConferenceId),
+            ),
+          );
+  // What a reviewer said on accepting the role: a test reviewer accepted nothing.
+  const profiles =
+    which === "test"
+      ? []
+      : await db
+          .select()
+          .from(reviewerProfiles)
+          .where(eq(reviewerProfiles.conferenceId, conference.id));
   // Sent reviews only: a draft is its reviewer's own, and is not read for a chair.
-  const sent = await loadSentReviews(db, conference.id);
+  const sent = await loadSentReviews(db, conference.id, which);
   // What is read of the record of releases for the policy: who said they could not review
   // which proposal, with their reason and their note. Nothing of a release a chair made.
   const said = await db
@@ -125,7 +155,8 @@ export async function loadReviewersRecord(
       ),
     );
   const declines = said.flatMap((d) =>
-    d.reviewerId
+    // Of this world's proposals only.
+    d.reviewerId && inThisWorld.has(d.submissionId)
       ? [
           {
             submissionId: d.submissionId,
@@ -180,16 +211,22 @@ export async function loadReviewersRecord(
  * or one whose assignment was released. For the guard on anonymity alone (namesRevealed in
  * settings.ts): someone released from a proposal may have read it anonymized, and can be
  * assigned to it again.
+ *
+ * Real proposals only (spec 04): a test proposal that a test reviewer was assigned to is not
+ * among them, so trying the review never stops the chairs from changing how real proposals
+ * are reviewed.
  */
 export async function everAssigned(db: Db, conferenceId: string): Promise<Set<string>> {
   const now = await db
     .selectDistinct({ submissionId: assignments.submissionId })
     .from(assignments)
-    .where(eq(assignments.conferenceId, conferenceId));
+    .innerJoin(submissions, eq(submissions.id, assignments.submissionId))
+    .where(and(eq(assignments.conferenceId, conferenceId), eq(submissions.test, false)));
   const before = await db
     .selectDistinct({ submissionId: assignmentReleases.submissionId })
     .from(assignmentReleases)
-    .where(eq(assignmentReleases.conferenceId, conferenceId));
+    .innerJoin(submissions, eq(submissions.id, assignmentReleases.submissionId))
+    .where(and(eq(assignmentReleases.conferenceId, conferenceId), eq(submissions.test, false)));
   return new Set([...now, ...before].map((r) => r.submissionId));
 }
 
@@ -341,14 +378,42 @@ export async function assignmentsPage(
  * assignment that holds a proposal's row and waits for the roles lock, and a removal that holds
  * the roles lock and waits for that row, would wait for each other.
  */
-export async function lockProposal(tx: Db, conference: ConferenceRow, submissionId: string) {
+export async function lockProposal(
+  tx: Db,
+  conference: ConferenceRow,
+  submissionId: string,
+): Promise<{ which: "real" | "test" }> {
   const [row] = await tx
-    .select({ id: submissions.id })
+    .select({ id: submissions.id, test: submissions.test })
     .from(submissions)
     .where(and(eq(submissions.id, submissionId), eq(submissions.conferenceId, conference.id)))
     .for("no key update");
   // Another conference's proposal does not exist here.
   if (!row) throw new Refusal(404, "not_found");
+  // Which world it belongs to (spec 04), for whoever reads its reviewers next: the mark is set
+  // when a proposal is started and never changes.
+  return { which: row.test ? "test" : "real" };
+}
+
+/**
+ * The Reviewers section of one proposal's page, for a chair who manages it; null for anyone
+ * else and for a proposal that is not this conference's. A test proposal's is read among the
+ * conference's test proposals and test reviewers, and a real one's among the real.
+ */
+export async function proposalReviewers(
+  db: Db,
+  viewer: Viewer,
+  conference: ConferenceRow,
+  submissionId: string,
+  now: Date,
+): Promise<ProposalReviewers | null> {
+  const [row] = await db
+    .select({ test: submissions.test })
+    .from(submissions)
+    .where(and(eq(submissions.id, submissionId), eq(submissions.conferenceId, conference.id)));
+  if (!row) return null;
+  const rec = await loadReviewersRecord(db, conference, row.test ? "test" : "real");
+  return projectProposalReviewers(viewer, rec, submissionId, now);
 }
 
 /**
@@ -366,6 +431,12 @@ export async function lockProposal(tx: Db, conference: ConferenceRow, submission
  * A reviewer who was released from the proposal (and not because of a conflict) can be
  * assigned to it again: that is a new assignment, made now, by this chair.
  *
+ * A test proposal (spec 04) is read with the conference's test reviewers, and a real one with
+ * its real reviewers: anyone of the other world is `not_offered`, as a stranger is. A test
+ * proposal that was sent in takes its reviewers whatever the phase and the call's dates
+ * (takesReviewers); the reviewer's notice is recorded as for anyone, and the email it becomes
+ * is kept, never sent (mail.ts).
+ *
  * The reviewer is told by email, as often as they have chosen (spec 03, §1.7): what is written
  * here is that they are to be told, in this transaction; the email is made afterwards.
  */
@@ -378,13 +449,13 @@ export async function assignReviewer(
   const now = deps.now();
   await deps.db.transaction(async (txRaw) => {
     const tx = txRaw as unknown as Db;
-    await lockProposal(tx, k, v.submissionId);
+    const { which } = await lockProposal(tx, k, v.submissionId);
     const actor = await stillChair(tx, viewer, k.id);
     // The configuration and the phase as they are when this commits say which pool reviews the
     // proposal, and whether the call has closed.
     const conference = await shareConference(tx, k.id);
     if (!conference) throw new Refusal(404, "not_found");
-    const rec = await loadReviewersRecord(tx, conference);
+    const rec = await loadReviewersRecord(tx, conference, which);
     const ctx = rec.submissions.find((s) => s.submission.id === v.submissionId);
     if (!ctx || !canManageReviewers(actor, ctx)) throw new Refusal(404, "not_found");
     const takes = takesReviewers(ctx, now);
@@ -575,11 +646,16 @@ export async function releaseReviewer(
   const now = deps.now();
   await deps.db.transaction(async (txRaw) => {
     const tx = txRaw as unknown as Db;
-    await lockProposal(tx, k, v.submissionId);
+    const { which } = await lockProposal(tx, k, v.submissionId);
     const actor = await stillChair(tx, viewer, k.id);
     const conference = await shareConference(tx, k.id);
     if (!conference) throw new Refusal(404, "not_found");
-    const [rec] = await loadSubmissionRecords(tx, conference, { submissionId: v.submissionId });
+    const [rec] = await loadSubmissionRecords(
+      tx,
+      conference,
+      { submissionId: v.submissionId },
+      which,
+    );
     if (!rec || !canManageReviewers(actor, rec)) throw new Refusal(404, "not_found");
     const { released, kept } = await releaseAssignments(tx, viewer, {
       conferenceId: conference.id,

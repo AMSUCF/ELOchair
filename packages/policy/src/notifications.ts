@@ -144,6 +144,9 @@ export function notificationHolds(
 ): boolean {
   if (!ctx) return false;
   if (kind === "assigned") return canWriteReview(viewer, ctx);
+  // Nothing about a test proposal (spec 04) is ever written to a chair: no real person is
+  // mailed about test data.
+  if (ctx.submission.test) return false;
   if (!emailRoles(viewer, ctx.submission.conferenceId).chair) return false;
   if (!canManageReviewers(viewer, ctx)) return false;
   if (kind !== "reviews_complete") return true;
@@ -180,6 +183,8 @@ type Waiting = {
   frequency: NoticeFrequency;
   /** The phase the conference is in. */
   phase: string;
+  /** They are a test reviewer (spec 04), who reads and reviews whatever the phase. */
+  test?: boolean;
   pending: readonly PendingNotice[];
   /** The last time the conference's clock read the summary's hour. */
   summaryAt: Date;
@@ -195,7 +200,7 @@ type Waiting = {
  */
 export function noticesWait(v: Waiting): boolean {
   if (v.frequency === "none") return false;
-  if (v.kind === "assigned" && !reviewersCanRead(v.phase)) return true;
+  if (v.kind === "assigned" && !v.test && !reviewersCanRead(v.phase)) return true;
   if (v.frequency !== "daily") return false;
   const pending = v.pending.filter((n) => n.kind === v.kind);
   return !pending.some((n) => Date.parse(n.createdAt) < v.summaryAt.getTime());

@@ -177,6 +177,9 @@ export const peopleEn = {
   testAuthorsTitle: "Test authors",
   testAuthorsHint:
     "To add one test author to the other's proposal, invite them by the address shown here. A test proposal takes test users only.",
+  testReviewersTitle: "Test reviewers",
+  testReviewersIntro:
+    "Two for each review committee. A test reviewer reviews test proposals only, for its own committee, in whatever phase the conference is. To try it: send in a proposal as a test author; open it from “Submissions”, under “Test proposals”, and assign a test reviewer there; then press “View as” here, and you have “My reviews” as that reviewer has it.",
   testViewAs: "View as {name}",
   testMailTitle: "Mail to test people",
   testMailIntro: "What the test people were sent, newest first. None of it left the system.",
@@ -197,7 +200,7 @@ export const peopleEn = {
   actingReturnFailed: "That did not work. Try again, or sign out.",
   testLabel: "Test",
   testProposalNote:
-    "This is a test proposal, made by a test user. It is counted nowhere, and “Reset test data” on the page “Test users” removes it.",
+    "This is a test proposal, made by a test user. It is counted nowhere and takes test reviewers only. No decision is recorded on it. “Reset test data” on the page “Test users” removes it.",
   submissionsTestFilter: "Test proposals",
   submissionsTestNote: "Showing test proposals only. They are in no export.",
 };

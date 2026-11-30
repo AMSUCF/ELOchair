@@ -1,7 +1,24 @@
-import type { ConferenceConfig, Submission } from "@elochair/schema";
+import { CONFERENCE_PHASES, type ConferenceConfig, type Submission } from "@elochair/schema";
 import { describe, expect, it } from "vitest";
-import { type SubmissionContext, submissionAccess } from "./access";
+import { isAssignedReviewer, type SubmissionContext, submissionAccess } from "./access";
 import { ACTION_TIMING, type SubmissionAction, timingAllows } from "./actions";
+import {
+  couldReview,
+  projectAssignments,
+  projectProposalReviewers,
+  type ReviewersRecord,
+  reviewerOffer,
+  takesReviewers,
+} from "./assignments";
+import { noticesWait, notificationHolds } from "./notifications";
+import type { SubmissionRecord } from "./projections";
+import {
+  canWriteReview,
+  isReviewerOf,
+  projectMyReviews,
+  projectOwnReview,
+  reviewOpenFor,
+} from "./reviews";
 import {
   type AgentViewer,
   isConferenceChair,
@@ -183,6 +200,231 @@ describe("the call binds a real proposal, and not a test one", () => {
         timingAllows(action, { test: false, callOpen: false, phase: "archived" }),
         action,
       ).toBe(true);
+    }
+  });
+});
+
+/*
+ * Test reviewers (spec 04, step 2): a test proposal is reviewed by test reviewers of its
+ * conference and by nobody real, whatever the phase; a test reviewer reviews nothing real; and
+ * nothing about a test proposal is a chair's to be mailed.
+ */
+describe("test reviewers", () => {
+  const NOW = new Date("2027-02-01T12:00:00Z");
+  const config = {
+    title: { en: "K" },
+    timezone: "UTC",
+    defaultLanguage: "en",
+    // The call is open at NOW: nothing real takes a reviewer yet.
+    deadlines: {
+      submissionsOpen: "2027-01-01T00:00:00Z",
+      submissionsClose: "2027-03-01T00:00:00Z",
+    },
+    reviewPools: [
+      { key: "p", name: { en: "P" }, blindMode: "double", reviewsPerSubmission: 1, criteria: [] },
+      { key: "q", name: { en: "Q" }, blindMode: "open", reviewsPerSubmission: 1, criteria: [] },
+    ],
+    submissionTypes: [{ key: "talk", name: { en: "Talk" }, reviewPool: "p", fields: [] }],
+  } as unknown as ConferenceConfig;
+  const testReviewer = person("test-rev", {
+    testOf: K,
+    grants: [{ conferenceId: K, role: "reviewer", scope: ["p"] }],
+  });
+  const otherCommittee = person("test-rev-q", {
+    testOf: K,
+    grants: [{ conferenceId: K, role: "reviewer", scope: ["q"] }],
+  });
+  const ofAnotherConference = person("test-rev", {
+    testOf: "other",
+    grants: [{ conferenceId: K, role: "reviewer", scope: ["p"] }],
+  });
+  /** A reviewer of the same committee, with the same assignments: a real person. */
+  const realReviewer = person("test-rev", {
+    grants: [{ conferenceId: K, role: "reviewer", scope: ["p"] }],
+  });
+  const ctx = (
+    test: boolean,
+    phase = "cfp_open",
+    status: Submission["status"] = "submitted",
+  ): SubmissionRecord => ({
+    config,
+    phase,
+    submission: {
+      id: test ? "t" : "r",
+      conferenceId: K,
+      ownerPersonId: "test-author",
+      status,
+      submittedAt: status === "draft" ? null : "2027-01-15T00:00:00Z",
+      createdAt: "2027-01-10T00:00:00Z",
+      typeKey: "talk",
+      trackKey: null,
+      topicKeys: [],
+      language: "en",
+      title: "T",
+      abstract: "A",
+      fields: {},
+      ...(test ? { test: true } : {}),
+    } as unknown as Submission,
+    contributions: [
+      {
+        submissionId: test ? "t" : "r",
+        personId: "test-author",
+        role: "lead",
+        position: 0,
+        status: "confirmed",
+      },
+    ] as SubmissionContext["contributions"],
+    assignments: [
+      { id: "a", conferenceId: K, submissionId: test ? "t" : "r", reviewerId: "test-rev" },
+    ] as never,
+    conflicts: [],
+    people: new Map(),
+  });
+
+  it("an assigned test reviewer reads a test proposal as its committee reads, in every phase", () => {
+    for (const phase of CONFERENCE_PHASES) {
+      const rec = ctx(true, phase);
+      expect(submissionAccess(testReviewer, rec), phase).toBe("reviewer_double");
+      expect(isReviewerOf(testReviewer, rec), phase).toBe(true);
+      expect(canWriteReview(testReviewer, rec), phase).toBe(true);
+      expect(reviewOpenFor(rec), phase).toBe(true);
+      expect(projectOwnReview(testReviewer, rec, null), phase).toMatchObject({
+        open: true,
+        canDecline: true,
+      });
+      // Nobody real, with that very assignment and committee; no other committee's test
+      // reviewer; no test reviewer of another conference.
+      for (const who of [realReviewer, otherCommittee, ofAnotherConference]) {
+        expect(submissionAccess(who, rec), `${phase} ${who.testOf}`).toBe("none");
+        expect(isAssignedReviewer(who, rec)).toBe(false);
+        expect(canWriteReview(who, rec)).toBe(false);
+        expect(projectOwnReview(who, rec, null)).toBeNull();
+      }
+      // A chair who reviews too is given it as a chair, and writes no review of it.
+      const chairToo = person("test-rev", {
+        grants: [
+          { conferenceId: K, role: "chair", scope: [] },
+          { conferenceId: K, role: "reviewer", scope: [] },
+        ],
+      });
+      expect(submissionAccess(chairToo, rec)).toBe("chair");
+      expect(isReviewerOf(chairToo, rec)).toBe(false);
+    }
+    // Released, or with a conflict on record, or once it is no longer something reviewers read.
+    expect(submissionAccess(testReviewer, { ...ctx(true), assignments: [] })).toBe("none");
+    const conflicted = {
+      ...ctx(true),
+      conflicts: [{ personId: "test-rev", submissionId: "t", otherPersonId: null }] as never,
+    };
+    expect(submissionAccess(testReviewer, conflicted)).toBe("none");
+    for (const status of ["draft", "withdrawn", "published"] as const) {
+      expect(submissionAccess(testReviewer, ctx(true, "reviewing", status)), status).toBe("none");
+    }
+  });
+
+  it("a test reviewer reviews nothing real, and real reviewers are bound by the phase as before", () => {
+    for (const phase of CONFERENCE_PHASES) {
+      const real = ctx(false, phase);
+      expect(submissionAccess(testReviewer, real), phase).toBe("none");
+      expect(isAssignedReviewer(testReviewer, real), phase).toBe(false);
+      expect(canWriteReview(testReviewer, real), phase).toBe(false);
+      expect(reviewOpenFor(real), phase).toBe(phase === "reviewing");
+      expect(canWriteReview(realReviewer, real), phase).toBe(phase === "reviewing");
+    }
+    expect(submissionAccess(realReviewer, ctx(false, "cfp_open"))).toBe("none");
+    expect(submissionAccess(realReviewer, ctx(false, "reviewing"))).toBe("reviewer_double");
+  });
+
+  it('"My reviews" is a test reviewer\'s whatever the phase, with test proposals only', () => {
+    const k = { id: K, slug: "k", phase: "cfp_open", config };
+    const mine = projectMyReviews(testReviewer, k, [ctx(true), ctx(false)], []);
+    expect(mine).toMatchObject({
+      open: true,
+      counts: { notStarted: 1 },
+      proposals: [{ submissionId: "t", status: "not_started" }],
+      committees: [{ key: "p" }],
+    });
+    // A real reviewer has no list before review, and then one without the test proposal.
+    expect(projectMyReviews(realReviewer, k, [ctx(true), ctx(false)], [])).toBeNull();
+    const reviewing = { ...k, phase: "reviewing" };
+    const records = [ctx(true, "reviewing"), ctx(false, "reviewing")];
+    expect(projectMyReviews(realReviewer, reviewing, records, [])?.proposals).toEqual([
+      expect.objectContaining({ submissionId: "r" }),
+    ]);
+    expect(projectMyReviews(testReviewer, reviewing, records, [])?.proposals).toEqual([
+      expect.objectContaining({ submissionId: "t" }),
+    ]);
+  });
+
+  it("a test proposal takes test reviewers of its committee at once, and nobody else; a real one takes none of them", () => {
+    const rec = (submissions: SubmissionRecord[]): ReviewersRecord => ({
+      conferenceId: K,
+      config,
+      phase: submissions[0]?.phase ?? "cfp_open",
+      // Both worlds in one record, as no reader hands them over: the policy keeps them apart.
+      reviewers: [
+        { personId: "real-rev", scope: ["p"] },
+        { personId: "test-rev-2", scope: ["p"], test: true },
+        { personId: "test-rev-q", scope: ["q"], test: true },
+      ],
+      reviewerProfiles: [],
+      people: new Map(),
+      submissions,
+      conflictReleased: new Map(),
+      reviews: [],
+      declines: [],
+    });
+    const t = ctx(true);
+    const r = ctx(false, "reviewing");
+    // The call is open: a test proposal that was sent in takes reviewers, a real one waits.
+    expect(takesReviewers(t, NOW)).toBe("yes");
+    expect(takesReviewers(ctx(false), NOW)).toBe("call_not_closed");
+    expect(takesReviewers(ctx(true, "cfp_open", "draft"), NOW)).toBe("not_under_consideration");
+    expect(takesReviewers(ctx(true, "cfp_open", "withdrawn"), NOW)).toBe("not_under_consideration");
+    const both = rec([t, r]);
+    expect(
+      ["real-rev", "test-rev-2", "test-rev-q", "nobody"].map((id) => couldReview(both, t, id)),
+    ).toEqual([false, true, false, false]);
+    expect(["real-rev", "test-rev-2", "test-rev-q"].map((id) => couldReview(both, r, id))).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect(reviewerOffer(both, r, "test-rev-2")).toBe("not_offered");
+    expect(reviewerOffer(both, t, "real-rev")).toBe("not_offered");
+    // The chair's view of the test proposal offers exactly that, and an acting session none.
+    const section = projectProposalReviewers(chair, both, "t", NOW);
+    expect(section?.takes).toBe("yes");
+    expect(section?.candidates.map((c) => c.personId)).toEqual(["test-rev-2"]);
+    expect(projectProposalReviewers(testReviewer, both, "t", NOW)).toBeNull();
+    expect(projectProposalReviewers(testAuthor, both, "t", NOW)).toBeNull();
+    // The Assignments page holds no test proposal, whatever it is handed.
+    const page = projectAssignments(chair, rec([ctx(true, "reviewing"), r]), NOW);
+    expect(page?.pools.find((p) => p.key === "p")).toMatchObject({ proposals: 1 });
+    expect(page?.pools.flatMap((p) => p.items.map((i) => i.id))).toEqual(["r"]);
+    expect(page?.excluded).toBe(0);
+  });
+
+  it("a test reviewer's new assignment does not wait for the phase, and nothing about a test proposal is a chair's to be told", () => {
+    const waiting = {
+      kind: "assigned" as const,
+      frequency: "each" as const,
+      phase: "cfp_open",
+      pending: [],
+      summaryAt: NOW,
+    };
+    expect(noticesWait(waiting)).toBe(true);
+    expect(noticesWait({ ...waiting, test: true })).toBe(false);
+    expect(notificationHolds(testReviewer, "assigned", ctx(true))).toBe(true);
+    expect(notificationHolds(realReviewer, "assigned", ctx(true))).toBe(false);
+    expect(notificationHolds(testReviewer, "assigned", ctx(false, "reviewing"))).toBe(false);
+    // A chair would be told of a real proposal given back, or with all its reviews.
+    const sent = ctx(false, "reviewing");
+    expect(notificationHolds(chair, "declined", sent)).toBe(true);
+    expect(notificationHolds(chair, "reviews_complete", sent, 1)).toBe(true);
+    for (const kind of ["declined", "reviews_complete"] as const) {
+      expect(notificationHolds(chair, kind, ctx(true, "reviewing"), 5), kind).toBe(false);
+      expect(notificationHolds(admin, kind, ctx(true, "reviewing"), 5), kind).toBe(false);
     }
   });
 });

@@ -1,11 +1,22 @@
 import type { PersonViewer } from "@elochair/policy";
-import { isTestAddress, TEST_AUTHORS, testAddress, testAuthorKey } from "@elochair/schema";
+import {
+  isTestAddress,
+  type LocalizedText,
+  localize,
+  parseTestKey,
+  TEST_AUTHORS,
+  TEST_REVIEWERS,
+  testAddress,
+  testAuthorKey,
+  testReviewerKey,
+} from "@elochair/schema";
 import { and, asc, count, desc, eq, inArray, or } from "drizzle-orm";
 import { audit } from "../audit";
 import type { Db } from "../db/client";
 import {
   agreementAcks,
   invitationSends,
+  notificationChoices,
   outbox,
   people,
   sessions,
@@ -16,51 +27,130 @@ import { stillChair } from "./roles";
 
 /*
  * Test people (spec 04). Each conference has built-in people that nobody else can be, for its
- * chairs to try the conference as an author would: a chair's session acts as one ("View as",
- * auth.ts). What a test person makes is test data: a proposal started by one is a test
- * proposal for good (`submissions.test`), which no list, count, export, guard or agent is
- * given unless it asks (`Which` in repo.ts); mail to a test person is kept and never sent
- * (mail.ts). All of it goes in one step: the reset.
+ * chairs to try the conference as an author and as a reviewer would: a chair's session acts
+ * as one ("View as", auth.ts). What a test person makes is test data: a proposal started by
+ * one is a test proposal for good (`submissions.test`), which no list, count, export, guard
+ * or agent is given unless it asks (`Which` in repo.ts); mail to a test person is kept and
+ * never sent (mail.ts). All of it goes in one step: the reset.
+ *
+ * Two test authors, and two test reviewers for each review committee. A test reviewer is tied
+ * to its committee by its key alone ("reviewer1.<committee>"): loadPersonViewer (repo.ts)
+ * reads the key and gives it the reviewer's role for that one committee. No row of roles is
+ * written for one, so every reader of the conference's reviewers is given real people only,
+ * without having to ask.
  */
 
-/** What a test author is called until someone gives them another name, by language. */
-const AUTHOR_NAMES: Record<string, (n: number) => string> = {
-  en: (n) => `Test author ${n}`,
-  es: (n) => `Autor de prueba ${n}`,
-  pt: (n) => `Autor de teste ${n}`,
+/** What a test person is called until someone gives them another name, by language. */
+const NAMES: Record<string, { author: (n: number) => string; reviewer: (n: number) => string }> = {
+  en: { author: (n) => `Test author ${n}`, reviewer: (n) => `Test reviewer ${n}` },
+  es: { author: (n) => `Autor de prueba ${n}`, reviewer: (n) => `Persona revisora de prueba ${n}` },
+  pt: { author: (n) => `Autor de teste ${n}`, reviewer: (n) => `Pessoa revisora de teste ${n}` },
 };
 
-/** The name a test person begins with, in the conference's default language. */
+/** A committee as a test reviewer's page names it: the review pool's key and its name. */
+type Committee = { key: string; name: LocalizedText };
+
+const committeeOf = (conference: ConferenceRow, pool: string): Committee | null => {
+  const found = conference.config.reviewPools.find((p) => p.key === pool);
+  return found ? { key: found.key, name: { ...found.name } } : null;
+};
+
+/**
+ * The name a test person begins with, in the conference's default language: "Test author 1",
+ * "Test reviewer 1 (Scientific committee)".
+ */
 function firstName(conference: ConferenceRow, key: string): string {
-  const n = Number(key.replace(/\D/g, ""));
-  const named = AUTHOR_NAMES[conference.config.defaultLanguage] ?? AUTHOR_NAMES.en;
-  return (named as (n: number) => string)(n);
+  const lang = conference.config.defaultLanguage;
+  const named = NAMES[lang] ?? NAMES.en;
+  const parsed = parseTestKey(key);
+  if (!named || !parsed) return key;
+  if (parsed.kind === "author") return named.author(parsed.n);
+  const committee = committeeOf(conference, parsed.pool);
+  const name = named.reviewer(parsed.n);
+  return committee ? `${name} (${localize(committee.name, lang, lang)})` : name;
 }
 
-export type TestPerson = { id: string; key: string; kind: "author"; name: string; email: string };
+export type TestPerson = {
+  id: string;
+  key: string;
+  kind: "author" | "reviewer";
+  /** A test reviewer's committee; null for a test author. */
+  committee: Committee | null;
+  name: string;
+  email: string;
+};
 
-const toTestPerson = (row: typeof people.$inferSelect, conference: ConferenceRow): TestPerson => ({
-  id: row.id,
-  key: row.testKey ?? "",
-  kind: "author",
-  name: row.displayName ?? firstName(conference, row.testKey ?? ""),
-  email: row.email,
-});
+type PersonRow = typeof people.$inferSelect;
 
-/** The conference's test people, as they are now. None until a chair has opened their page. */
-export async function listTestPeople(db: Db, conference: ConferenceRow): Promise<TestPerson[]> {
-  const rows = await db
+/**
+ * Every row that is a test person of the conference, whatever its key says now: also a test
+ * reviewer whose committee the conference no longer has. What is kept for them and what a
+ * reset removes are read from these, so the two agree. In the order of their ids, which is
+ * the order the reset writes to them in: two resets at once take those rows in one order.
+ */
+const testRows = (db: Db, conference: ConferenceRow): Promise<PersonRow[]> =>
+  db
     .select()
     .from(people)
     .where(eq(people.testOfConferenceId, conference.id))
-    .orderBy(asc(people.testKey));
-  return rows.map((row) => toTestPerson(row, conference));
+    .orderBy(asc(people.id));
+
+/** The keys of the test people a conference has as it is configured now, in their order. */
+function wantedKeys(conference: ConferenceRow): string[] {
+  return [
+    ...Array.from({ length: TEST_AUTHORS }, (_, i) => testAuthorKey(i + 1)),
+    ...conference.config.reviewPools.flatMap((pool) =>
+      Array.from({ length: TEST_REVIEWERS }, (_, i) => testReviewerKey(i + 1, pool.key)),
+    ),
+  ];
 }
 
 /**
- * The conference's test people, made if they are not there yet: two test authors. They come
- * into being when a chair first opens their page, not at a migration. A row that is there is
- * left as it is.
+ * The conference's test people, as they are now: the authors first, then the reviewers by
+ * committee in the configuration's order. None until a chair has opened their page. A test
+ * reviewer whose committee the conference no longer has is not among them: it reviews for
+ * nobody, and goes when the command line removes the test people.
+ */
+export async function listTestPeople(db: Db, conference: ConferenceRow): Promise<TestPerson[]> {
+  const rows = new Map((await testRows(db, conference)).map((row) => [row.testKey ?? "", row]));
+  return wantedKeys(conference).flatMap((key) => {
+    const row = rows.get(key);
+    const parsed = parseTestKey(key);
+    if (!row || !parsed) return [];
+    return [
+      {
+        id: row.id,
+        key,
+        kind: parsed.kind,
+        committee: parsed.kind === "reviewer" ? committeeOf(conference, parsed.pool) : null,
+        name: row.displayName ?? firstName(conference, key),
+        email: row.email,
+      },
+    ];
+  });
+}
+
+/**
+ * The conference's test reviewers, as the policy's record of who reviews what takes them
+ * (loadReviewersRecord in services/assignments.ts): each with the one committee it reviews
+ * for.
+ */
+export async function testReviewers(
+  db: Db,
+  conference: ConferenceRow,
+): Promise<{ personId: string; scope: string[]; test: true }[]> {
+  return (await listTestPeople(db, conference)).flatMap((p) =>
+    p.kind === "reviewer" && p.committee
+      ? [{ personId: p.id, scope: [p.committee.key], test: true as const }]
+      : [],
+  );
+}
+
+/**
+ * The conference's test people, made if they are not there yet: two test authors, and two
+ * test reviewers for each review committee. They come into being when a chair first opens
+ * their page, not at a migration; those of a committee that was added since are made at the
+ * next visit. A row that is there is left as it is.
  *
  * Making them is on record: one audit row, in the transaction that makes them, with the chair
  * who opened the page as its actor and how many it made. A visit that makes nobody writes
@@ -74,9 +164,8 @@ export async function ensureTestPeople(
   conference: ConferenceRow,
   by: PersonViewer | "system",
 ): Promise<TestPerson[]> {
-  const wanted = Array.from({ length: TEST_AUTHORS }, (_, i) => testAuthorKey(i + 1));
   const there = new Set((await listTestPeople(db, conference)).map((p) => p.key));
-  const missing = wanted.filter((k) => !there.has(k));
+  const missing = wantedKeys(conference).filter((k) => !there.has(k));
   if (missing.length === 0) return listTestPeople(db, conference);
   await db.transaction(async (txRaw) => {
     const tx = txRaw as unknown as Db;
@@ -124,7 +213,7 @@ export async function isTestPersonOf(
 
 /** How much test data the conference holds: what a reset would remove. */
 export async function testDataCounts(db: Db, conference: ConferenceRow) {
-  const addresses = (await listTestPeople(db, conference)).map((p) => p.email);
+  const addresses = (await testRows(db, conference)).map((p) => p.email);
   const [proposals] = await db
     .select({ n: count() })
     .from(submissions)
@@ -143,8 +232,12 @@ export const KEPT_MAIL_PAGE = 20;
  * the mail system, so it is as it was written, the links in it too.
  */
 export async function keptMail(db: Db, conference: ConferenceRow, offset: number) {
-  const testPeople = await listTestPeople(db, conference);
-  const names = new Map(testPeople.map((p) => [p.email, p.name]));
+  // Mail to every test person there is, as the reset removes it: also to a test reviewer
+  // whose committee is gone since, by the name it had.
+  const testPeople = await testRows(db, conference);
+  const names = new Map(
+    testPeople.map((p) => [p.email, p.displayName ?? firstName(conference, p.testKey ?? "")]),
+  );
   if (testPeople.length === 0) return { items: [], total: 0, nextOffset: null };
   const to = inArray(outbox.toEmail, [...names.keys()]);
   const [all] = await db.select({ n: count() }).from(outbox).where(to);
@@ -173,9 +266,13 @@ export async function keptMail(db: Db, conference: ConferenceRow, offset: number
 
 /**
  * Remove the conference's test data, in one step: every test proposal with all that hangs on
- * it, and the mail kept for its test people. The test people stay, as they began: their
- * profiles are cleared and what they agreed to is forgotten. With `people`, they go too (the
- * command line's, before the app is rolled back to a version that would take them for real).
+ * it, and the mail kept for its test people. What hangs on a test proposal goes with its row,
+ * each by its foreign key: its people, its test reviewers' assignments and the record of
+ * those released, their reviews (sent ones and drafts), a conflict one of them declared with
+ * it, and the notices waiting about it. The test people stay, as they began: their profiles
+ * are cleared, what they agreed to is forgotten, and their choices about emails are the
+ * defaults again. With `people`, they go too (the command line's, before the app is rolled
+ * back to a version that would take them for real).
  *
  * It keeps to the one lock order (services/roles.ts): first the rows of what it changes,
  * every test proposal's, for update and in the order of their ids, as the sending of the
@@ -220,7 +317,8 @@ export async function resetTestData(
     // Whoever asked is one of the conference's chairs still, read again under the roles lock
     // (stillChair, services/roles.ts), which comes after the rows above in the lock order.
     if (by !== "system") await stillChair(tx, by, conference.id);
-    const testPeople = await listTestPeople(tx, conference);
+    // Every row that is a test person here, also one whose committee is gone since.
+    const testPeople = await testRows(tx, conference);
     const ids = testPeople.map((p) => p.id);
     // The ledger of the day's invitations names a proposal without a foreign key, on purpose:
     // deleting a real draft must not hand back anyone's budget. So nothing removes its rows
@@ -281,11 +379,13 @@ export async function resetTestData(
       ).length;
     } else if (ids.length) {
       await tx.delete(agreementAcks).where(inArray(agreementAcks.personId, ids));
+      // A test reviewer's choices about emails go back to what everyone begins with.
+      await tx.delete(notificationChoices).where(inArray(notificationChoices.personId, ids));
       for (const p of testPeople) {
         await tx
           .update(people)
           .set({
-            displayName: firstName(conference, p.key),
+            displayName: firstName(conference, p.testKey ?? ""),
             orcid: null,
             affiliation: null,
             country: null,

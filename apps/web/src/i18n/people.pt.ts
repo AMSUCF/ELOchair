@@ -175,6 +175,9 @@ export const peoplePt: Record<keyof typeof peopleEn, string> = {
   testAuthorsTitle: "Autores de teste",
   testAuthorsHint:
     "Para juntar um autor de teste à proposta do outro, convide-o pelo endereço aqui indicado. Uma proposta de teste só aceita utilizadores de teste.",
+  testReviewersTitle: "Pessoas revisoras de teste",
+  testReviewersIntro:
+    "Duas por cada comissão de revisão. Uma pessoa revisora de teste só revê propostas de teste, para a sua própria comissão, em qualquer fase do congresso. Para experimentar: submeta uma proposta como autor de teste; abra-a a partir de «Submissões», com «Propostas de teste», e atribua aí uma pessoa revisora de teste; depois prima «Ver como» aqui, e terá «As minhas revisões» tal como essa pessoa as tem.",
   testViewAs: "Ver como {name}",
   testMailTitle: "Correio para as pessoas de teste",
   testMailIntro:
@@ -197,7 +200,7 @@ export const peoplePt: Record<keyof typeof peopleEn, string> = {
   actingReturnFailed: "Não funcionou. Tente de novo, ou termine a sessão.",
   testLabel: "Teste",
   testProposalNote:
-    "Esta é uma proposta de teste, feita por um utilizador de teste. Não é contada em lado nenhum, e «Apagar os dados de teste» na página «Utilizadores de teste» remove-a.",
+    "Esta é uma proposta de teste, feita por um utilizador de teste. Não é contada em lado nenhum e só aceita pessoas revisoras de teste. Não é registada nenhuma decisão sobre ela. «Apagar os dados de teste» na página «Utilizadores de teste» remove-a.",
   submissionsTestFilter: "Propostas de teste",
   submissionsTestNote: "A mostrar só as propostas de teste. Não estão em nenhuma exportação.",
 };
