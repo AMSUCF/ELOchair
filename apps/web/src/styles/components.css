@@ -355,6 +355,15 @@ button:disabled,
   box-shadow: none;
 }
 
+/* A button that does nothing now does not rise to the pointer or sink under it. */
+button[aria-disabled="true"]:hover {
+  box-shadow: none;
+}
+
+button[aria-disabled="true"]:active {
+  transform: none;
+}
+
 /*
  * On the band the tokens already make actions lime (see conference.css); only the secondary
  * button differs, with a light outline instead of a lime one.

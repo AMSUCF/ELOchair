@@ -534,9 +534,14 @@ test.describe("conference settings", () => {
     test.slow();
     // Someone submits a reading with a 40-word abstract.
     await signIn(page, request, "e2e-settings-author@example.org");
-    await page.getByLabel("Your name, as it should appear").fill("Rita Reader");
-    await page.getByRole("button", { name: "Save profile" }).click();
-    await expect(page.getByText("Profile saved.")).toBeVisible();
+    const name = page.getByLabel("Your name, as it should appear");
+    // "Save profile" is there to press only when something changed: on the second attempt of
+    // this test (CI tries twice) the name is saved already.
+    if ((await name.inputValue()) !== "Rita Reader") {
+      await name.fill("Rita Reader");
+      await page.getByRole("button", { name: "Save profile" }).click();
+      await expect(page.getByText("Profile saved.")).toBeVisible();
+    }
     await page.goto(`/en/c/${CALL}`);
     await page.getByRole("link", { name: "Start a proposal" }).click();
     // The page asks for the format first: one row to a format, and pressing one chooses it.
