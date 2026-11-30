@@ -196,8 +196,8 @@ export function ChairProposal({
         />
       )}
       <p>
-        <Link className="block-link" to={`/${lang}/c/${slug}/manage`}>
-          {t("settingsBackToManage")}
+        <Link className="block-link" to={`/${lang}/c/${slug}/submissions`}>
+          {t("backToSubmissions")}
         </Link>
       </p>
     </article>

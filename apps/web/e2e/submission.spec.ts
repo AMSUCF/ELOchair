@@ -1609,11 +1609,43 @@ test("a chair finds the submissions, opens one and downloads both CSV files", as
 }) => {
   await signIn(page, request, "chair@example.org");
   await page.goto(`/en/c/${CALL}`);
-  await page.getByRole("link", { name: "Manage submissions" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Manage submissions" })).toBeVisible();
+  // The conference's page offers whoever manages it "Manage conference". (Changed with spec
+  // 03, §1.9: the button read "Manage submissions", and led to one page that was the
+  // overview and the list at once. The header now has an entry of the same name, so the
+  // page's own is looked for in the page.)
+  await page.getByRole("main").getByRole("link", { name: "Manage conference" }).click();
+  await expect(page).toHaveURL(new RegExp(`/en/c/${CALL}/manage$`));
+  await expect(page.getByRole("heading", { level: 1, name: "Manage conference" })).toBeVisible();
+  // It is the overview: the conference's phase and the figures, and no list of proposals.
+  await expect(page.getByRole("region", { name: "Conference phase" })).toBeVisible();
   await expect(page.getByText(/drafts in progress/)).toBeVisible();
+  await expect(page.getByText(/^Showing \d+ of \d+/)).toHaveCount(0);
+  await expect(page.locator("ul.cards")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Download proposals (CSV)" })).toHaveCount(0);
+  await expectAccessible(page);
+  // The list has a page of its own, "Submissions", which the menu of the conference's
+  // management pages leads to. The page that is open is marked in it.
+  const menu = page.getByRole("navigation", { name: "Conference management" });
+  await expect(menu.getByRole("link", { name: "Manage conference" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expectTouchTarget(menu.getByRole("link", { name: "Submissions" }));
+  await menu.getByRole("link", { name: "Submissions" }).click();
+  await expect(page).toHaveURL(new RegExp(`/en/c/${CALL}/submissions$`));
+  await expect(page.getByRole("heading", { level: 1, name: "Submissions" })).toBeFocused();
+  await expect(menu.getByRole("link", { name: "Submissions" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(menu.getByRole("link", { name: "Manage conference" })).not.toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(page.getByText(/drafts in progress/)).toHaveCount(0);
   await expect(page.getByText(/^Showing \d+ of \d+/)).toBeVisible();
   await expectAccessible(page);
+  await expectNoHorizontalScroll(page);
 
   // The proposals submitted by the tests above are listed, and open from the list.
   const titles = [
@@ -1662,7 +1694,9 @@ test("a chair finds the submissions, opens one and downloads both CSV files", as
   const back = proposal.getByRole("link", { name: "Back to the submissions" });
   await expectTouchTarget(back);
   await back.click();
-  await expect(page.getByRole("heading", { level: 1, name: "Manage submissions" })).toBeVisible();
+  // (It led to "Manage submissions", which was the list too.)
+  await expect(page).toHaveURL(new RegExp(`/en/c/${CALL}/submissions$`));
+  await expect(page.getByRole("heading", { level: 1, name: "Submissions" })).toBeVisible();
 
   const csv = async (link: string) => {
     const [download] = await Promise.all([
@@ -1682,7 +1716,7 @@ test("a chair finds the submissions, opens one and downloads both CSV files", as
   expect(people.text).toContain("Panelist Three");
 
   // Format names follow the interface language.
-  await page.goto(`/es/c/${CALL}/manage`);
+  await page.goto(`/es/c/${CALL}/submissions`);
   await expect(card("Panel on platforms").getByText(/^Panel · Enviada/)).toBeVisible();
   await expect(card("Panel in a new order").locator(".notice")).toHaveText(
     "Problemas: Número de personas incorrecto, Aviso de autoidentificación",
@@ -1696,11 +1730,13 @@ test("a chair finds the submissions, opens one and downloads both CSV files", as
     const url = new URL(r.url());
     return url.pathname === LIST && !url.searchParams.has("cursor");
   });
+  // The overview counts what was sent in; only the list's status line says what is shown.
   await page.goto("/en/c/sandbox/manage");
-  const listed = ((await (await firstPage).json()) as { items: { id: string }[] }).items;
-  // The overview counts what was sent in; only the status line says what is shown.
   await expect(page.getByText(/^Proposals received: \d+$/)).toBeVisible();
   await expect(page.getByText(/\d+ shown$/)).toHaveCount(0);
+  await page.goto("/en/c/sandbox/submissions");
+  const listed = ((await (await firstPage).json()) as { items: { id: string }[] }).items;
+  await expect(page.getByText(/^Proposals received: \d+$/)).toHaveCount(0);
   const status = page.getByText(/^Showing \d+ of \d+/);
   await expect(status).toHaveText(/^Showing 100 of \d+/);
   const total = Number(/of (\d+)/.exec((await status.textContent()) ?? "")?.[1]);
@@ -1747,7 +1783,7 @@ test("a chair finds the submissions, opens one and downloads both CSV files", as
 
   // While a page is on its way, "Show more" keeps focus. If the filter changes before it
   // arrives, the page is dropped and focus stays with the chair, not on a row.
-  await page.goto("/en/c/sandbox/manage");
+  await page.goto("/en/c/sandbox/submissions");
   await expect(status).toHaveText(/^Showing 100 of \d+/);
   let releaseMore = () => {};
   const moreHeld = new Promise<void>((resolve) => {

@@ -190,7 +190,13 @@ describe("what the frame of every page is told", () => {
     const made = await seedTestCall(u.db, { now: new Date("2027-02-01T12:00:00Z") });
     const menu = async (cookie?: string) =>
       (await call(u.public, "GET", "/api/me/menu", { cookie })).json;
-    const NOBODY = { view: "menu", account: null, submissions: false, reviews: false };
+    const NOBODY = {
+      view: "menu",
+      account: null,
+      submissions: false,
+      reviews: false,
+      manages: { count: 0, open: null },
+    };
     // Asked by everyone on every page: the public is answered too, with nobody.
     expect(await menu()).toEqual(NOBODY);
 
@@ -202,6 +208,7 @@ describe("what the frame of every page is told", () => {
       account: { name: null, email: "menu.invitee@example.org" },
       submissions: false,
       reviews: false,
+      manages: { count: 0, open: null },
     });
     const owner = await signIn(u, "menu-owner@example.org");
     const named = await call(u.public, "PUT", "/api/me/profile", {
@@ -222,6 +229,7 @@ describe("what the frame of every page is told", () => {
       account: { name: "Mona Menu", email: "menu-owner@example.org" },
       submissions: false,
       reviews: false,
+      manages: { count: 0, open: null },
     });
 
     // Starting a proposal gives its owner one; inviting someone gives them one to answer.

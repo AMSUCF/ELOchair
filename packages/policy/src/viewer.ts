@@ -43,6 +43,23 @@ export function isConferenceChair(viewer: PersonViewer, conferenceId: string): b
   return viewer.siteAdmin || hasRole(viewer, conferenceId, ["admin", "chair"]) !== undefined;
 }
 
+/**
+ * Whether the person has pages of this conference to manage: its chairs (with its admins and
+ * the site admins, one group), at any phase; and its track chairs, once it is no longer a
+ * draft, which is hidden from everyone but its chairs. It says who is shown the way in to
+ * "Manage conference", and nothing more: what each page then lets someone do is decided where
+ * it is done (isConferenceChair, and the server's viewerChairs for the proposals).
+ */
+export function managesConference(
+  viewer: PersonViewer,
+  conference: { id: string; phase: string },
+): boolean {
+  if (isConferenceChair(viewer, conference.id)) return true;
+  return (
+    conference.phase !== "draft" && hasRole(viewer, conference.id, ["track_chair"]) !== undefined
+  );
+}
+
 /** The person whose permissions apply, or null for the public. */
 export function actingPerson(viewer: Viewer): PersonViewer | null {
   if (viewer.kind === "public") return null;

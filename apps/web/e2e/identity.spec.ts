@@ -392,18 +392,20 @@ test("the header names whoever is signed in at its right end, offers only their 
   ).toEqual(["ELOchair", "My", "EN", "ES", "PT", "Your"]);
   await expectNoHorizontalScroll(page);
 
-  // The fullest header there is, both links and the long name, in the three languages, from
-  // a small phone to the narrowest screen that has it in one row: nothing is pushed off the
-  // screen, the links stay whole and the name stays inside the header. And the keyboard goes
-  // through it as it is seen, never back up a row or back to the left, whichever way the
-  // links wrap: seven stops, from the wordmark to the name.
-  told = { ...told, submissions: true, reviews: true };
+  // The fullest header there is, all three links and the long name, in the three languages,
+  // from a small phone to the narrowest screen that has it in one row: nothing is pushed off
+  // the screen, the links stay whole and the name stays inside the header. And the keyboard
+  // goes through it as it is seen, never back up a row or back to the left, whichever way the
+  // links wrap: eight stops, from the wordmark to the name. (Two links and seven stops before
+  // "Manage conference", spec 03, §1.9; with it the header takes about 750px for one row
+  // in English and 840px in Portuguese.)
+  told = { ...told, submissions: true, reviews: true, manages: { count: 2, open: null } };
   for (const lang of ["en", "es", "pt"]) {
     for (const width of [360, 390, 736, 1280]) {
       await page.setViewportSize({ width, height: 800 });
       await page.goto(`/${lang}/`);
       const own = header.getByRole("navigation").first().getByRole("link");
-      await expect(own).toHaveCount(2);
+      await expect(own).toHaveCount(3);
       const which = `${lang} at ${width}`;
       await expectNoHorizontalScroll(page);
       const last = header.locator(".account a");
@@ -412,11 +414,13 @@ test("the header names whoever is signed in at its right end, offers only their 
         expect(await link.evaluate((el) => el.scrollWidth <= el.clientWidth), which).toBe(true);
         expect((await edges(link)).right, which).toBeLessThanOrEqual((await edges(pill)).right);
       }
-      if (width >= 736) {
-        expect((await edges(pill)).bottom - (await edges(pill)).top, which).toBeLessThan(70);
-      }
+      // One row on a wide screen. On the narrowest that is not a phone's, three links leave
+      // no room for the languages and a name beside them, which then take a second row;
+      // nothing is laid over anything else (the order of the stops, below, says so).
+      const rows = width >= 1280 ? 70 : width >= 736 ? 120 : 260;
+      expect((await edges(pill)).bottom - (await edges(pill)).top, which).toBeLessThan(rows);
       const found = await stops();
-      expect(found, which).toHaveLength(7);
+      expect(found, which).toHaveLength(8);
       expect(found.at(-1)?.last, which).toBe(true);
       expect(
         asSeen(found).filter((how) => how.startsWith("BACK")),

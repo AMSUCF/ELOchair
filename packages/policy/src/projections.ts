@@ -1,5 +1,6 @@
 import {
   type BlindMode,
+  type ConferenceConfig,
   type Contribution,
   type ContributionRole,
   type ContributionStatus,
@@ -13,7 +14,7 @@ import {
 } from "@elochair/schema";
 import { type Access, type SubmissionContext, submissionAccess } from "./access";
 import { selfIdFindings, shownIdentity, submissionIssues } from "./derived";
-import type { Viewer } from "./viewer";
+import { managesConference, type Viewer } from "./viewer";
 
 /*
  * Projections: the only code that turns records into what a viewer may see.
@@ -403,6 +404,12 @@ export function projectSelf(viewer: Viewer, person: Person): SelfPerson | null {
  * Nothing in it is about another person: handed anyone's record but the viewer's own, it says
  * that nobody is signed in. It is asked on every page, so it takes the three fields it needs
  * and not the whole record.
+ *
+ * `manages` is for "Manage conference" in the menu: how many conferences the person manages
+ * (managesConference), and the one that entry opens straight away, which is the only one of
+ * them that is not archived when there is exactly one such. With none or several of those the
+ * entry leads to the list of them (projectManaged). It names no conference the person does
+ * not manage, and says nothing of any conference but that one address.
  */
 export type Menu = {
   view: "menu";
@@ -410,21 +417,75 @@ export type Menu = {
   account: { name: string | null; email: string } | null;
   submissions: boolean;
   reviews: boolean;
+  manages: { count: number; open: string | null };
 };
+
+/** What projectMenu and projectManaged are handed of a conference: no more than they use. */
+type ConferenceAtAGlance = { id: string; slug: string; phase: string };
 
 export function projectMenu(
   viewer: Viewer,
   own: Pick<Person, "id" | "displayName" | "email"> | null,
-  has: { submissions: boolean },
+  has: { submissions: boolean; conferences?: readonly ConferenceAtAGlance[] },
 ): Menu {
   if (viewer.kind !== "person" || own?.id !== viewer.personId) {
-    return { view: "menu", account: null, submissions: false, reviews: false };
+    return {
+      view: "menu",
+      account: null,
+      submissions: false,
+      reviews: false,
+      manages: { count: 0, open: null },
+    };
   }
+  const theirs = (has.conferences ?? []).filter((k) => managesConference(viewer, k));
+  const current = theirs.filter((k) => k.phase !== "archived");
   return {
     view: "menu",
     account: { name: own.displayName, email: own.email },
     submissions: has.submissions,
     reviews: viewer.grants.some((g) => g.role === "reviewer"),
+    manages: {
+      count: theirs.length,
+      open: current.length === 1 && current[0] ? current[0].slug : null,
+    },
+  };
+}
+
+/**
+ * The conferences a person manages, for the list that "Manage conference" leads to when there
+ * is more than one to choose from: each one's address, its name and its phase. Newest first,
+ * by the day the conference begins. Human sessions only: the public and agents get none. A conference the
+ * person does not manage is not in it, whatever it is handed.
+ */
+export type ManagedConferences = {
+  view: "managed";
+  conferences: {
+    slug: string;
+    title: ConferenceConfig["title"];
+    defaultLanguage: string;
+    phase: string;
+  }[];
+};
+
+export function projectManaged(
+  viewer: Viewer,
+  conferences: readonly (ConferenceAtAGlance & { config: ConferenceConfig })[],
+): ManagedConferences {
+  if (viewer.kind !== "person") return { view: "managed", conferences: [] };
+  return {
+    view: "managed",
+    conferences: conferences
+      .filter((k) => managesConference(viewer, k))
+      .sort(
+        (a, b) =>
+          b.config.dates.start.localeCompare(a.config.dates.start) || a.slug.localeCompare(b.slug),
+      )
+      .map((k) => ({
+        slug: k.slug,
+        title: { ...k.config.title },
+        defaultLanguage: k.config.defaultLanguage,
+        phase: k.phase,
+      })),
   };
 }
 

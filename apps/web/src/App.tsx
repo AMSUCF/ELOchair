@@ -19,6 +19,7 @@ import { DecisionsPage } from "./pages/Decisions";
 import { HomePage } from "./pages/Home";
 import { InvitationPage } from "./pages/Invitation";
 import { ManagePage } from "./pages/Manage";
+import { ManagedPage } from "./pages/Managed";
 import { MePage } from "./pages/Me";
 import { MyPage } from "./pages/My";
 import { MyReviewsPage } from "./pages/MyReviews";
@@ -28,8 +29,9 @@ import { SettingsPage } from "./pages/Settings";
 import { SignInPage } from "./pages/SignIn";
 import { StartPage } from "./pages/Start";
 import { SubmissionPage } from "./pages/Submission";
+import { SubmissionsPage } from "./pages/Submissions";
 import { VerifyPage } from "./pages/Verify";
-import { useMenu, useSessionElsewhere } from "./session";
+import { FrameMenu, useMenu, useSessionElsewhere } from "./session";
 import { PageRestart } from "./signIn";
 import { FOOTER_SLOT, FocusPending, PageHeading } from "./ui";
 
@@ -47,7 +49,9 @@ export function App() {
           <Route path="my" element={<MyPage />} />
           <Route path="reviews" element={<MyReviewsPage />} />
           <Route path="c/:slug/submit" element={<StartPage />} />
+          <Route path="manage" element={<ManagedPage />} />
           <Route path="c/:slug/manage" element={<ManagePage />} />
+          <Route path="c/:slug/submissions" element={<SubmissionsPage />} />
           <Route path="c/:slug/settings" element={<SettingsPage />} />
           <Route path="c/:slug/people" element={<PeoplePage />} />
           <Route path="c/:slug/assignments" element={<AssignmentsPage />} />
@@ -201,7 +205,8 @@ function Shell() {
   const dressed = slug ? dressedAs(slug) : undefined;
   // Who is signed in, and which of their own pages have something on them.
   const menu = useMenu();
-  const links = Boolean(menu?.submissions || menu?.reviews);
+  const manages = (menu?.manages.count ?? 0) > 0;
+  const links = Boolean(menu?.submissions || menu?.reviews || manages);
 
   // A route change (not the first load) asks the next page heading to take focus, so screen
   // reader and keyboard users land on the new content. Set during render, before child effects.
@@ -247,6 +252,20 @@ function Shell() {
                 {/* NavLink marks the current page (aria-current="page"). */}
                 {menu?.submissions && <NavLink to={`/${lang}/my`}>{t("navMySubmissions")}</NavLink>}
                 {menu?.reviews && <NavLink to={`/${lang}/reviews`}>{t("navMyReviews")}</NavLink>}
+                {/* For whoever manages a conference: straight to it when there is one to
+                    open, and to the list of them otherwise (spec 03, §1.9). */}
+                {manages && (
+                  <NavLink
+                    to={
+                      menu?.manages.open
+                        ? `/${lang}/c/${menu.manages.open}/manage`
+                        : `/${lang}/manage`
+                    }
+                    end
+                  >
+                    {t("manageTitle")}
+                  </NavLink>
+                )}
               </nav>
             )}
             {/* The languages and who is signed in: the right end of the header on a wide
@@ -290,12 +309,14 @@ function Shell() {
           </div>
         </header>
         {/* Hero pages render their hero and their own sheet; every other page is the sheet. */}
-        <main id="main" className={hero ? undefined : "sheet"}>
-          {/* A new page (not a language switch) gets a fresh boundary. */}
-          <ErrorBoundary key={withoutLang(location.pathname)} fallback={crashed}>
-            <Outlet />
-          </ErrorBoundary>
-        </main>
+        <FrameMenu.Provider value={menu}>
+          <main id="main" className={hero ? undefined : "sheet"}>
+            {/* A new page (not a language switch) gets a fresh boundary. */}
+            <ErrorBoundary key={withoutLang(location.pathname)} fallback={crashed}>
+              <Outlet />
+            </ErrorBoundary>
+          </main>
+        </FrameMenu.Provider>
         <footer className="site-footer">
           <span className="contours" aria-hidden="true" />
           <div className="footer-inner">

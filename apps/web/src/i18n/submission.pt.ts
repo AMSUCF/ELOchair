@@ -4,7 +4,6 @@ import type { submissionEn } from "./submission.en";
 export const submissionPt: Record<keyof typeof submissionEn, string> = {
   navMySubmissions: "As minhas submissões",
   confSubmitCta: "Submeter uma proposta",
-  confManageLink: "Gerir submissões",
 
   startTitle: "Começar uma proposta",
   startIntro: "Pode guardar um rascunho e voltar até ao prazo.",
@@ -219,7 +218,14 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   invClosed: "A chamada encerrou. Ainda pode recusar.",
   invInvalid: "Este link de convite expirou ou já foi usado.",
 
-  manageTitle: "Gerir submissões",
+  manageTitle: "Gerir o congresso",
+  manageMenuLabel: "Gestão do congresso",
+  manageAllConferences: "Os seus congressos",
+  managedTitle: "Congressos que gere",
+  managedNone: "Não gere nenhum congresso.",
+  managedNeedSignIn: "Entre para ver os congressos que gere.",
+  submissionsTitle: "Submissões",
+  backToSubmissions: "Voltar às submissões",
   manageNoAccess: "Não coordena este congresso.",
   manageCsv: "Descarregar propostas (CSV)",
   manageContribCsv: "Descarregar pessoas (CSV)",

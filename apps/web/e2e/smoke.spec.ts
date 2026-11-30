@@ -354,11 +354,17 @@ test("a link for another account warns before switching", async ({ page, request
   await expect(page.getByText("You are currently signed in as admin@example.org.")).toBeVisible();
 
   // Two more tabs of the same browser (spec 02, §1.13). One is on the page of the open call,
-  // which offers its chairs "Manage submissions"; in the other the admin signs out.
+  // which offers whoever manages it "Manage conference", as the header does (the button read
+  // "Manage submissions" before spec 03, §1.9); in the other the admin signs out.
   const call = await page.context().newPage();
   await call.goto("/en/c/elo2027-open");
-  const manage = call.getByRole("link", { name: "Manage submissions" });
-  await expect(manage.first()).toBeVisible();
+  const manage = call.getByRole("link", { name: "Manage conference" });
+  await expect(
+    call.getByRole("main").getByRole("link", { name: "Manage conference" }),
+  ).toBeVisible();
+  await expect(
+    call.locator(".site-header").getByRole("link", { name: "Manage conference" }),
+  ).toBeVisible();
   await call.locator(".hero h1").evaluate((title) => title.setAttribute("data-same", "yes"));
   // The link is opened once more, and this time the answer about whose account the browser
   // is in is slow: it says the admin, and is still on its way when the admin signs out.
@@ -427,22 +433,67 @@ test("retrying after a network error keeps the link working", async ({ page, req
 
   // Checked here because this test has a track chair signed in, and the suite is close to the
   // server's limit on sign-in links: a track chair manages submissions, and is offered neither
-  // the conference's settings nor its phase (those are the chairs'; see submission.spec.ts).
+  // the conference's settings nor the moving of its phase (those are the chairs'; see
+  // submission.spec.ts).
   await expect(page.getByText(/^sandbox: Track chair/)).toBeVisible();
+  // The header has "Manage conference" for them (spec 03, §1.9). They manage one conference,
+  // so it opens that one straight away, with no list of conferences between.
   const me = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/me");
-  await page.goto("/en/c/sandbox/manage");
-  await expect(page.getByRole("heading", { level: 1, name: "Manage submissions" })).toBeVisible();
-  await expect(page.getByText(/^Showing \d+ of \d+/)).toBeVisible();
+  const entry = page.locator(".site-header").getByRole("link", { name: "Manage conference" });
+  await expectTouchTarget(entry);
+  await entry.click();
+  await expect(page).toHaveURL(/\/en\/c\/sandbox\/manage$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Manage conference" })).toBeFocused();
+  await expect(entry).toHaveAttribute("aria-current", "page");
   // Once the page knows who is looking, and has nothing more to load.
   await me;
   await page.waitForLoadState("networkidle");
-  await expect(page.getByRole("link", { name: "Download proposals (CSV)" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Conference settings" })).toHaveCount(0);
-  // Nor who holds a role, or who reviews what: those pages are the chairs' too.
+  // The menu of the conference's pages has the two a track chair may open, and no others;
+  // and no link to a list of conferences, for someone who manages one. (Changed with §1.9:
+  // the links to the chairs' pages were buttons on this page, and were looked for there.)
+  const menu = page.getByRole("navigation", { name: "Conference management" });
+  await expect(menu.getByRole("link")).toHaveText(["Manage conference", "Submissions"]);
+  await expect(page.getByRole("link", { name: "Settings" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "People", exact: true })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Assignments", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Conference phase" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Decisions", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Your conferences" })).toHaveCount(0);
+  // The page says which phase the conference is in and gives the conference's figures.
+  // The phase is not theirs to move: there is no button for it. (The section was left out
+  // for a track chair before; the phase itself is on the conference's public page.)
+  const phase = page.getByRole("region", { name: "Conference phase" });
+  await expect(phase.getByText("The conference is in the phase “In review”.")).toBeVisible();
   await expect(page.getByRole("button", { name: /^(Move to|Go back to) / })).toHaveCount(0);
+  await expect(phase.getByRole("button")).toHaveCount(0);
+  await expect(page.getByText(/^Proposals received: \d+$/)).toBeVisible();
+  await expect(page.getByText(/^Showing \d+ of \d+/)).toHaveCount(0);
+  await expectAccessible(page);
+  await expectNoHorizontalScroll(page);
+  // The list is on "Submissions", with its exports.
+  await menu.getByRole("link", { name: "Submissions" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Submissions" })).toBeFocused();
+  await expect(menu.getByRole("link")).toHaveText(["Manage conference", "Submissions"]);
+  await expect(menu.getByRole("link", { name: "Submissions" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(page.getByText(/^Showing \d+ of \d+/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Download proposals (CSV)" })).toBeVisible();
+  // A chairs' page opened by its address says no, under the same menu of two.
+  await page.goto("/en/c/sandbox/people");
+  await expect(page.getByRole("alert")).toHaveText(
+    "Only the chairs of this conference can see and change its people.",
+  );
+  await expect(menu).toHaveCount(0);
+  // The list of conferences, by its address: the one they manage, with its phase in words.
+  await page.goto("/en/manage");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Conferences you manage" }),
+  ).toBeVisible();
+  const theirs = page.locator("ul.cards > li");
+  await expect(theirs).toHaveCount(1);
+  await expect(theirs.getByRole("link")).toHaveAttribute("href", "/en/c/sandbox/manage");
+  await expect(theirs).toContainText("In review");
 });
 
 test("a code from an earlier email still works after reloading the sign-in page", async ({
@@ -524,7 +575,15 @@ test("a page that needs someone signed in has the sign-in form on it, and asks f
       heading: "I cannot review this proposal",
       why: "Sign in to tell the chairs that you cannot review this proposal.",
     },
-    { path: "/en/c/sandbox/manage", heading: "Manage submissions", why: chairs },
+    // (Its heading read "Manage submissions" before spec 03, §1.9, which also gave the list
+    // of proposals and the list of conferences pages of their own.)
+    { path: "/en/c/sandbox/manage", heading: "Manage conference", why: chairs },
+    { path: "/en/c/sandbox/submissions", heading: "Submissions", why: chairs },
+    {
+      path: "/en/manage",
+      heading: "Conferences you manage",
+      why: "Sign in to see the conferences you manage.",
+    },
     { path: "/en/c/sandbox/settings", heading: "Conference settings", why: chairs },
     { path: "/en/c/sandbox/people", heading: "People", why: chairs },
     { path: "/en/c/sandbox/assignments", heading: "Assignments", why: chairs },

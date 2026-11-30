@@ -25,7 +25,7 @@ Everything below is held to these. They decide what is left out.
 - **Whether more roles are needed** is being asked of the conference chair. Nothing here depends on the answer.
 
 ### 1.2 People
-- A **People** page (`/:lang/c/:slug/people`, linked from "Manage submissions") is for the conference's chairs, in person. It lists:
+- A **People** page (`/:lang/c/:slug/people`, in the menu of the conference's management pages, §1.9) is for the conference's chairs, in person. It lists:
   - the chairs: everyone with the `chair` or the `admin` role, shown simply as chairs;
   - the reviewers, under each review pool they belong to, each with the number of proposals assigned to them, how many of those have a review of theirs that was sent (§1.4), and what they said when they accepted (the languages they review in, the most proposals they will take).
     - Both numbers count the proposals the chair who is looking manages as a chair. Their own proposals and those they have a conflict with are left out: a chair may not learn who reviews their own work (§1.3), or that it has been reviewed, and a count would give it away.
@@ -118,11 +118,11 @@ Everything below is held to these. They decide what is left out.
   - With a conflict as the reason, a conflict between that reviewer and the proposal is recorded (`conflicts`: kind `declared`, declared by the reviewer), so that the policy never gives them the proposal again and no chair is offered them for it. With the other two a chair can assign them again.
   - The proposal leaves their list, and they get of it what a stranger gets (404). (A chair who also reviews still reads it as a chair, unless the reason was a conflict; the page says so before they tell the chairs.) The chairs who manage it see who said so, why, and the note, on its page; and they are told by email that a proposal was given back, with the reason in the app's words and never the note (§1.7). The page says so before the reviewer tells them.
   - It is offered while the conference is in `reviewing` and until their review is sent. After that it is refused (409 `review_sent`): they change the review, or write to the chairs.
-- An **Assignments** page (`/:lang/c/:slug/assignments`, linked from "Manage submissions") is for the conference's chairs, in person. By pool, it lists every proposal that takes reviewers (status `submitted`) with its format, how many reviewers it has of those the pool asks for, how many reviews of it were sent, and the reviewers' names. Those still short of reviewers come first and are marked ("Needs 2 more"); then those that have their reviewers and fewer sent reviews than the pool asks for; then the rest. Each pool has a line of totals: how many proposals, how many are still short, and how many still wait for reviews. Drafts are counted nowhere.
+- An **Assignments** page (`/:lang/c/:slug/assignments`, in the menu of the conference's management pages, §1.9) is for the conference's chairs, in person. By pool, it lists every proposal that takes reviewers (status `submitted`) with its format, how many reviewers it has of those the pool asks for, how many reviews of it were sent, and the reviewers' names. Those still short of reviewers come first and are marked ("Needs 2 more"); then those that have their reviewers and fewer sent reviews than the pool asks for; then the rest. Each pool has a line of totals: how many proposals, how many are still short, and how many still wait for reviews. Drafts are counted nowhere.
   - Each proposal links to its page, where assigning happens. The page assigns nothing and suggests nothing.
   - Proposals the chair does not manage (their own, conflicts) are not listed. The page says how many were left out, and nothing else about them.
   - While the call has not closed, the page says that nobody can be assigned yet, and lists what has been submitted so far.
-  - **A long list comes a page at a time**, pool by pool (50, "Show more"), as "Manage submissions" does. The cursor is the sealed position after the last proposal shown: in which of the three parts of the list it is, then when the proposal was created, then its id. It is compared, never looked up, and opens only on that pool's list for that person.
+  - **A long list comes a page at a time**, pool by pool (50, "Show more"), as "Submissions" does. The cursor is the sealed position after the last proposal shown: in which of the three parts of the list it is, then when the proposal was created, then its id. It is compared, never looked up, and opens only on that pool's list for that person.
 - **Locks.** Assigning and releasing are a chair's writes (spec 02, §1.9). Each takes the proposal's row (for no key update: spec 02, §1.9 says why), then the conference's roles lock shared, with the chair read again under it (`stillChair`), then the conference's row shared (`shareConference`).
   - Two chairs assigning the same reviewer to a proposal at once make one assignment: the second finds it there (409 `already_assigned`).
   - Removing a reviewer's role takes the roles lock exclusive, so it runs wholly before or wholly after an assignment of that reviewer: after, it releases the assignment; before, there is no reviewer left to assign. Nobody who is not a reviewer is left with an active assignment.
@@ -195,7 +195,7 @@ Deciding is two steps that never mix. A chair **records** a decision for a propo
   - It can be **changed** (another outcome is recorded) and **taken back** (the decision is deleted) until it is sent. A proposal has at most one decision that waits to be sent.
   - **From when, and for which proposals.** Once the conference is in `reviewing` or a later phase (409 `not_in_review` before that), for a proposal that is under consideration (`submitted`) or on the waiting list (`waitlisted`). A withdrawn proposal takes none (409 `not_under_consideration`), and neither does a draft, which no chair is given at all (404); one whose accept or reject was sent takes none (409 `decided`).
   - For a proposal a chair does not manage the answer is 404 `not_found`, as on every route about one proposal (§1.3).
-- **A Decisions page** (`/:lang/c/:slug/decisions`, linked from "Manage submissions") is for the conference's chairs, in person. By committee, it lists every proposal that still awaits a decision and that the chair manages: status `submitted`, or `waitlisted`. Each has its format, how many reviews were sent of how many its committee asks for, the reviewers' recommendations in words, and the decision recorded. Those with no decision yet come first; then those with one recorded and not sent; then those on the waiting list with nothing new recorded. Each committee has a line of totals.
+- **A Decisions page** (`/:lang/c/:slug/decisions`, in the menu of the conference's management pages, §1.9) is for the conference's chairs, in person. By committee, it lists every proposal that still awaits a decision and that the chair manages: status `submitted`, or `waitlisted`. Each has its format, how many reviews were sent of how many its committee asks for, the reviewers' recommendations in words, and the decision recorded. Those with no decision yet come first; then those with one recorded and not sent; then those on the waiting list with nothing new recorded. Each committee has a line of totals.
   - Each proposal links to its page, where recording happens (`…/s/:id#decision`). The page itself records nothing. There is no ranking, no average, no threshold, and nothing is done to several proposals at once.
   - Proposals the chair does not manage (their own, conflicts) are not listed. The page says how many were left out, and nothing else about them.
   - **A long list comes a page at a time**, committee by committee, as on the Assignments page (§1.3), by the same kind of sealed position.
@@ -230,7 +230,7 @@ Deciding is two steps that never mix. A chair **records** a decision for a propo
   | A chair's agent (tier M or tier C) | nothing | the status; no comment, no review |
 
 - **Everything that reads a proposal's status** takes a decided proposal by it. Nothing but sending the decisions writes `accepted`, `waitlisted` or `rejected`.
-  - **"Manage submissions"** lists and filters by status, as before: the list it opens with is of `submitted` proposals, which is what is still undecided. "Incomplete" is said of every proposal that was sent in and is neither withdrawn nor turned down: one that was accepted, or is on the waiting list, and has since lost a person it needs is counted with those still under consideration.
+  - **"Submissions"** (§1.9) lists and filters by status, as before: the list it opens with is of `submitted` proposals, which is what is still undecided. "Incomplete" is said of every proposal that was sent in and is neither withdrawn nor turned down: one that was accepted, or is on the waiting list, and has since lost a person it needs is counted with those still under consideration.
   - **The proposals export** has the status, and for a chair in person three more columns after it: `decision` (the decision that stands: the one that waits, or else the last one sent), `decision_sent` (`yes` or `no`) and `reviews_sent`. A track chair's export and an agent's do not have them (spec 02, §2.3).
   - **The presenter cap** counts work under consideration and accepted work. A proposal on the waiting list and one that was not accepted do not count.
   - **Assignments.** A decided proposal takes no new reviewer and is no longer on the Assignments page (§1.3). The reviewers it has still read it, and it still counts in their load.
@@ -243,7 +243,7 @@ Deciding is two steps that never mix. A chair **records** a decision for a propo
   - A phase move and a settings save wait for a send, and the other way round: the decisions go out in the phase, and in the wording, in force when they are sent.
   - A chair who is removed while their request is on its way records and sends nothing (403), as with every chair's write.
 - **Audit.** One row for each decision recorded, changed, taken back and sent (`decision.recorded`, `decision.changed`, `decision.taken_back`, `decision.sent`), and for one that is deleted unsent because its proposal was withdrawn or returned to a draft (`decision.dropped`): on the submission, with the decision's id and the outcome, and nothing else.
-- **The phase** is moved by a chair from "Manage submissions", one step at a time. The control says what the phase does, in a sentence, and asks for confirmation. Going back needs a reason, as now. A step is refused if the conference has left the phase the page showed. The sentences say where decisions stand: recorded from "In review" on, and sent from "Decisions in progress" on.
+- **The phase** is moved by a chair from "Manage conference" (§1.9), one step at a time. The control says what the phase does, in a sentence, and asks for confirmation. Going back needs a reason, as now. A step is refused if the conference has left the phase the page showed. The sentences say where decisions stand: recorded from "In review" on, and sent from "Decisions in progress" on.
 
 ### 1.7 Email
 - **The whole list of messages:**
@@ -331,6 +331,24 @@ A second part of the settings screen, with the same flow as the first (spec 02, 
     - a review that is kept from the chair asking (their own proposal's, a conflict's) is not read for this at all. Once the conference has been in review (a mark on its row that a move back out of review does not clear), narrowing the form of the committee that reviews such a proposal, if it was ever submitted, is refused to that chair, whether or not a review of it exists: another chair makes the change (spec 02, §1.9).
   - a placeholder the message does not have, or a text missing in the conference's main language
 - Changes stay human-only and audited, like every configuration change.
+
+### 1.9 Managing a conference: the way in, and one menu
+
+One rule: **whoever manages a conference has "Manage conference" in the main menu, and one menu leads across that conference's management pages.** It is navigation only: nobody can do more or less than before, and no table changes.
+
+- **Who manages.** A conference's chairs (the chair and admin roles, and the site admins, who are one group: §1.1), at any phase; and its track chairs, once it is no longer a draft, which is hidden from everyone but its chairs. `managesConference()` in `packages/policy` says so, for the way in and for nothing else: each page still asks the server what the person may see and do there.
+- **The entry in the header** is "Manage conference", after "My submissions" and "My reviews". It opens the person's conference straight away when exactly one of theirs is not archived. Otherwise it opens the list of them: a site admin, who manages every conference with the drafts and the archived among them; someone who chairs two; someone whose only conference is archived.
+  - `GET /api/me/menu` says it in two values, `manages: {count, open}`: how many conferences the person manages, and the address of the one to open, or null. It names no other conference. The public and an agent are told `{count: 0, open: null}`.
+- **The list**, "Conferences you manage" (`/:lang/manage`, `GET /api/me/conferences`), has each conference's name, its phase in words, and the way to its "Manage conference", newest first by the day the conference begins. Human sessions only.
+- **"Manage conference"** (`/:lang/c/:slug/manage`, the address it always had) is the overview: the conference's name, its phase with the control that moves it (§1.6; spec 02, §1.3), and the figures of its proposals. A track chair is given the same figures, which count the whole conference's proposals as they did before, and is told the phase, which they cannot move. The list of proposals is no longer on it.
+- **"Submissions"** (`/:lang/c/:slug/submissions`) is that list: the filters, the proposals a page at a time, and the two exports of what the filters show. A proposal's page leads back to it. It has the sign-in form when nobody is signed in, as its neighbours have (spec 02, §1.11).
+- **One menu**, under the conference's name on each of those pages: Manage conference · Submissions · Assignments · Decisions · People · Settings. It is a `nav` named "Conference management"; the page that is open is marked (`aria-current="page"`, heavier type, and a bar under it); it goes on to another row where it does not fit, so nothing scrolls sideways.
+  - It takes the place of the four buttons that "Manage submissions" had, and of the link "Back to the submissions" on each of the four pages.
+  - A track chair has the first two items. A chairs' page opened by its address still says that it is for the chairs.
+  - Someone who manages more than one conference has "Your conferences" at its end, which leads to the list.
+- **People** is one of those pages and is unchanged (§1.2): there a chair, or an admin, sees who holds a role and invites reviewers and chairs.
+- **The conference's own page** offers "Manage conference" beside its main action to whoever manages it, where it read "Manage submissions".
+- **No email names any of this.** The one address an email of the review phase carries is the Assignments page's (§1.7), which is where it was.
 
 ## 2. Contracts
 
@@ -433,7 +451,8 @@ Routes are written into this section as each part is built, in the form of spec 
 | `POST /api/conferences/:slug/assignments/submissions/:id/reviewers` | chair or admin (human) who manages the proposal | `{reviewerId, confirmedFull?}`; 204; 404 as above; 409 `call_not_closed`, `not_under_consideration`, `already_assigned`, `not_offered` or `reviewer_full` (with `assigned`, `maxLoad`) |
 | `DELETE /api/conferences/:slug/assignments/submissions/:id/reviewers/:reviewerId` | chair or admin (human) who manages the proposal | releases the assignment (reason `chair`) and discards the reviewer's draft; 204; 404 as above, and for someone who is not reviewing it; 409 `review_sent` once their review is sent |
 | `GET /api/me/reviews` | signed in (human) | `{conferences}`: `projectMyReviews()` for each conference where the person reviews and reviewers can read; empty for someone who reviews nowhere |
-| `GET /api/me/menu` | anyone | what the frame of every page shows of whoever is looking (spec 02, §1.12): `{view: "menu", account, submissions, reviews}`. `reviews` says whether the person signed in holds a reviewer's role somewhere; `account` is null and the rest false for the public and for an agent |
+| `GET /api/me/menu` | anyone | what the frame of every page shows of whoever is looking (spec 02, §1.12): `{view: "menu", account, submissions, reviews, manages}`. `reviews` says whether the person signed in holds a reviewer's role somewhere; `manages` is `{count, open}`, what "Manage conference" leads to (§1.9); `account` is null, the two are false and `manages` is `{count: 0, open: null}` for the public and for an agent |
+| `GET /api/me/conferences` | person | the conferences the person manages (§1.9), newest first: `{view: "managed", conferences: [{slug, title, defaultLanguage, phase}]}`; 401 for the public and for an agent |
 | `GET /api/submissions/:id/review` | the proposal's reviewer (human) | `projectOwnReview()`: their own review, or that it is not started; `open` while the conference is in `reviewing`; 404 for everyone else |
 | `PUT /api/submissions/:id/review` | the proposal's reviewer (human), in `reviewing` | `{version, send, scores, comments, chairNote, recommendation}`; the review as it stands; 404 for everyone else; 409 `not_reviewing`, `stale` (with `version`) or `already_sent`; 422 with issues |
 | `POST /api/submissions/:id/review/decline` | the proposal's reviewer (human), in `reviewing` | "I cannot review this": `{reason, note?}`; 204; 404 for everyone else; 409 `not_reviewing` or `review_sent` |
@@ -454,7 +473,7 @@ Routes are written into this section as each part is built, in the form of spec 
 
 Each step is one pull request that leaves the app usable. Steps 1 to 4 are done (#35, #38, #39, #40, #43), and so is step 5, with the pull request that brought §1.3 into line with it. Step 6 was done in two pull requests: the screens, and then the emails. Step 7 is done: every step of this spec is built.
 
-1. Chairs do everything: permissions, and the phase control on "Manage submissions".
+1. Chairs do everything: permissions, and the phase control on "Manage conference".
 2. Settings, part two: review settings and reviewer guidelines.
 3. Settings, part two: email texts, then agreements.
 4. People and invitations. (Done.)

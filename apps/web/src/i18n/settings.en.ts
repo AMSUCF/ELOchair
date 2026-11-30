@@ -1,13 +1,12 @@
 /** Strings for the chairs' conference settings screen (English source). */
 export const settingsEn = {
-  manageSettingsLink: "Conference settings",
+  manageSettingsLink: "Settings",
   settingsTitle: "Conference settings",
   settingsNoAccess: "Only the chairs of this conference can change its settings.",
   settingsIntro:
     "Change the conference's details, dates, limits and texts here, how proposals are reviewed, the wording of the emails the app sends, and the agreements people accept. You review every change before it is saved, and each save is recorded.",
   settingsScopeNote:
     "Formats, fields, languages, review pools, criteria and agreements are added or removed by importing a configuration on the server, not here.",
-  settingsBackToManage: "Back to the submissions",
   settingsSectionConference: "The conference",
   settingsSectionDeadlines: "Deadlines",
   settingsSectionRules: "Rules",
