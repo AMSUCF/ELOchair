@@ -315,7 +315,7 @@ function ProfileForm({
   const statusRef = useRef<HTMLParagraphElement>(null);
   const addRef = useRef<HTMLInputElement>(null);
   const chosenRef = useRef<HTMLUListElement>(null);
-  /** Is a mouse button down? A tap is one too: the page hears a finger as a mouse button. */
+  /** Is the mouse button down? A tap is that too: the page hears a finger as a mouse button. */
   const pressed = useRef(false);
   /** A change the person makes. Whatever the status line said ("Profile saved.") is over. */
   const edit = (change: (f: ProfileFields) => ProfileFields) => {
@@ -364,8 +364,8 @@ function ProfileForm({
   }, [keep, buffer]);
 
   useEffect(() => {
-    const down = () => {
-      pressed.current = true;
+    const down = (e: MouseEvent) => {
+      if (e.button === 0) pressed.current = true;
     };
     const up = () => {
       pressed.current = false;
@@ -475,23 +475,30 @@ function ProfileForm({
     addTyped();
   }
 
-  /** Text that waits in the field and stands for a language of the list is added. */
-  function addWaiting() {
-    if (adding.trim()) addLanguage(adding);
+  /**
+   * Add `left`, the text the field was left with, if it is still what waits there and the
+   * field is still left. Anything else in the field was typed since, and what is typed is never
+   * added by itself.
+   */
+  function addLeft(left: string) {
+    if (adding === left && document.activeElement !== addRef.current) addLanguage(left);
   }
-  const waiting = useRef(addWaiting);
-  waiting.current = addWaiting;
+  const waiting = useRef(addLeft);
+  waiting.current = addLeft;
 
   /**
    * When the field is left, a name or a code of the list that waits in it is added: nothing
-   * complete is left waiting. Left by a press on something else, it is added once the press is
-   * over and has done its work: a row added under the finger would move what was pressed away,
-   * and the press would do nothing.
+   * complete is left waiting. Left by a press on something else, it is added in the moment the
+   * press is let go, and not before: a row added at once would move what is being pressed away
+   * from under the press, which would then do nothing. It is that very text or nothing, and no
+   * timer has a part in it: a timer may run late, after the next language was typed into the
+   * field, and that text would be added though nobody asked for it.
    */
   function leaveLanguages() {
-    if (!pressed.current) addWaiting();
-    else
-      window.addEventListener("mouseup", () => setTimeout(() => waiting.current()), { once: true });
+    const left = adding;
+    if (!languageCode(left, lang)) return;
+    if (!pressed.current) addLanguage(left);
+    else window.addEventListener("mouseup", () => waiting.current(left), { once: true });
   }
 
   /**

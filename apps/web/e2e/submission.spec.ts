@@ -1302,6 +1302,34 @@ test("unsaved text in a proposal survives a reload or a lost tab, until it is sa
 });
 
 /**
+ * The profile as a new account has it, but for the name: nothing else saved. A second attempt
+ * of a test (CI tries twice) then starts where the first did, whatever the first one saved
+ * before it failed, and fails or passes for the same reasons. Straight to the server from this
+ * session, as saveBioElsewhere does.
+ */
+async function emptyProfile(page: Page) {
+  const status = await page.evaluate(async () => {
+    const { person } = await (await fetch("/api/me", { credentials: "same-origin" })).json();
+    const saved = await fetch("/api/me/profile", {
+      method: "PUT",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        displayName: person.displayName,
+        affiliation: null,
+        country: null,
+        languages: [],
+        pronouns: null,
+        orcid: null,
+        bios: {},
+      }),
+    });
+    return saved.status;
+  });
+  expect(status).toBe(200);
+}
+
+/**
  * "Your profile" takes a country and languages by name, and "Save profile" is there to press
  * only when something changed (spec 02, §1.6). It runs on a session a test already has, on
  * "Your account": a sign-in of its own would be one more of the sign-in links the server
@@ -1443,8 +1471,24 @@ async function profileByName(page: Page) {
   await expect(chosen.locator("span").nth(3)).toHaveText(/^Nahuatl( \(nah\))?$/);
   await add.fill("quc");
   await expect(chosen.locator("span")).toHaveCount(4);
+  // The next language is typed straight after the press on Add. It waits for Enter like any
+  // typed text, however late this browser runs its timers (here: all of them, by 300ms, as on
+  // a busy phone): nothing the press set going may take it for text that was left waiting,
+  // add it unasked, and leave Enter an empty field to save the form from.
+  await page.evaluate(() => {
+    const real = window.setTimeout;
+    const late = (run: TimerHandler, ms = 0, ...more: unknown[]) => real(run, ms + 300, ...more);
+    Object.assign(window, { setTimeout: late, realSetTimeout: real });
+  });
   await addButton.click();
   await add.fill("Twi");
+  await page.waitForTimeout(600);
+  await expect(add).toHaveValue("Twi");
+  await expect(chosen.locator("span")).toHaveCount(5);
+  await page.evaluate(() => {
+    const { realSetTimeout } = window as unknown as { realSetTimeout: typeof window.setTimeout };
+    Object.assign(window, { setTimeout: realSetTimeout });
+  });
   await page.keyboard.press("Enter");
   await expect(chosen.locator("span")).toHaveText([
     "Spanish",
@@ -1601,6 +1645,7 @@ test("an unsaved bio survives a reload; signing out removes it, and another acco
   await listenForAnnouncements(page);
   await signIn(page, request, ana);
   await setName(page, "Ana Unsaved");
+  await emptyProfile(page);
   await profileByName(page);
   const bio = page.getByLabel("Bio in English");
   const restored = page.getByText(RESTORED);
