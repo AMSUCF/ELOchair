@@ -8,7 +8,7 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
 
   startTitle: "Começar uma proposta",
   startIntro: "Pode guardar um rascunho e voltar até ao prazo.",
-  startChooseFormat: "Escolha um formato para a sua proposta.",
+  startChooseHeading: "Escolha um formato",
   startChangeFormat: "Escolher outro formato",
   startFormatCurrent: "Escolhido",
   startSignInFirst: "Entre para começar uma proposta.",

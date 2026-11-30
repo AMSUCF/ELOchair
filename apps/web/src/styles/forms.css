@@ -108,15 +108,43 @@ legend {
 }
 
 /*
+ * The top of the start page, kept short so that the screen is left to the formats: a small
+ * line that says where this is (the mono label of the identity, at the size of the label over
+ * a format on the conference's page), and a heading in a size of this page's own.
+ */
+.start-where {
+  margin: 0 0 2px;
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  letter-spacing: 0.1em;
+}
+
+.start-heading {
+  margin: 0 0 10px;
+  font-size: 1.5rem;
+  line-height: 1.1;
+}
+
+/*
+ * While a format is being chosen, the page is wider than a column of text: 62rem, which is
+ * all of a tablet held sideways. A description then runs to a line or two, and a call's
+ * formats are all on the first screen. The small line and the heading stand at the list's
+ * edge. (Where :has() is not known the list is a column wide, and longer.)
+ */
+.sheet:has(.format-rows) {
+  --content: 62rem;
+}
+
+/*
  * The formats on the start page, while one is being chosen: one list in one box, a row to a
- * format, with a line between rows. A row holds the format's name with its lengths under it,
- * and its description, beside them where the list is wide enough and under them on a phone,
- * so that the names stand in one column and the descriptions in another. Every description is
- * there at once. The name is a button, and the whole row is pressed as that button is.
+ * format, with a line between rows. A row holds the format's name and its lengths on one line
+ * and, under them across the whole row, its description, in type a little smaller and closer
+ * set than a page's: the row is as low as its words allow, and never lower than a finger
+ * needs. Every description is there at once. The name is a button, and the whole row is
+ * pressed as that button is; the arrow at its end, half-way up, says so.
  * The box has the edge of a field, as a row of the formats on the conference's page has.
  */
 .format-rows {
-  container-type: inline-size;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -130,10 +158,10 @@ legend {
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 6px 16px;
+  align-content: center;
+  gap: 2px 12px;
   min-height: var(--touch);
-  padding: 14px 16px;
+  padding: 10px 16px;
   /* A line between rows: each row has one above it, and the box cuts off the first one's. */
   margin-top: -1px;
   border-top: 1px solid var(--line);
@@ -143,18 +171,23 @@ legend {
   background: var(--sunken);
 }
 
-/* The format's name, under it its lengths, and "Selected" on the one that is chosen already. */
+/* The format's name and lengths, and "Selected" after them on the one that is chosen already. */
 .format-row-head {
-  display: grid;
-  justify-items: start;
-  gap: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  line-height: 1.3;
 }
 
-/* The button: it looks like the text it is, and the row around it is its to be pressed. */
+/* The button: it looks like the text it is, and the row around it is its to be pressed. The
+   lengths follow the name on its line, and go under it where the two do not fit. */
 .format-row-name {
-  display: grid;
-  justify-items: start;
-  gap: 2px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 0 10px;
   min-height: 0;
   padding: 0;
   border: 0;
@@ -198,12 +231,15 @@ legend {
 
 .format-row-about {
   grid-column: 1;
+  font-size: 0.9375rem;
+  line-height: 1.4;
 }
 
-/* At the end of the row: an arrow, which says that the row is to be pressed. */
+/* At the end of the row, half-way up: an arrow, which says that the row is to be pressed. */
 .format-row-mark {
   grid-column: 2;
-  grid-row: 1;
+  grid-row: 1 / span 2;
+  align-self: center;
   color: var(--accent);
   font-weight: 600;
 }
@@ -211,21 +247,6 @@ legend {
 /* The chosen format, where the person came back to choose another: a bar of the accent. */
 .format-row.current {
   box-shadow: inset 4px 0 0 var(--accent);
-}
-
-@container (min-width: 40rem) {
-  .format-row {
-    grid-template-columns: minmax(0, 15rem) minmax(0, 1fr) auto;
-  }
-
-  .format-row-about {
-    grid-column: 2;
-    grid-row: 1;
-  }
-
-  .format-row-mark {
-    grid-column: 3;
-  }
 }
 
 /* The format that is chosen, in a box like the form's other groups, with the way to another. */
