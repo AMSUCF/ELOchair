@@ -13,6 +13,7 @@ import {
   type Conflict,
   type Contribution,
   conferences,
+  type Decision,
   effectiveBlindMode,
   findType,
   type Person,
@@ -23,6 +24,7 @@ import {
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { submissionAccess } from "./access";
+import { projectAuthorDecision, projectProposalDecision } from "./decisions";
 import { projectEmailChoices } from "./notifications";
 import { projectCheck, projectSubmission, type SubmissionRecord } from "./projections";
 import { isReviewerOf, projectOwnReview } from "./reviews";
@@ -1206,6 +1208,77 @@ describe("test proposals and test people", () => {
         }
       }),
       { numRuns: 2000 },
+    );
+  });
+
+  it("a decision and the reviewers' comments are the proposal's confirmed people's once it is sent: a test proposal's its test people's, a real one's its real people's, and nobody else's", () => {
+    const COMMENT = "MARK-comment-for-the-authors-KRAM";
+    fc.assert(
+      fc.property(
+        scenario,
+        fc.constantFrom(...SubmissionStatus.options),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        who,
+        (s, status, sentIn, test, told, w) => {
+          const b = proposal(build(s), status, sentIn, test);
+          const rec = withConflict(b, w);
+          const decision: Decision = {
+            id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+            conferenceId: b.conferenceId,
+            submissionId: rec.submission.id,
+            outcome: "accepted",
+            decidedByPersonId: b.chairId,
+            decidedAt: "2027-02-01T12:00:00Z",
+            sentAt: told ? "2027-02-02T12:00:00Z" : null,
+            sentByPersonId: told ? b.chairId : null,
+            comments: told ? [COMMENT] : null,
+          };
+          const viewer = viewerOf(b, w);
+          const person = w.as === "person";
+          const row = typeof w.id === "number" ? b.rec.contributions[w.id] : undefined;
+          // Its own confirmed people, of its own world, in person: a test proposal's are test
+          // people of its conference, a real one's are real people.
+          const itsOwn =
+            person &&
+            row?.status === "confirmed" &&
+            (test ? w.testOf === "here" : w.testOf === "nowhere");
+          const out = projectAuthorDecision(viewer, rec, [decision]);
+          if (itsOwn && told) {
+            expect(out).toMatchObject({ outcome: "accepted", comments: [COMMENT] });
+          } else {
+            // Nobody else, and nobody before it is sent: an invited person, its reviewer, a
+            // chair, a stranger, the public, an agent of either tier, anyone of the other world.
+            expect(out).toBeNull();
+          }
+          // What a chair is shown of it never holds the comments. For a test proposal it is
+          // the chair group's, as real people and in person, once the proposal was sent in.
+          const section = projectProposalDecision(
+            viewer,
+            {
+              conferenceId: b.conferenceId,
+              config: rec.config,
+              phase: rec.phase,
+              ...(test ? { test: true } : {}),
+              submissions: [rec],
+              decisions: [decision],
+              reviews: [],
+            },
+            rec.submission.id,
+          );
+          expect(findLeaks(section, [COMMENT])).toEqual([]);
+          if (test) {
+            const chairs =
+              person &&
+              w.testOf === "nowhere" &&
+              (w.siteAdmin ||
+                w.roles.some((r) => r.here && (r.role === "chair" || r.role === "admin")));
+            expect(section !== null).toBe(chairs && rec.submission.submittedAt !== null);
+          }
+        },
+      ),
+      { numRuns: 3000 },
     );
   });
 });

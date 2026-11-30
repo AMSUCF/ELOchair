@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { api, type ConferenceDetail, type Me } from "../api";
+import { api, type ConferenceDetail, type Me, type SendConfirmation } from "../api";
 import { formatDateTime } from "../format";
 import { useT } from "../i18n";
 import { ManageMenu } from "../manage";
 import { sessionChanged } from "../session";
 import { nobodySignedIn, SignInHere } from "../signIn";
-import { Localized, PageHeading } from "../ui";
+import { Localized, PageHeading, useHashTarget } from "../ui";
 import { useApi } from "../useApi";
+import { SendDecisions } from "./Decisions";
 
 type TestPerson = {
   id: string;
@@ -31,8 +32,10 @@ type TestPeople = { people: TestPerson[]; counts: { proposals: number; mail: num
 
 /**
  * "Test users" (spec 04): the conference's built-in test people, for its chairs. From here a
- * chair views the conference as one of them ("View as"), reads the mail that was kept for
- * them, and removes what they made ("Reset test data").
+ * chair views the conference as one of them ("View as"), sends the decisions recorded on
+ * their proposals ("Send the test decisions": the real send's own step, for test proposals
+ * only), reads the mail that was kept for them, and removes what they made ("Reset test
+ * data").
  */
 export function TestUsersPage() {
   const { slug = "" } = useParams();
@@ -43,6 +46,8 @@ export function TestUsersPage() {
   const at = `/api/conferences/${slug}/test-people`;
   const [page, setPage] = useState<Awaited<ReturnType<typeof api<TestPeople>>> | null>(null);
   const [mail, setMail] = useState<Mail | null>(null);
+  /** What "Send the test decisions" would send now, as the page last read it. */
+  const [waiting, setWaiting] = useState<SendConfirmation | null>(null);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -57,11 +62,23 @@ export function TestUsersPage() {
     setPage(answer);
     if (answer.ok) setMail(answer.data.mail);
   }, [at]);
+  /** The page read again, with what waits to be sent: for the send's own step, and after it. */
+  const reread = useCallback(async (): Promise<SendConfirmation | null> => {
+    const [, decisions] = await Promise.all([load(), api<SendConfirmation>(`${at}/decisions`)]);
+    // Where it could not be read, what was last read stays: the section does not vanish, with
+    // what it has just said, for want of one answer.
+    if (decisions.ok) setWaiting(decisions.data);
+    return decisions.ok ? decisions.data : null;
+  }, [at, load]);
   useEffect(() => {
     setPage(null);
     setMail(null);
-    load();
-  }, [load]);
+    setWaiting(null);
+    reread();
+  }, [reread]);
+  // A link from a test proposal's Decision section leads to the send ("#send-decisions").
+  // Ready once everything the page waits for has arrived, which is when the section is drawn.
+  useHashTarget(Boolean(conf?.ok && me && page?.ok && waiting));
   useEffect(() => {
     const to = focusAfter.current;
     if (!to) return;
@@ -152,7 +169,7 @@ export function TestUsersPage() {
     focusAfter.current = "status";
     setAsking(false);
     setMessage(gone.ok ? t("testResetDone", gone.data) : t("errorGeneric"));
-    if (gone.ok) await load();
+    if (gone.ok) await reread();
   }
 
   const nothing = counts.proposals === 0 && counts.mail === 0;
@@ -165,6 +182,14 @@ export function TestUsersPage() {
       <ManageMenu slug={slug} me={me.ok ? me.data : null} />
       <p>{t("testUsersIntro")}</p>
       <p>{t("testUsersApart")}</p>
+      <section aria-labelledby="test-steps">
+        <h2 id="test-steps">{t("testStepsTitle")}</h2>
+        <ol className="test-steps">
+          <li>{t("testStep1")}</li>
+          <li>{t("testStep2")}</li>
+          <li>{t("testStep3")}</li>
+        </ol>
+      </section>
 
       <section aria-labelledby="test-authors">
         <h2 id="test-authors">{t("testAuthorsTitle")}</h2>
@@ -185,6 +210,17 @@ export function TestUsersPage() {
             </div>
           ))}
         </section>
+      )}
+
+      {waiting && (
+        <SendDecisions
+          slug={slug}
+          phase={conf.data.phase}
+          config={config}
+          waiting={waiting}
+          onChanged={reread}
+          test
+        />
       )}
 
       <section aria-labelledby="test-mail">

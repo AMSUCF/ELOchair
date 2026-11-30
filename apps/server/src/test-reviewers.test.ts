@@ -491,16 +491,15 @@ describe("test reviewers", () => {
       { cookie: chair, body: {} },
     );
     expect([removed.status, removed.json.error]).toEqual([409, "review_sent"]);
-    // No decision is taken on a test proposal in this step: to those routes it does not exist.
+    // Its decision is recorded on this page too (step 3, test-decisions.test.ts), whatever
+    // the phase, with this review beside it.
     const decision = await call(
       t.public,
       "GET",
       `/api/conferences/${K}/decisions/submissions/${T}`,
-      {
-        cookie: chair,
-      },
+      { cookie: chair },
     );
-    expect(decision.status).toBe(404);
+    expect(decision.json).toMatchObject({ takes: "yes", reviews: { sent: 1 } });
     // Each write names the chair as the actor, and the test reviewer it acted as.
     const logged = await audits("review.sent");
     expect(logged).toHaveLength(1);

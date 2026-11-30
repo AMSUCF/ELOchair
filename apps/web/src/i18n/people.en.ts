@@ -174,12 +174,20 @@ export const peopleEn = {
     "Test users are people built into this conference that only its chairs can use. Press “View as” to see the conference as one of them does: you are that person on every page, until you press “Return to yourself” at the top.",
   testUsersApart:
     "What a test user makes is test data. It is kept apart from the conference's real proposals: it is counted nowhere, is in no export, and is shown to nobody but the chairs, under the label “Test”. No email about it leaves the system: mail to a test user is kept on this page. The call's dates and the conference's phase do not hold a test user back.",
+  /* The whole road, in three short steps. */
+  testStepsTitle: "Try the whole road, in three steps",
+  testStep1:
+    "Be a test author: press “View as” beside one, and send a proposal in. Then return to yourself.",
+  testStep2:
+    "Assign a test reviewer and be them: open the proposal from “Submissions”, under “Test proposals”, assign a test reviewer on its page, then press “View as” beside that reviewer here and write the review.",
+  testStep3:
+    "Decide, send, and read what the author is told: record a decision on the proposal's page, press “Send the test decisions” below, and read the email under “Mail to test people”. Viewing as the test author, the proposal's page shows the decision too.",
   testAuthorsTitle: "Test authors",
   testAuthorsHint:
     "To add one test author to the other's proposal, invite them by the address shown here. A test proposal takes test users only.",
   testReviewersTitle: "Test reviewers",
   testReviewersIntro:
-    "Two for each review committee. A test reviewer reviews test proposals only, for its own committee, in whatever phase the conference is. To try it: send in a proposal as a test author; open it from “Submissions”, under “Test proposals”, and assign a test reviewer there; then press “View as” here, and you have “My reviews” as that reviewer has it.",
+    "Two for each review committee. A test reviewer reviews test proposals only, for its own committee, in whatever phase the conference is. “View as” opens “My reviews” as that reviewer has it.",
   testViewAs: "View as {name}",
   testMailTitle: "Mail to test people",
   testMailIntro: "What the test people were sent, newest first. None of it left the system.",
@@ -200,7 +208,7 @@ export const peopleEn = {
   actingReturnFailed: "That did not work. Try again, or sign out.",
   testLabel: "Test",
   testProposalNote:
-    "This is a test proposal, made by a test user. It is counted nowhere and takes test reviewers only. No decision is recorded on it. “Reset test data” on the page “Test users” removes it.",
+    "This is a test proposal, made by a test user. It is counted nowhere and takes test reviewers only. Its decision is a test, sent from the page “Test users”. “Reset test data” on that page removes it.",
   submissionsTestFilter: "Test proposals",
   submissionsTestNote: "Showing test proposals only. They are in no export.",
 };

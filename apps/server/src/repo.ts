@@ -477,20 +477,23 @@ export async function loadDecisions(
   db: Db,
   conferenceId: string,
   only?: { submissionId: string },
+  which: Which = "real",
 ): Promise<Decision[]> {
+  // Decisions about real proposals, unless `which` says otherwise (spec 04): a test
+  // proposal's decision is in no list, no count, no export and no send but its own.
   const rows = await db
-    .select()
+    .select({ decision: decisions })
     .from(decisions)
+    .innerJoin(submissions, eq(submissions.id, decisions.submissionId))
     .where(
-      only
-        ? and(
-            eq(decisions.conferenceId, conferenceId),
-            eq(decisions.submissionId, only.submissionId),
-          )
-        : eq(decisions.conferenceId, conferenceId),
+      and(
+        eq(decisions.conferenceId, conferenceId),
+        only ? eq(decisions.submissionId, only.submissionId) : undefined,
+        which === "any" ? undefined : eq(submissions.test, which === "test"),
+      ),
     )
     .orderBy(decisions.decidedAt, decisions.id);
-  return rows.map(toDecision);
+  return rows.map((r) => toDecision(r.decision));
 }
 
 /**

@@ -174,12 +174,19 @@ export const peopleEs: Record<keyof typeof peopleEn, string> = {
     "Los usuarios de prueba son personas incluidas en este congreso que solo pueden usar quienes lo presiden. Pulsa «Ver como» para ver el congreso como lo ve una de ellas: eres esa persona en todas las páginas, hasta que pulses «Volver a ser tú» en la parte superior.",
   testUsersApart:
     "Lo que hace un usuario de prueba son datos de prueba. Se guardan aparte de las propuestas reales del congreso: no se cuentan en ningún sitio, no están en ninguna exportación y solo los ven quienes presiden, con la etiqueta «Prueba». Ningún correo sobre ellos sale del sistema: el correo para un usuario de prueba se guarda en esta página. Las fechas de la convocatoria y la fase del congreso no limitan a un usuario de prueba.",
+  testStepsTitle: "Prueba todo el recorrido, en tres pasos",
+  testStep1:
+    "Sé un autor de prueba: pulsa «Ver como» junto a uno y envía una propuesta. Después vuelve a ser tú.",
+  testStep2:
+    "Asigna a una persona revisora de prueba y sé esa persona: abre la propuesta desde «Envíos», con «Propuestas de prueba», asigna en su página a una persona revisora de prueba, y después pulsa aquí «Ver como» junto a ella y escribe la revisión.",
+  testStep3:
+    "Decide, envía y lee lo que se le comunica a quien la escribió: registra una decisión en la página de la propuesta, pulsa más abajo «Enviar las decisiones de prueba» y lee el correo en «Correo para las personas de prueba». Viendo como el autor de prueba, la página de la propuesta también muestra la decisión.",
   testAuthorsTitle: "Autores de prueba",
   testAuthorsHint:
     "Para añadir un autor de prueba a la propuesta del otro, invítalo con la dirección que aparece aquí. Una propuesta de prueba solo admite usuarios de prueba.",
   testReviewersTitle: "Personas revisoras de prueba",
   testReviewersIntro:
-    "Dos por cada comité de revisión. Una persona revisora de prueba solo revisa propuestas de prueba, para su propio comité, en cualquier fase del congreso. Para probarlo: envía una propuesta como autor de prueba; ábrela desde «Envíos», con «Propuestas de prueba», y asigna allí a una persona revisora de prueba; después pulsa «Ver como» aquí, y tendrás «Mis revisiones» tal como las tiene esa persona.",
+    "Dos por cada comité de revisión. Una persona revisora de prueba solo revisa propuestas de prueba, para su propio comité, en cualquier fase del congreso. «Ver como» abre «Mis revisiones» tal como las tiene esa persona.",
   testViewAs: "Ver como {name}",
   testMailTitle: "Correo para las personas de prueba",
   testMailIntro:
@@ -202,7 +209,7 @@ export const peopleEs: Record<keyof typeof peopleEn, string> = {
   actingReturnFailed: "No funcionó. Inténtalo de nuevo o cierra la sesión.",
   testLabel: "Prueba",
   testProposalNote:
-    "Esta es una propuesta de prueba, hecha por un usuario de prueba. No se cuenta en ningún sitio y solo admite personas revisoras de prueba. No se registra ninguna decisión sobre ella. «Borrar los datos de prueba» en la página «Usuarios de prueba» la elimina.",
+    "Esta es una propuesta de prueba, hecha por un usuario de prueba. No se cuenta en ningún sitio y solo admite personas revisoras de prueba. Su decisión es de prueba y se envía desde la página «Usuarios de prueba». «Borrar los datos de prueba» en esa página la elimina.",
   submissionsTestFilter: "Propuestas de prueba",
   submissionsTestNote:
     "Se muestran solo las propuestas de prueba. No están en ninguna exportación.",

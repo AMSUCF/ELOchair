@@ -1,6 +1,6 @@
 # Spec 04: Test people
 
-Status: steps 1 and 2 are built (test people, "View as", test authors and their proposals, kept mail, reset; test reviewers, their assignments and reviews). Step 3 is written here and not built.
+Status: all three steps are built (test people, "View as", test authors and their proposals, kept mail, reset; test reviewers, their assignments and reviews; decisions on test proposals, with a send of their own). A chair can go the whole road: be a test author and send a proposal in, assign a test reviewer and be them, decide, send, and read what the author is told.
 
 ## Why
 
@@ -27,6 +27,7 @@ A chair wants to see the conference as an author and as a reviewer see it, witho
 - **Checked on every request.** The session stores which test person it acts as (`sessions.acting_as_person_id`) and stays its own person's. On each request the server reads the chair again: if they are no longer in the conference's chair group, or the test person is gone, the acting ends there (in the session and in the audit log) and the request is the chair's own.
 - **Acting is being, not adding.** While acting, the session has exactly what the test person has and nothing of the chair's: no management pages, no chair's data. The one thing extra is "Return to yourself" (`POST /api/me/acting/end`). `GET /api/me` and `GET /api/me/menu` answer as the test person, and say that this is an acting session and at which conference.
 - **Signing out while acting signs out entirely.** The session is gone and the acting with it.
+- **The bar covers nothing that has focus.** The line at the top stays in view when the page scrolls, so while it is shown the page keeps that much room at its top for whatever is scrolled into view (the root's `scroll-padding-top`, set to the bar's measured height): a control the keyboard moves to, a heading or a list of problems the app focuses, a part of the page a link names. None comes to rest under the bar (WCAG 2.2, 2.4.11). The link "Skip to content", which is placed at the top of the window when it has focus, is drawn in front of the bar. The bar is the only thing on a page that stays in place.
 - **Other tabs.** Beginning and ending to act change who the browser is signed in as. Both are said to the other tabs as a sign-in is (spec 02, §1.13), so none goes on showing the page of whoever was there.
 
 ### 1.3 A test person is nobody else
@@ -46,7 +47,7 @@ A chair wants to see the conference as an author and as a reviewer see it, witho
 - **It is counted nowhere.** `loadSubmissionRecords` and `loadSubmission` (`apps/server/src/repo.ts`) give real proposals unless the reader asks otherwise (`Which`), also when one proposal is asked for by its id. So a test proposal is not in the figures on "Manage conference", not in either export, not in the presenter cap, not in what a settings save checks, not in the assignments, the reviews, the decisions, the review emails or the People page's counts, and not in what an agent reads.
 - **The readers that ask:** a proposal's own page and every change its people make to it; an invitation's answer in the app; "My submissions" of a test person; and "Submissions" when a chair turns on the filter "Test proposals", which then lists only those, each labelled. Asked by anyone but a chair of the conference, that filter changes nothing, not even a count.
 - **The call does not bind it.** A test author starts, edits, submits, takes back to draft, withdraws and deletes whatever the phase and whatever the dates say, and a test co-author confirms. `timingAllows()` in `packages/policy` takes the test mark as an input; a real proposal is bound exactly as before.
-- Until step 3, no decision is recorded on a test proposal: to those routes it does not exist, and its page shows no Decision section.
+- Its decision is a test, recorded on its own page and sent in a step of its own (§1.9).
 
 ### 1.5 Mail
 
@@ -85,6 +86,18 @@ A chair wants to see the conference as an author and as a reviewer see it, witho
 - **Acting is as in §1.2.** Who may act, that acting is being, and that the audit log names the chair with the test person in `actingAs`, hold unchanged: assigning is the chair's, in person, and an acting session is refused it.
 - **Blindness.** Two generated properties (`packages/policy/src/blindness.test.ts`) hold all of it over every kind of viewer: a test proposal is given to its test people, to the test reviewers assigned to it (exactly the view a real reviewer of the same proposal would get, and no more), and once sent in to the chair group; a test reviewer is given of a real proposal what the public is, and a real reviewer nothing of a test one.
 
+### 1.9 Decisions on test proposals (step 3)
+
+- **Recording.** On a test proposal's page a chair records accept, waiting list or reject, changes it or takes it back, as for a real one, with the test reviews beside it: whatever the conference's phase, once the test proposal was sent in (`takesDecision`). A recorded decision tells nobody. The section says that the decision is a test, and how it is sent.
+- **Sending is a step of its own, apart from the real one.** "Send the test decisions", on "Test users", does for the conference's test proposals what "Send the decisions" on the Decisions page does for the real ones: a confirmation in its place with the numbers and the three emails as they will read, then one press; whatever the phase (`decisionsSendable`).
+- **One code path, the world as its input.** Both sends are `sendDecisions` (services/decisions.ts) with `world`: which proposals' rows it takes, which record it reads (`loadDecisionsRecord`: one world's proposals, decisions and sent reviews), which decisions it sends. `loadDecisions` gives real decisions unless asked; the plan (`sendPlan`) leaves a decision alone whose proposal is of the other world, where it is handed one; and the send refuses, as `stale`, any decision whose proposal's row it does not hold, which are rows of its own world only. So the real send never counts, lists, drops or sends a test decision, and its confirmation's numbers never include one; and the reverse. The token of a confirmation names its world: one send refuses the other's, also where neither has anything to send.
+- **The same rules as the real send otherwise.** One transaction; what was confirmed is what is sent (409 `stale` with the plan as it is now); two chairs pressing send once; a decision whose test proposal was withdrawn since is dropped and said so; a sent accept or reject is final; a waitlisted one can be decided again.
+- **What the test author gets.** The decision email, with the test reviewers' comments quoted exactly as real ones are (under a number, with no name, score, note for the chairs or recommendation), is kept and shown under "Mail to test people". Viewing as the test author, the proposal's page shows the decision and the comments, and its status is what was decided. A confirmed test co-author gets theirs too; someone invited and not confirmed does not.
+- **Nothing real is touched or told.** No decision email goes to a real address: a test send's recipients are test people only (`sendPlan`), and mail about a test proposal to any other address is not written (`enqueueProposalMail`). No real proposal's status changes. The Decisions page, the overview's figures, the exports and the agents see no test decision. No settings guard reads a decision at all.
+- **A test reviewer learns nothing of the outcome,** as a real one learns nothing: the reviewer's view holds no status, and no decision is theirs to read.
+- **Reset.** Test decisions, recorded and sent, go with their proposals (a foreign key), and the kept decision mail with the rest of the kept mail; the command line's reset as well.
+- **Blindness.** A generated property (`packages/policy/src/blindness.test.ts`) holds it over every kind of viewer: a decision and the reviewers' comments are the proposal's confirmed people's once it is sent, a test proposal's its test people's and a real one's its real people's, and nobody else's; what a chair is shown of a test proposal's decision is the chair group's, in person, and never holds the comments.
+
 ## 2. Contracts
 
 | Route | Who | Notes |
@@ -102,12 +115,17 @@ A chair wants to see the conference as an author and as a reviewer see it, witho
 | `GET /api/me/reviews`, `GET`/`PUT /api/submissions/:id/review`, `POST …/review/decline` | an acting session that is a test reviewer | its test proposals, whatever the phase; 404 for a real proposal |
 | `GET`, `PUT /api/me/notifications…` | the same | the test reviewer's own choices about emails |
 
-An acting session is the test person on all of these: the first four refuse it, as they refuse anyone who does not chair the conference, and so do the routes that assign.
+| `GET`, `PUT`, `DELETE /api/conferences/:slug/decisions/submissions/:id` | a chair of the conference, in person | for a test proposal: its test decision, whatever the phase |
+| `GET /api/conferences/:slug/test-people/decisions` | the same | what the test send would do now: the numbers, the three emails, and the token |
+| `POST /api/conferences/:slug/test-people/decisions/send` | the same | `{token}`; sends the conference's test decisions and no other; 409 `stale` for a token that is not this plan's, the real send's among them |
+| `GET /api/submissions/:id/decision` | the proposal's owner and confirmed co-authors | for a test proposal: its test people, acting; 404 for everyone else |
 
-Migration 0012 is additive: `people.test_of_conference_id`, `people.test_key`, `submissions.test` (false for every row there is), `sessions.acting_as_person_id`. Step 2 needs no migration: a test reviewer's committee is in its key.
+An acting session is the test person on all of these: the first four refuse it, as they refuse anyone who does not chair the conference, and so do the routes that assign, decide and send.
+
+Migration 0012 is additive: `people.test_of_conference_id`, `people.test_key`, `submissions.test` (false for every row there is), `sessions.acting_as_person_id`. Steps 2 and 3 need no migration: a test reviewer's committee is in its key, and the proposal's own mark says which world a decision is in.
 
 ## 3. Steps
 
 1. **Built:** test people, view as, test authors and their proposals kept apart, mail kept, reset.
 2. **Built:** test reviewers (§1.8): two for each committee; assignments (a test proposal takes only test reviewers, and a test reviewer only test proposals); reviews, whatever the phase; the notices, kept; the reset.
-3. **Decisions on test proposals,** recorded and sent in a step of their own, apart from the real send, whatever the phase.
+3. **Built:** decisions on test proposals (§1.9), recorded on the proposal's page and sent in a step of their own, apart from the real send, whatever the phase.

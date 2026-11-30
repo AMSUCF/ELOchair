@@ -172,12 +172,19 @@ export const peoplePt: Record<keyof typeof peopleEn, string> = {
     "Os utilizadores de teste são pessoas incluídas neste congresso que só quem o preside pode usar. Prima «Ver como» para ver o congresso como uma delas o vê: é essa pessoa em todas as páginas, até premir «Voltar a ser quem é» no topo.",
   testUsersApart:
     "O que um utilizador de teste faz são dados de teste. Ficam à parte das propostas reais do congresso: não são contados em lado nenhum, não estão em nenhuma exportação e só são mostrados a quem preside, com a etiqueta «Teste». Nenhum email sobre eles sai do sistema: o correio para um utilizador de teste fica guardado nesta página. As datas da chamada e a fase do congresso não limitam um utilizador de teste.",
+  testStepsTitle: "Experimente todo o percurso, em três passos",
+  testStep1:
+    "Seja um autor de teste: prima «Ver como» junto a um e submeta uma proposta. Depois volte a ser quem é.",
+  testStep2:
+    "Atribua uma pessoa revisora de teste e seja essa pessoa: abra a proposta a partir de «Submissões», com «Propostas de teste», atribua na sua página uma pessoa revisora de teste, e depois prima aqui «Ver como» junto a ela e escreva a revisão.",
+  testStep3:
+    "Decida, envie e leia o que é comunicado a quem a escreveu: registe uma decisão na página da proposta, prima mais abaixo «Enviar as decisões de teste» e leia o email em «Correio para as pessoas de teste». Vendo como o autor de teste, a página da proposta também mostra a decisão.",
   testAuthorsTitle: "Autores de teste",
   testAuthorsHint:
     "Para juntar um autor de teste à proposta do outro, convide-o pelo endereço aqui indicado. Uma proposta de teste só aceita utilizadores de teste.",
   testReviewersTitle: "Pessoas revisoras de teste",
   testReviewersIntro:
-    "Duas por cada comissão de revisão. Uma pessoa revisora de teste só revê propostas de teste, para a sua própria comissão, em qualquer fase do congresso. Para experimentar: submeta uma proposta como autor de teste; abra-a a partir de «Submissões», com «Propostas de teste», e atribua aí uma pessoa revisora de teste; depois prima «Ver como» aqui, e terá «As minhas revisões» tal como essa pessoa as tem.",
+    "Duas por cada comissão de revisão. Uma pessoa revisora de teste só revê propostas de teste, para a sua própria comissão, em qualquer fase do congresso. «Ver como» abre «As minhas revisões» tal como essa pessoa as tem.",
   testViewAs: "Ver como {name}",
   testMailTitle: "Correio para as pessoas de teste",
   testMailIntro:
@@ -200,7 +207,7 @@ export const peoplePt: Record<keyof typeof peopleEn, string> = {
   actingReturnFailed: "Não funcionou. Tente de novo, ou termine a sessão.",
   testLabel: "Teste",
   testProposalNote:
-    "Esta é uma proposta de teste, feita por um utilizador de teste. Não é contada em lado nenhum e só aceita pessoas revisoras de teste. Não é registada nenhuma decisão sobre ela. «Apagar os dados de teste» na página «Utilizadores de teste» remove-a.",
+    "Esta é uma proposta de teste, feita por um utilizador de teste. Não é contada em lado nenhum e só aceita pessoas revisoras de teste. A sua decisão é de teste e é enviada a partir da página «Utilizadores de teste». «Apagar os dados de teste» nessa página remove-a.",
   submissionsTestFilter: "Propostas de teste",
   submissionsTestNote: "A mostrar só as propostas de teste. Não estão em nenhuma exportação.",
 };

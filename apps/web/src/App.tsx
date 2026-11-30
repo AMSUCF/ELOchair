@@ -1,5 +1,5 @@
 import { dressedAs } from "@elochair/schema/pure";
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Link,
   Navigate,
@@ -202,12 +202,37 @@ export function RootError() {
  * every page says who they are viewing as and at which conference, with the way back. It
  * stays in view when the page scrolls. The line is there from the start, empty, so that a
  * screen reader says its words when they arrive (role="status").
+ *
+ * Staying in view, it covers the top of the page. So while it is shown the page keeps that
+ * much room at its top for whatever is scrolled into view (the root's scroll-padding-top):
+ * a control the keyboard moves to, a heading or a list of problems the app focuses, a part of
+ * the page a link names. None of them comes to rest under the bar (WCAG 2.2, 2.4.11 Focus Not
+ * Obscured). The room is the bar's own height, measured, and measured again whenever the bar
+ * changes size (a longer name, larger text, a narrower window); it goes when the bar does.
  */
 function ActingBar({ acting, name }: { acting: Menu["acting"]; name: string }) {
   const { lang, t } = useT();
   const navigate = useNavigate();
   const [failed, setFailed] = useState(false);
   const busy = useRef(false);
+  const bar = useRef<HTMLDivElement>(null);
+  const shown = acting !== null;
+  // Before the page's own effects run, which is when a page focuses its heading.
+  useLayoutEffect(() => {
+    const el = bar.current;
+    if (!shown || !el) return;
+    const root = document.documentElement;
+    const keepRoom = () => {
+      root.style.scrollPaddingTop = `${Math.ceil(el.getBoundingClientRect().height)}px`;
+    };
+    keepRoom();
+    const resized = new ResizeObserver(keepRoom);
+    resized.observe(el);
+    return () => {
+      resized.disconnect();
+      root.style.removeProperty("scroll-padding-top");
+    };
+  }, [shown]);
   async function returnToYourself() {
     if (!acting || busy.current) return;
     busy.current = true;
@@ -222,7 +247,7 @@ function ActingBar({ acting, name }: { acting: Menu["acting"]; name: string }) {
     navigate(`/${lang}/c/${acting.slug}/test-users`);
   }
   return (
-    <div className="acting-bar" role="status">
+    <div className="acting-bar" role="status" ref={bar}>
       {acting && (
         <>
           <span className="acting-who">

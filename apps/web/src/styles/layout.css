@@ -116,7 +116,9 @@
   font-weight: 600;
   padding: 10px 16px;
   border-radius: var(--radius-pill);
-  z-index: 10;
+  /* Above the bar that shows while viewing as a test person (.acting-bar, 20), which stays
+     at the top of the window: the link, when it has focus, is in front of it, not under it. */
+  z-index: 30;
 }
 
 .skip-link:focus {

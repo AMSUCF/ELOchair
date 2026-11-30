@@ -33,6 +33,11 @@ export const decisionsEn = {
   decisionOutcome_waitlisted: "waiting list",
   decisionOutcome_rejected: "reject",
   decisionSendWhere: "It is sent with the others, on the Decisions page.",
+  /* A test proposal (spec 04): its decision is a test, sent in a step of its own. */
+  decisionTestDoes:
+    "This is a test decision, on a test proposal. Recording it here tells nobody. It is sent from the page “Test users”, with “Send the test decisions”, apart from the conference's real decisions and in whatever phase the conference is. Until then you can change it or take it back.",
+  decisionTestSendWhere: "It is sent from the page “Test users”, with “Send the test decisions”.",
+  decisionTestToPage: "Test users: send the test decisions",
   /* {deciding} is the name of that phase (phase_deciding). */
   decisionSendLater:
     "It can be sent once the conference is in the phase “{deciding}”, on the Decisions page.",
@@ -93,6 +98,17 @@ export const decisionsEn = {
   sendNotYet:
     "Decisions cannot be sent yet: the conference is in the phase “{phase}”. They can be sent once it is in “{deciding}”, when reviews can no longer be changed.",
   sendOpen: "Send the decisions",
+  /* The same step for the conference's test proposals, on "Test users" (spec 04). */
+  sendTestTitle: "Send the test decisions",
+  sendTestDoes:
+    "This does for this conference's test proposals what “Send the decisions” on the Decisions page does for the real ones: every test decision that is recorded and not sent yet goes out, the test proposal gets its new status, and its test authors get the email with the outcome and the test reviewers' comments. Nothing leaves the system: those emails are kept on this page, under “Mail to test people”. No real proposal is counted, changed or told.",
+  sendTestNothing:
+    "No test decision is waiting to be sent. Record one on a test proposal's page, under “Decision”.",
+  sendTestOpen: "Send the test decisions",
+  sendTestAsk: "Send these test decisions?",
+  sendTestCounts:
+    "These numbers count this conference's test proposals only. The people are test people: their email is kept on this page and sent to nobody.",
+  sendTestDo: "Yes, send the test decisions",
   sendAsk: "Send these decisions?",
   sendWill_accepted: "Proposals that will be told “accepted”: {n}",
   sendWill_waitlisted: "Proposals that will be told “on the waiting list”: {n}",

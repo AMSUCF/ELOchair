@@ -1,4 +1,5 @@
 import { mayActAsTestPerson } from "@elochair/policy";
+import { SendDecisionsInput } from "@elochair/schema";
 import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
 import { z } from "zod";
@@ -6,6 +7,7 @@ import { audit } from "../audit";
 import { beginActing, SESSION_COOKIE } from "../auth";
 import type { AppEnv } from "../context";
 import type { Db } from "../db/client";
+import { sendConfirmation, sendDecisions } from "../services/decisions";
 import { stillChair } from "../services/roles";
 import {
   ensureTestPeople,
@@ -75,6 +77,26 @@ export const testPeopleRoutes = new Hono<AppEnv>()
       });
     });
     return c.json({ acting: { id: target.id, name: target.name, conference: k.slug } });
+  })
+  // "Send the test decisions": the decisions recorded on the conference's test proposals, in a
+  // step of their own. It is the real send's code with the test world as its input
+  // (services/decisions.ts): it never counts, lists or sends a real decision, the real send on
+  // the Decisions page never one of these, and neither takes the other's token. Whatever the
+  // phase. First what it would do now (the numbers, the three emails as they will read, and
+  // the token a send has to name), then the send itself.
+  .get("/decisions", async (c) => {
+    const { viewer, k } = await chairInPerson(c);
+    const view = await sendConfirmation(c.get("deps").db, viewer, k, "test");
+    if (!view) throw new Refusal(403, "forbidden");
+    return c.json(view);
+  })
+  .post("/decisions/send", async (c) => {
+    const { viewer, k } = await chairInPerson(c);
+    writer(c);
+    const input = SendDecisionsInput.parse(await c.req.json());
+    return c.json(
+      await sendDecisions(c.get("deps"), viewer, k, { token: input.token, world: "test" }),
+    );
   })
   // Remove the conference's test data. The page says first what will go (the counts above).
   .post("/reset", async (c) => {

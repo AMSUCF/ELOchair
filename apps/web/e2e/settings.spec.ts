@@ -451,7 +451,7 @@ test.describe("conference settings", () => {
    * ("test-room", in review: its call is closed for everyone but its test people), which
    * nothing else reads, and it leaves that conference as it found it.
    */
-  test("a chair views the conference as a test author and as a test reviewer, whose proposal, review and mail are kept apart, and resets", async () => {
+  test("a chair views the conference as a test author and as a test reviewer, decides the test proposal, sends the test decisions and reads what the author is told, all kept apart, and resets", async () => {
     test.setTimeout(240_000);
     const ROOM = "test-room";
     const TITLE = "A test paper about attention";
@@ -460,6 +460,60 @@ test.describe("conference settings", () => {
     const REVIEW = `A test review, written while viewing as a reviewer: ${words(30)}.`;
     const runJob = async () =>
       expect((await chair.request.get("/api/_test/notifications/run")).ok()).toBe(true);
+    /*
+     * While the bar shows it covers the top of the page, so nothing that takes focus may land
+     * under it (WCAG 2.2, 2.4.11 Focus Not Obscured): what the browser scrolls into view for
+     * the keyboard, and what the app focuses itself, stops below the bar's lower edge.
+     */
+    const clearOfBar = async (what: string) => {
+      const at = await chair.evaluate(() => {
+        const bar = document.querySelector(".acting-bar");
+        const el = document.activeElement;
+        if (!bar || !el || el === document.body) return null;
+        const box = el.getBoundingClientRect();
+        return {
+          inBar: bar.contains(el),
+          barBottom: bar.getBoundingClientRect().bottom,
+          top: box.top,
+          name: `${el.tagName.toLowerCase()} "${(el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 40)}"`,
+        };
+      });
+      if (!at) throw new Error(`${what}: nothing has focus`);
+      expect(at.barBottom, `${what}: the bar is shown`).toBeGreaterThan(40);
+      if (at.inBar) return true;
+      expect(at.top, `${what}: ${at.name} is under the bar`).toBeGreaterThanOrEqual(
+        at.barBottom - 0.5,
+      );
+      return false;
+    };
+    /** Shift+Tab from the last control of the page's content up to the bar, checking each stop. */
+    const backUpThePage = async (what: string) => {
+      await chair
+        .locator("main")
+        .locator(
+          "button:visible, a[href]:visible, input:visible, textarea:visible, summary:visible",
+        )
+        .last()
+        .focus();
+      await clearOfBar(`${what}: its last control`);
+      for (let step = 1; step <= 150; step++) {
+        await chair.keyboard.press("Shift+Tab");
+        if (!(await clearOfBar(`${what}: ${step} back from its last control`))) continue;
+        // One more: the link that skips to the content is placed at the top of the window when
+        // it has focus, where the bar is. It is drawn in front of the bar, not under it.
+        await chair.keyboard.press("Shift+Tab");
+        const skip = await chair.evaluate(() => {
+          const el = document.activeElement;
+          if (!el) return null;
+          const box = el.getBoundingClientRect();
+          const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+          return { link: el.classList.contains("skip-link"), inFront: top === el };
+        });
+        expect(skip, `${what}: the skip link`).toEqual({ link: true, inFront: true });
+        return step;
+      }
+      throw new Error(`${what}: the top of the page was never reached`);
+    };
     // The committee that reviews a talk, read while the chair is still themselves.
     const pool = (await stored(chair, ROOM)).config.reviewPools.find((p) => p.key === "scientific");
     if (!pool) throw new Error("test-room has no scientific committee");
@@ -550,6 +604,18 @@ test.describe("conference settings", () => {
     await chair.getByRole("button", { name: /^Start: / }).click();
     await expect(chair).toHaveURL(/\/en\/s\/[0-9a-f-]+$/);
     const proposal = new URL(chair.url()).pathname;
+    // Nothing that takes focus is under the bar: the list of problems after a refused submit,
+    // which the app focuses itself, and every control on the way back up with Shift+Tab.
+    await chair.setViewportSize({ width: 390, height: 844 });
+    await expect(chair.getByRole("checkbox", { name: /^I accept:/ }).first()).toBeVisible();
+    for (const box of await chair.getByRole("checkbox", { name: /^I accept:/ }).all()) {
+      await box.check();
+    }
+    // Nothing is filled in yet: the submit is refused, and the list of problems takes focus.
+    await chair.getByRole("button", { name: "Submit proposal" }).click();
+    await expect(chair.locator(".error-summary")).toBeFocused();
+    await clearOfBar("the proposal's form: the list of problems");
+    expect(await backUpThePage("the proposal's form")).toBeGreaterThan(5);
     await chair.getByLabel("Title").fill(TITLE);
     await chair.getByLabel("Abstract", { exact: false }).first().fill(words(260));
     await chair.getByRole("button", { name: "Save draft" }).click();
@@ -609,13 +675,12 @@ test.describe("conference settings", () => {
     await expect(card.locator(".test-badge")).toHaveText("Test");
     await expect(chair.getByRole("link", { name: /^Download/ })).toHaveCount(0);
     await expectAccessibleInBothThemes(chair);
-    // Its page, for a chair: labelled, said to be a test proposal, with no decision to record.
+    // Its page, for a chair: labelled, and said to be a test proposal.
     await card.getByRole("link", { name: TITLE }).click();
     await expect(chair).toHaveURL(new RegExp(`${proposal}$`));
     await expect(chair.getByRole("heading", { level: 1, name: TITLE })).toBeVisible();
     await expect(chair.locator("main .test-badge")).toHaveText("Test");
     await expect(chair.getByText(/^This is a test proposal, made by a test user\./)).toBeVisible();
-    await expect(chair.getByRole("region", { name: "Decision" })).toHaveCount(0);
     await expect(chair.getByRole("alert")).toHaveCount(0);
     // Its reviewers are assigned here, as a real proposal's are: the test reviewers of its
     // committee are offered, and nobody else. The section says what a test proposal's are.
@@ -707,6 +772,13 @@ test.describe("conference settings", () => {
     const review = chair.getByRole("region", { name: "Your review" });
     const said = review.getByRole("status");
     const comments = review.getByLabel("Comments for the authors");
+    // Here too nothing that takes focus is under the bar: the list of what a review still
+    // needs, after a refused send, and every control on the way back up the page.
+    await chair.setViewportSize({ width: 390, height: 844 });
+    await review.getByRole("button", { name: "Send review" }).click();
+    await expect(review.getByRole("alert")).toBeFocused();
+    await clearOfBar("the review form: the list of problems");
+    expect(await backUpThePage("the review form")).toBeGreaterThan(5);
     await comments.fill(words(3));
     await review.getByRole("button", { name: "Save draft" }).click();
     await expect(said).toHaveText(/^Draft saved\./);
@@ -757,6 +829,112 @@ test.describe("conference settings", () => {
     await expect(theirs.getByRole("button", { name: /^Remove from this proposal/ })).toHaveCount(0);
     await expectAccessibleInBothThemes(chair);
     await expectNoHorizontalScroll(chair);
+    // Its decision is a test, recorded here as a real one is: the section says so, and how
+    // it is sent. Recording it tells nobody.
+    const decision = chair.getByRole("region", { name: "Decision" });
+    await expect(
+      decision.getByText(
+        /^This is a test decision, on a test proposal\. Recording it here tells nobody\./,
+      ),
+    ).toBeVisible();
+    await decision.getByRole("radio", { name: "Accept", exact: true }).check();
+    const record = decision.getByRole("button", { name: "Record this decision" });
+    await expectTouchTarget(record);
+    await record.click();
+    await expect(decision.getByRole("status").first()).toHaveText(
+      "Recorded: accept. Nobody was told.",
+    );
+    await expect(
+      decision.getByText("It is sent from the page “Test users”, with “Send the test decisions”.", {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await expectAccessibleInBothThemes(chair);
+    await expectNoHorizontalScroll(chair);
+    // The real Decisions page knows nothing of it: nothing to decide, and nothing to send.
+    await chair.goto(`/en/c/${ROOM}/decisions`);
+    await expect(chair.getByRole("heading", { level: 1, name: "Decisions" })).toBeVisible();
+    await expect(chair.locator("main")).not.toContainText(TITLE);
+    const realSend = (await (
+      await chair.request.get(`/api/conferences/${ROOM}/decisions/send`)
+    ).json()) as { accepted: number; people: number; undecided: number };
+    expect([realSend.accepted, realSend.people, realSend.undecided]).toEqual([0, 0, 0]);
+
+    // "Send the test decisions", on "Test users": a step of its own. The page tells the whole
+    // road in three steps; the link from the proposal's Decision section leads to the send.
+    await chair.goto(`${proposal}#decision`);
+    await decision.getByRole("link", { name: "Test users: send the test decisions" }).click();
+    await expect(chair).toHaveURL(new RegExp(`/en/c/${ROOM}/test-users#send-decisions$`));
+    await expect(
+      chair
+        .getByRole("region", { name: "Try the whole road, in three steps" })
+        .getByRole("listitem"),
+    ).toHaveCount(3);
+    const send = chair.getByRole("region", { name: "Send the test decisions" });
+    await expect(send.getByText(/Nothing leaves the system/)).toBeVisible();
+    await expect(send.getByText(/No real proposal is counted, changed or told\./)).toBeVisible();
+    const openSend = send.getByRole("button", { name: "Send the test decisions" });
+    await expectTouchTarget(openSend);
+    await openSend.click();
+    // The confirmation, in its place: the numbers, and the three emails as they will read.
+    await expect(send.getByRole("heading", { name: "Send these test decisions?" })).toBeFocused();
+    await expect(send.getByText("Proposals that will be told “accepted”: 1")).toBeVisible();
+    await expect(send.getByText("People who will be emailed: 1")).toBeVisible();
+    await expect(
+      send.getByText("These numbers count this conference's test proposals only.", {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await expect(send.locator("figure.email-preview")).toHaveCount(3);
+    const yesSend = send.getByRole("button", { name: "Yes, send the test decisions" });
+    await expectTouchTarget(yesSend);
+    await expectAccessibleInBothThemes(chair);
+    for (const width of [360, 390]) {
+      await chair.setViewportSize({ width, height: 844 });
+      await expectNoHorizontalScroll(chair);
+    }
+    await yesSend.click();
+    await expect(send.getByRole("status").first()).toHaveText(
+      "The decisions were sent. Accepted: 1. On the waiting list: 0. Not accepted: 0. People emailed: 1.",
+    );
+    await expect(send.getByText(/^No test decision is waiting to be sent\./)).toBeVisible();
+    // What the author is told was kept, with the reviewer's comments quoted as real ones are:
+    // under a number, and with no name.
+    const toldMail = kept.getByRole("listitem").filter({ hasText: "To Test author 1" }).first();
+    await toldMail.locator("summary").click();
+    await expect(toldMail).toContainText(TITLE);
+    await expect(toldMail).toContainText("Reviewer 1");
+    await expect(toldMail).toContainText(REVIEW);
+    await expect(toldMail).not.toContainText("Test reviewer");
+    const handedAuthor = await chair.request.get(
+      `/api/_test/outbox/latest?kind=decision_accepted&to=${encodeURIComponent(`${ROOM}.author1@testpeople.invalid`)}`,
+    );
+    expect(handedAuthor.ok() ? await handedAuthor.json() : null).toBeNull();
+    await expectAccessibleInBothThemes(chair);
+    await expectNoHorizontalScroll(chair);
+    // Viewing as the test author: the proposal's page shows the decision and the comments.
+    await viewAs.click();
+    await expect(chair).toHaveURL(new RegExp(`/en/c/${ROOM}/submit$`));
+    await chair.goto(proposal);
+    const told = chair.getByRole("region", { name: "Decision" });
+    await expect(told.getByText("This proposal has been accepted.")).toBeVisible();
+    await expect(
+      told.getByRole("heading", { level: 3, name: "Comments from the reviewers" }),
+    ).toBeVisible();
+    await expect(told).toContainText(REVIEW);
+    await expect(chair.locator("main")).not.toContainText("Test reviewer");
+    await expectAccessibleInBothThemes(chair);
+    await expectNoHorizontalScroll(chair);
+    await back.click();
+    await expect(chair).toHaveURL(new RegExp(`/en/c/${ROOM}/test-users$`));
+    // And its reviewer learns nothing of the outcome: their list says what it said.
+    await asReviewer.click();
+    await expect(chair).toHaveURL(/\/en\/reviews$/);
+    await expect(mine.locator(".badge")).toHaveText("Sent");
+    await expect(chair.locator("main")).not.toContainText(/accepted/i);
+    await back.click();
+    await expect(chair).toHaveURL(new RegExp(`/en/c/${ROOM}/test-users$`));
+
     // The real pages know nothing of it: no proposal waits for reviewers, and nobody reviews.
     await chair.goto(`/en/c/${ROOM}/assignments`);
     await expect(chair.getByRole("heading", { level: 1, name: "Assignments" })).toBeVisible();
@@ -776,7 +954,7 @@ test.describe("conference settings", () => {
       chair.getByRole("heading", { name: "Remove the test data of this conference?" }),
     ).toBeFocused();
     await expect(
-      chair.getByText("Test proposals: 1. Kept emails: 2. They cannot be brought back."),
+      chair.getByText("Test proposals: 1. Kept emails: 3. They cannot be brought back."),
     ).toBeVisible();
     const yes = chair.getByRole("button", { name: "Yes, remove it" });
     await expectTouchTarget(yes);
@@ -784,10 +962,10 @@ test.describe("conference settings", () => {
     // Cancelling removes nothing, and gives the focus back to the button.
     await chair.getByRole("button", { name: "Cancel" }).click();
     await expect(reset).toBeFocused();
-    await expect(kept.getByRole("listitem")).toHaveCount(2);
+    await expect(kept.getByRole("listitem")).toHaveCount(3);
     await reset.click();
     await yes.click();
-    const done = chair.getByText("Removed. Test proposals: 1. Kept emails: 2.");
+    const done = chair.getByText("Removed. Test proposals: 1. Kept emails: 3.");
     await expect(done).toBeFocused();
     await expect(chair.getByText("No email has been kept yet.")).toBeVisible();
     // The test people are still there, and the proposal is gone for good, with its review:
