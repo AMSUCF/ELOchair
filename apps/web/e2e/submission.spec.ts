@@ -7,6 +7,7 @@ import {
   type Locator,
   type Page,
   type Request,
+  type Route,
   test,
 } from "@playwright/test";
 
@@ -483,6 +484,211 @@ async function expectStartFormPeople(page: Page, format: FormatPeople) {
   ).toBeVisible();
 }
 
+/**
+ * Waits until the page has heard of every request it made so far: one more request, there and
+ * back. After it, a request that an earlier key or press would have made has been counted.
+ */
+const settled = (page: Page) => page.evaluate(() => fetch("/healthz").then(() => null));
+
+/**
+ * The address field of "Add a person", by the keyboard and by every way out of it (spec 05,
+ * §1.3), on a proposal with only its owner on it. The rules, each in a step of its own:
+ * Enter in a text field of the form sends nothing, and in the address field asks what "Check
+ * this address" asks; leaving the field asks, whichever way it is left, except for "Send
+ * invitation" (tried where an invitation is sent, in the panel's test), for closing the form,
+ * and for another window taking the focus; and one address is asked about once.
+ */
+async function expectAddressFieldRules(page: Page) {
+  const NO_ACCOUNT =
+    "No account uses this address yet. They will be sent an invitation by email, and make their account when they accept.";
+  const checks: string[] = [];
+  const invites: string[] = [];
+  const note = (r: Request) => {
+    if (r.method() !== "POST") return;
+    if (r.url().endsWith("/address-check")) checks.push(r.postDataJSON().email);
+    if (r.url().endsWith("/contributors")) invites.push(r.url());
+  };
+  page.on("request", note);
+  const section = page.getByRole("region", { name: "People" });
+  const add = section.getByRole("button", { name: "Add a person" });
+  const address = page.getByLabel("Email", { exact: true });
+  const name = page.getByLabel("Name (optional)");
+  const affiliation = page.getByLabel("Affiliation (optional)");
+  const check = page.getByRole("button", { name: "Check this address" });
+  const answer = page.locator("#address-check");
+  await expect(section.locator(".people > li")).toHaveCount(1);
+  await add.click();
+  await expect(address).toBeFocused();
+
+  await test.step("Enter in the address field asks once, and sends no invitation", async () => {
+    await address.pressSequentially("e2e-enter@example.org");
+    await settled(page);
+    expect(checks).toEqual([]);
+    await address.press("Enter");
+    await expect(answer).toHaveText(NO_ACCOUNT);
+    // The focus stays where the person is typing.
+    await expect(address).toBeFocused();
+    expect(checks).toEqual(["e2e-enter@example.org"]);
+    // Enter again, for an address that was answered: nothing more is asked.
+    await address.press("Enter");
+    await address.press("Enter");
+    await settled(page);
+    expect(checks).toHaveLength(1);
+    await expect(answer).toHaveText(NO_ACCOUNT);
+    // Nor does leaving the field for the button, or pressing it.
+    await address.press("Tab");
+    await expect(check).toBeFocused();
+    await check.click();
+    await settled(page);
+    expect(checks).toHaveLength(1);
+    expect(invites).toEqual([]);
+    await expect(section.locator(".people > li")).toHaveCount(1);
+    // Half an address: Enter says what is needed, as the button does, and asks nothing.
+    await address.fill("e2e-enter");
+    await address.press("Enter");
+    await expect(answer).toHaveText("Type a whole email address first, such as name@example.org.");
+    await expect(address).toBeFocused();
+  });
+
+  await test.step("Enter in the name and the affiliation fields does nothing", async () => {
+    await address.fill("e2e-enter-elsewhere@example.org");
+    await name.click();
+    await expect(answer).toHaveText(NO_ACCOUNT);
+    const asked = checks.length;
+    await name.fill("Enid Enter");
+    await name.press("Enter");
+    await expect(name).toBeFocused();
+    await affiliation.fill("Universidad Ficticia");
+    await affiliation.press("Enter");
+    await expect(affiliation).toBeFocused();
+    await settled(page);
+    // Nothing was sent, nothing more was asked, and what was typed is still there.
+    expect(invites).toEqual([]);
+    expect(checks).toHaveLength(asked);
+    await expect(section.locator(".people > li")).toHaveCount(1);
+    await expect(section.getByText("Invitation sent.")).toHaveCount(0);
+    await expect(address).toHaveValue("e2e-enter-elsewhere@example.org");
+    await expect(name).toHaveValue("Enid Enter");
+  });
+
+  await test.step("leaving the field by Shift+Tab asks", async () => {
+    const asked = checks.length;
+    await address.fill("e2e-shift-tab@example.org");
+    await expect(answer).toHaveText("");
+    await address.press("Shift+Tab");
+    // The stop before the field is the button that opened the form, which stays open.
+    await expect(add).toBeFocused();
+    await expect(add).toHaveAttribute("aria-expanded", "true");
+    await expect(answer).toHaveText(NO_ACCOUNT);
+    expect(checks.slice(asked)).toEqual(["e2e-shift-tab@example.org"]);
+  });
+
+  await test.step("leaving the field by a click on another field asks, and once", async () => {
+    const asked = checks.length;
+    await address.fill("e2e-click-away@example.org");
+    await affiliation.click();
+    await expect(answer).toHaveText(NO_ACCOUNT);
+    expect(checks.slice(asked)).toEqual(["e2e-click-away@example.org"]);
+    // The field is entered and left again, three ways: its address was asked about already.
+    await address.click();
+    await name.click();
+    await address.click();
+    await address.press("Tab");
+    await address.focus();
+    await address.press("Shift+Tab");
+    await settled(page);
+    expect(checks).toHaveLength(asked + 1);
+  });
+
+  await test.step("a press on “Check this address” asks once: the leave and the press are one question", async () => {
+    const asked = checks.length;
+    await address.fill("e2e-press-check@example.org");
+    await check.click();
+    await expect(answer).toHaveText(NO_ACCOUNT);
+    await settled(page);
+    expect(checks.slice(asked)).toEqual(["e2e-press-check@example.org"]);
+  });
+
+  await test.step("another window taking the focus is not leaving the field", async () => {
+    const asked = checks.length;
+    await address.fill("e2e-other-window@example.org");
+    // The field loses the focus as it does when another window or tab comes to the front:
+    // the page no longer has it.
+    await address.evaluate((field) => {
+      const real = document.hasFocus;
+      document.hasFocus = () => false;
+      field.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      document.hasFocus = real;
+    });
+    await settled(page);
+    expect(checks).toHaveLength(asked);
+    await expect(answer).toHaveText("");
+    // Back in the page, leaving the field asks, once.
+    await address.press("Tab");
+    await expect(answer).toHaveText(NO_ACCOUNT);
+    expect(checks.slice(asked)).toEqual(["e2e-other-window@example.org"]);
+  });
+
+  await test.step("closing the form asks nothing, and a late answer says nothing", async () => {
+    // By "Close", with an address that was not asked about: nothing is asked for it.
+    await address.fill("e2e-close-unasked@example.org");
+    const asked = checks.length;
+    await page.getByRole("button", { name: "Close" }).click();
+    await expect(add).toBeFocused();
+    await expect(add).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator("#add-person")).toHaveCount(0);
+    await settled(page);
+    expect(checks).toHaveLength(asked);
+    // And by the button that opened it.
+    await add.click();
+    await expect(address).toBeFocused();
+    await address.fill("e2e-close-by-toggle@example.org");
+    await add.click();
+    await expect(page.locator("#add-person")).toHaveCount(0);
+    await settled(page);
+    expect(checks).toHaveLength(asked);
+
+    // An answer that is still on its way when the form is closed: it opens nothing, and the
+    // form, opened again, says nothing of it.
+    let answerNow: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      answerNow = resolve;
+    });
+    const hold = async (route: Route) => {
+      await held;
+      await route.continue();
+    };
+    await page.route("**/address-check", hold);
+    await add.click();
+    await address.fill("e2e-close-late@example.org");
+    await address.press("Enter");
+    await expect(answer).toHaveText("Checking the address…");
+    const late = page.waitForResponse((r) => r.url().endsWith("/address-check"));
+    await page.getByRole("button", { name: "Close" }).click();
+    await expect(page.locator("#add-person")).toHaveCount(0);
+    answerNow();
+    expect((await late).status()).toBe(200);
+    await settled(page);
+    await page.unroute("**/address-check", hold);
+    await expect(page.locator("#add-person")).toHaveCount(0);
+    await expect(add).toHaveAttribute("aria-expanded", "false");
+    await add.click();
+    await expect(address).toHaveValue("e2e-close-late@example.org");
+    await expect(answer).toHaveText("");
+    expect(checks.slice(asked)).toEqual(["e2e-close-late@example.org"]);
+  });
+
+  // Through all of it nobody was invited, and the form is put away as it was found.
+  await settled(page);
+  expect(invites).toEqual([]);
+  await expect(section.locator(".people > li")).toHaveCount(1);
+  await address.fill("");
+  await name.fill("");
+  await affiliation.fill("");
+  await page.getByRole("button", { name: "Close" }).click();
+  page.off("request", note);
+}
+
 test("submit a talk from a phone: word count, self-identification, co-author, agreements, receipt", async ({
   page,
   request,
@@ -769,10 +975,13 @@ test("a panel of three: one invitee declines and is replaced", async ({
   page.on("request", (r) => {
     if (r.method() === "POST" && r.url().endsWith("/contributors")) invites.push(r.url());
   });
+  const asked = checks.length;
   for (const who of ["one", "two"]) {
     await addPerson(page);
-    await page.getByLabel("Email", { exact: true }).fill(`e2e-panelist-${who}@example.org`);
+    // The role first, so that the address is the last thing typed before the invitation goes:
+    // leaving the address field for "Send invitation" asks nothing about it (spec 05, §1.3).
     await page.getByLabel("Role", { exact: true }).selectOption("panelist");
+    await page.getByLabel("Email", { exact: true }).fill(`e2e-panelist-${who}@example.org`);
     const send = page.getByRole("button", { name: "Send invitation", exact: true });
     // A double tap sends one invitation, not a second (stale) request.
     if (who === "two") await send.dblclick();
@@ -781,6 +990,8 @@ test("a panel of three: one invitee declines and is replaced", async ({
     await expect(page.getByText("Invitation sent.")).toBeVisible();
   }
   expect(invites).toHaveLength(2);
+  await settled(page);
+  expect(checks).toHaveLength(asked);
   await expect(page.getByText("This proposal was changed elsewhere")).toHaveCount(0);
   // Three people are on it now, invited ones among them: the section says how many it can have.
   expect(min).toBeLessThanOrEqual(3);
@@ -799,8 +1010,14 @@ test("a panel of three: one invitee declines and is replaced", async ({
   await addPerson(page);
   await page.getByLabel("Email", { exact: true }).fill("e2e-panelist-three@example.org");
   await page.getByLabel("Role", { exact: true }).selectOption("panelist");
-  await page.getByRole("button", { name: "Send invitation", exact: true }).click();
+  // By the keyboard the invitation is sent by its own button, with Enter while it has the
+  // focus, and once.
+  await page.getByRole("button", { name: "Send invitation", exact: true }).focus();
+  await page.keyboard.press("Enter");
   await expect(page.getByText("Invitation sent.")).toBeVisible();
+  await expect(page.locator(".people > li")).toHaveCount(3);
+  await settled(page);
+  expect(invites).toHaveLength(3);
   await answerByLink(browser, request, "e2e-panelist-three@example.org", "confirm", {
     name: "Panelist Three",
     flaky: true,
@@ -822,6 +1039,8 @@ test("an exhibition work submitted by URL, on a phone whose clock is wrong", asy
   await setName(page, "Ada Artist");
   await start(page, "Work for the exhibition");
   const editor = page.url();
+  // The address field of "Add a person", by the keyboard and by every way out of it.
+  await expectAddressFieldRules(page);
   await page.getByLabel("Title").fill("A garden of forking links");
   await page.getByLabel("Abstract", { exact: true }).fill(words(280));
   await page

@@ -167,6 +167,34 @@ function gained(record: SubmissionRecord, after: ConferenceConfig): SubmissionIs
 }
 
 /**
+ * Submitted work stays valid (spec 02, §1.9): which of a conference's proposals would have a
+ * problem under `after` that they do not have now. One definition, for a settings save and for
+ * a configuration that is imported (cli.ts): neither goes through while `blocked` holds a
+ * proposal.
+ * - `blocked`: work that was sent in and not withdrawn or turned down, each with the codes of
+ *   the problems it would gain, in the order the proposals were handed in.
+ * - `drafts`: how many drafts would gain one. Drafts never block.
+ * `records` are the conference's real proposals, read under its row: a write to a proposal
+ * shares that row, so none is changing while this is decided.
+ */
+export function submittedWorkGains(
+  records: SubmissionRecord[],
+  after: ConferenceConfig,
+): { blocked: { record: SubmissionRecord; codes: string[] }[]; drafts: number } {
+  const blocked: { record: SubmissionRecord; codes: string[] }[] = [];
+  let drafts = 0;
+  for (const record of records) {
+    const status = record.submission.status;
+    if (status !== "draft" && !LIVE_STATUSES.includes(status)) continue;
+    const codes = [...new Set(gained(record, after).map((i) => i.code))];
+    if (codes.length === 0) continue;
+    if (status === "draft") drafts += 1;
+    else blocked.push({ record, codes });
+  }
+  return { blocked, drafts };
+}
+
+/**
  * An anonymized review that has begun stays anonymized. Reviewers were promised, and authors
  * were told, that the authors are not shown: once a proposal has been given a reviewer, a
  * change that would show a reviewer of it who wrote it is refused, at the value that would do
@@ -498,24 +526,18 @@ export function reviewConfig(args: {
     ...reviewsOutsideForm(viewer, conference, before, next, records, sentReviews),
   ];
 
+  // Work that was sent in and not withdrawn or turned down must stay valid.
+  const work = submittedWorkGains(records, next);
+  review.warnings.drafts = work.drafts;
   const byCode: Record<string, number> = {};
   const submissionIds: string[] = [];
-  let blockedCount = 0;
-  for (const record of records) {
-    const status = record.submission.status;
-    // Work that was sent in and not withdrawn or turned down must stay valid.
-    if (status !== "draft" && !LIVE_STATUSES.includes(status)) continue;
-    const codes = new Set(gained(record, next).map((i) => i.code));
-    if (codes.size === 0) continue;
-    if (status === "draft") {
-      review.warnings.drafts += 1;
-      continue;
-    }
-    blockedCount += 1;
+  for (const { record, codes } of work.blocked) {
     for (const code of codes) byCode[code] = (byCode[code] ?? 0) + 1;
     if (submissionAccess(viewer, record) === "chair") submissionIds.push(record.submission.id);
   }
-  if (blockedCount > 0) review.blocked = { count: blockedCount, byCode, submissionIds };
+  if (work.blocked.length > 0) {
+    review.blocked = { count: work.blocked.length, byCode, submissionIds };
+  }
 
   const wasOpen = isCallOpen(before, conference.phase, now);
   const willBeOpen = isCallOpen(next, conference.phase, now);
