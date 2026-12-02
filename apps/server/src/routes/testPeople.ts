@@ -102,5 +102,6 @@ export const testPeopleRoutes = new Hono<AppEnv>()
   .post("/reset", async (c) => {
     const { viewer, k } = await chairInPerson(c);
     writer(c);
-    return c.json(await resetTestData(c.get("deps").db, k, viewer));
+    const { db, files, now } = c.get("deps");
+    return c.json(await resetTestData(db, k, viewer, { files, now: now() }));
   });

@@ -15,9 +15,26 @@ import {
 import { deliverPending } from "./mail";
 import { createConferenceIfMissing, getConference, markReviewBegun } from "./repo";
 import { moveOverEntries } from "./services/entries";
+import { openFileStore } from "./services/fileStore";
 import { runNotifications } from "./services/notifications";
 
 const env = loadEnv();
+// Where the files people add to proposals are kept (spec 05, §1.5). A directory that was
+// asked for and cannot be used stops the server here, before it serves anything, with the
+// reason: a server that looked well and lost every upload would be worse. With none asked
+// for the server runs without files, and says so once.
+// On a development machine that keeps its database in .data, the files go beside it.
+const filesDir =
+  env.FILES_DIR ??
+  (env.NODE_ENV === "development" && !env.DATABASE_URL ? ".data/files" : undefined);
+const opened = filesDir ? openFileStore(filesDir) : null;
+await opened?.check();
+const files = opened?.store ?? null;
+if (!files) {
+  console.log(
+    "FILES_DIR is not set: this server keeps no files. A files field on a form will refuse every upload until it is (deploy/README.md).",
+  );
+}
 const dataDir = env.DATA_DIR ?? (env.DATABASE_URL ? undefined : ".data/pglite");
 const database = openDatabase({
   url: env.DATABASE_URL,
@@ -64,7 +81,18 @@ if (env.SEED_ON_START) {
   );
 }
 
-const deps = makeDeps(database.db, env);
+const deps = makeDeps(database.db, env, { files });
+// Files whose rows are gone leave the disk a day later (services/fileStore.ts): once now,
+// before anything is served, and then every hour. Safe to run beside uploads, and twice.
+const sweepFiles = () =>
+  files
+    ?.sweep(database.db, deps.now())
+    .then(({ removed }) => {
+      if (removed > 0) console.log(`files: removed ${removed} that no proposal holds any more`);
+    })
+    .catch((err) => console.error("files: the sweep failed", err));
+await sweepFiles();
+const filesTimer = setInterval(sweepFiles, 60 * 60 * 1000);
 const publicServer = serve({
   fetch: createApp(deps, "public").fetch,
   hostname: env.PUBLIC_HOST,
@@ -92,6 +120,7 @@ const mailTimer = setInterval(() => {
 
 async function shutdown() {
   clearInterval(mailTimer);
+  clearInterval(filesTimer);
   publicServer.close();
   internalServer.close();
   await database.close();

@@ -1,0 +1,231 @@
+import { randomBytes } from "node:crypto";
+import { constants, mkdirSync, statSync } from "node:fs";
+import { link, lstat, open, readdir, statfs, unlink, utimes } from "node:fs/promises";
+import { isAbsolute, join, resolve } from "node:path";
+import { FILE_EXTENSIONS, FILES, type FileKind, MEGABYTE } from "@elochair/schema";
+import type { Db } from "../db/client";
+import { submissionFiles } from "../db/schema";
+
+/*
+ * Where a proposal's files are kept (spec 05, §1.5): one directory on the server's disk,
+ * FILES_DIR, beside the database and never inside it. Everything that touches that directory
+ * is in this file.
+ *
+ * - A file's name is the app's own: thirty-two random hexadecimal digits and the ending of the
+ *   kind that was found ("3f…a1.jpg"). Nothing a person sent is ever part of a path. Every
+ *   name is held to that pattern here before the disk is touched, whoever hands it in, and a
+ *   path is only ever the directory and such a name: nothing here can leave the directory.
+ * - A file is written under a temporary name, written through to the disk, and only then
+ *   given its name, which never replaces a file that is there. The row that names it is
+ *   written afterwards: a row never names a file that is not complete.
+ * - Nothing is ever executed, and the directory is served by no static file server: a file is
+ *   read by the one route that asks packages/policy first.
+ * - Taking a file away is two steps a day apart. The row goes at once, and the file's time is
+ *   set to that moment (markRemoved). The sweep removes a file once no row names it and its
+ *   time is more than a day old (FILES.removalDelayHours). So a backup of the database made
+ *   before the removal still finds the file when the files are copied right after it, and a
+ *   file whose upload never got its row (the server stopped in between) is cleared away too.
+ */
+
+/** A file's name on the disk: made here, and the only kind of name this module opens. */
+const STORED = /^[0-9a-f]{32}\.(jpg|png|webp)$/;
+/** A file that is still being written. One that stays is from an upload that never finished. */
+const UNFINISHED = /^tmp-[0-9a-f]{32}$/;
+
+export const isStoredName = (name: string): boolean => STORED.test(name);
+
+export type FileStore = {
+  /** The directory, as an absolute path. */
+  readonly dir: string;
+  /** Write a new file and return the name it was given. */
+  put(kind: FileKind, data: Uint8Array, now: Date): Promise<string>;
+  /** A file's bytes, or null where there is no such file. */
+  read(name: string): Promise<Buffer | null>;
+  /** Remove a file now: for an upload whose row was never written. Safe on a missing file. */
+  discard(name: string): Promise<void>;
+  /** The rows that named these files are going: the day they stay on the disk begins now. */
+  markRemoved(names: readonly string[], now: Date): Promise<void>;
+  /** Megabytes free on the disk that holds the directory, or null where it cannot be told. */
+  freeMegabytes(): Promise<number | null>;
+  /** Whether there is room to take another file (FILES.minFreeMegabytes). */
+  hasRoom(): Promise<boolean>;
+  /**
+   * Remove the files no row names any more, a day after they were let go. Safe to run twice,
+   * and beside uploads: a file a row names is never removed, and neither is one that is not
+   * of this module's making.
+   */
+  sweep(db: Db, now: Date): Promise<{ removed: number; kept: number }>;
+};
+
+export class FilesDirError extends Error {}
+
+/**
+ * Open the directory FILES_DIR names, or say plainly why it cannot be used: the server does
+ * not start on a directory it was told to use and cannot write to. The directory is made if
+ * it is not there yet (a development machine, a first start).
+ */
+export function openFileStore(configured: string, opts: { minFreeMegabytes?: number } = {}) {
+  const dir = isAbsolute(configured) ? configured : resolve(configured);
+  const why = (reason: string) =>
+    new FilesDirError(
+      `FILES_DIR is set to ${configured}, and ${reason}. It is where the files people add to proposals are kept: give it a directory the server can write to (a volume of its own, see deploy/README.md), or leave FILES_DIR unset to run without files.`,
+    );
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o755 });
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    // A file stands where the directory, or one above it, should be.
+    if (code === "EEXIST" || code === "ENOTDIR") throw why("that is not a directory");
+    throw why(`that directory cannot be made (${code ?? err})`);
+  }
+  if (!statSync(dir).isDirectory()) throw why("that is not a directory");
+  const store = makeStore(dir, opts.minFreeMegabytes ?? FILES.minFreeMegabytes);
+  return {
+    store,
+    /** Write a file and take it away again: fails with the same plain words. */
+    async check(): Promise<void> {
+      try {
+        const name = await store.put("png", new Uint8Array([0]), new Date());
+        await store.discard(name);
+      } catch (err) {
+        throw why(
+          `the server cannot write a file there (${(err as NodeJS.ErrnoException).code ?? err})`,
+        );
+      }
+    },
+  };
+}
+
+function makeStore(dir: string, minFreeMegabytes: number): FileStore {
+  /** The only way a path is made: the directory and a name of this module's own making. */
+  const at = (name: string): string => {
+    if (!STORED.test(name) && !UNFINISHED.test(name)) {
+      throw new Error("not a name of a stored file");
+    }
+    return join(dir, name);
+  };
+  const delay = FILES.removalDelayHours * 60 * 60 * 1000;
+
+  const store: FileStore = {
+    dir,
+
+    async put(kind, data, now) {
+      const id = randomBytes(16).toString("hex");
+      const partial = at(`tmp-${id}`);
+      const name = `${id}.${FILE_EXTENSIONS[kind]}`;
+      // "wx": the temporary name must be new. Readable by the backup service, which runs as
+      // another user and mounts the directory read-only; the directory itself is private to
+      // the containers that mount it (deploy/README.md).
+      const handle = await open(partial, "wx", 0o644);
+      try {
+        await handle.writeFile(data);
+        // Whatever the process's own mask says: the backup service has to be able to read it.
+        await handle.chmod(0o644);
+        await handle.sync();
+      } catch (err) {
+        await handle.close().catch(() => {});
+        await unlink(partial).catch(() => {});
+        throw err;
+      }
+      await handle.close();
+      try {
+        // A hard link never replaces a file that is there: a name is given once.
+        await link(partial, at(name));
+      } finally {
+        await unlink(partial).catch(() => {});
+      }
+      await utimes(at(name), now, now);
+      // The name itself has to be on the disk before a row names it.
+      const folder = await open(dir, constants.O_RDONLY | constants.O_DIRECTORY);
+      try {
+        await folder.sync();
+      } finally {
+        await folder.close();
+      }
+      return name;
+    },
+
+    async read(name) {
+      if (!STORED.test(name)) return null;
+      let handle: Awaited<ReturnType<typeof open>>;
+      try {
+        // Never through a link: what is opened is a file in this directory, or nothing.
+        handle = await open(at(name), constants.O_RDONLY | constants.O_NOFOLLOW);
+      } catch {
+        return null;
+      }
+      try {
+        const info = await handle.stat();
+        if (!info.isFile()) return null;
+        return await handle.readFile();
+      } finally {
+        await handle.close();
+      }
+    },
+
+    async discard(name) {
+      if (!STORED.test(name)) return;
+      await unlink(at(name)).catch(() => {});
+    },
+
+    async markRemoved(names, now) {
+      for (const name of names) {
+        if (!STORED.test(name)) continue;
+        // A file that is gone already has nothing left to keep for a day.
+        await utimes(at(name), now, now).catch(() => {});
+      }
+    },
+
+    async freeMegabytes() {
+      try {
+        const disk = await statfs(dir);
+        return Math.floor((Number(disk.bavail) * Number(disk.bsize)) / MEGABYTE);
+      } catch {
+        return null;
+      }
+    },
+
+    async hasRoom() {
+      const free = await store.freeMegabytes();
+      return free === null || free >= minFreeMegabytes;
+    },
+
+    async sweep(db, now) {
+      // The directory first, the rows afterwards: a file whose row is written in between is
+      // found among the rows, and one whose row is not written yet is new, and stays.
+      const entries = await readdir(dir, { withFileTypes: true });
+      const named = new Set(
+        (await db.select({ name: submissionFiles.storageName }).from(submissionFiles)).map(
+          (r) => r.name,
+        ),
+      );
+      let removed = 0;
+      let kept = 0;
+      for (const entry of entries) {
+        // Only files of this module's making, by their exact names: anything else in the
+        // directory is somebody else's and is never touched. Never a directory or a link.
+        const ours = STORED.test(entry.name) || UNFINISHED.test(entry.name);
+        if (!ours || !entry.isFile()) continue;
+        if (named.has(entry.name)) {
+          kept += 1;
+          continue;
+        }
+        const path = at(entry.name);
+        const info = await lstat(path).catch(() => null);
+        if (!info?.isFile()) continue;
+        if (now.getTime() - info.mtimeMs <= delay) {
+          kept += 1;
+          continue;
+        }
+        await unlink(path).then(
+          () => {
+            removed += 1;
+          },
+          () => {},
+        );
+      }
+      return { removed, kept };
+    },
+  };
+  return store;
+}

@@ -54,6 +54,7 @@ import {
 import { addressFacts } from "../services/addressCheck";
 import { everHadReviewer } from "../services/assignments";
 import { dropEntry, giveEntries } from "../services/entries";
+import { letGoFiles, letGoFilesOf } from "../services/files";
 import {
   mailContext,
   mailRoleName,
@@ -196,6 +197,7 @@ export const submissionRoutes = new Hono<AppEnv>()
     const viewer = writer(c);
     const input = UpdateSubmissionInput.parse(await json(c));
     const id = c.req.param("id");
+    const { files: store } = c.get("deps");
     await mutateSubmission(
       c.get("deps"),
       viewer,
@@ -244,6 +246,28 @@ export const submissionRoutes = new Hono<AppEnv>()
             if (Object.keys(next.fields).length !== Object.keys(before.fields).length)
               changed.push("fields");
           }
+          // A files field's answer is the proposal's files, and never a value sent here
+          // (spec 05, §1.5): files are added and removed one by one, by their own routes.
+          const asFiles = type.fields.filter((f) => f.kind === "files").map((f) => f.key);
+          const sent = Object.keys(input.fields ?? {}).filter((k) => asFiles.includes(k));
+          if (sent.length) {
+            unprocessable(sent.sort().map((k) => ({ path: `fields.${k}`, code: "wrong_kind" })));
+          }
+          // And a draft that changes format keeps only the files its new format asks for,
+          // under the same keys: the others go, as its other answers do.
+          if (next.typeKey !== before.typeKey) {
+            const gone = (before.files ?? []).filter((f) => !asFiles.includes(f.fieldKey));
+            if (gone.length) {
+              await letGoFiles(
+                tx,
+                store,
+                gone.map((f) => f.id),
+                now,
+              );
+              next.files = (before.files ?? []).filter((f) => asFiles.includes(f.fieldKey));
+              changed.push("files");
+            }
+          }
         }
         const sizes = sizeIssues(conference.config, next);
         if (sizes.length) unprocessable(sizes);
@@ -284,12 +308,13 @@ export const submissionRoutes = new Hono<AppEnv>()
     const { version } = VersionInput.parse(await json(c));
     const id = c.req.param("id");
     const origin = new URL(c.get("deps").env.APP_ORIGIN).origin;
+    const { files: store } = c.get("deps");
     await mutateSubmission(
       c.get("deps"),
       viewer,
       id,
       "delete_draft",
-      async ({ tx, rec, conference, mail }) => {
+      async ({ tx, rec, conference, mail, now }) => {
         requireVersion(rec, version);
         for (const contrib of rec.contributions.filter((x) => x.status === "invited")) {
           const p = rec.people.get(contrib.personId);
@@ -306,6 +331,8 @@ export const submissionRoutes = new Hono<AppEnv>()
               ),
             );
         }
+        // Its files' rows go with it; the files leave the disk a day later (spec 05, §1.5).
+        await letGoFilesOf(tx, store, [id], now);
         await tx.delete(submissions).where(eq(submissions.id, id));
         await audit(tx, viewer, {
           action: "submission.deleted",

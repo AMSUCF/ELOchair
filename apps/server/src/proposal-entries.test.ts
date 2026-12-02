@@ -1557,7 +1557,9 @@ describe("moving over: the migration", () => {
     };
     const first = journal.entries.findIndex((e) => e.tag === "0013_contribution_entries");
     expect(first).toBeGreaterThan(0);
-    expect(journal.entries.slice(first).map((e) => e.tag)).toEqual([
+    // The two migrations of the entries; what follows them (the files of a later step) is
+    // run with them below, and is no part of moving over.
+    expect(journal.entries.slice(first, first + 2).map((e) => e.tag)).toEqual([
       "0013_contribution_entries",
       "0014_entries_moved_over",
     ]);

@@ -1,0 +1,1866 @@
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { findLeaks } from "@elochair/policy/testing";
+import { type ConferenceConfigInput, FILES, MEGABYTE } from "@elochair/schema";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { and, eq, like } from "drizzle-orm";
+import type { Hono } from "hono";
+import sharp from "sharp";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { runCli } from "./cli";
+import type { AppEnv } from "./context";
+import { assignments, auditLog, conferences, submissionFiles, submissions } from "./db/schema";
+import { fixtureCall } from "./fixtures";
+import { Budget, RateLimiter } from "./ratelimit";
+import { createApiToken, grantRole, saveConference } from "./repo";
+import { type FileStore, FilesDirError, isStoredName, openFileStore } from "./services/fileStore";
+import { readUpload, UploadDesk } from "./services/files";
+import { cleanImage, ImageRefused, isAnimatedPng, sniffKind } from "./services/images";
+import { resetTestData } from "./services/testPeople";
+import {
+  animatedPng,
+  animatedWebp,
+  HIDDEN,
+  jpegStarts,
+  jpegWithHiddenDetails,
+  otherKind,
+  plainPicture,
+  pngClaiming,
+  pngWithText,
+  scriptedSvg,
+  scriptTail,
+} from "./test-images";
+import { call, makeTestApp, ORIGIN, personId, signIn, type TestApp } from "./testkit";
+
+/*
+ * Files on a form (spec 05, §1.5, step 3): what happens to a picture on arrival, who may add,
+ * remove and read one by each route, what is kept and where, and when a file leaves the disk.
+ * Each rule of the spec has a test here that fails without it.
+ *
+ * The conference is the made-up call with two formats of its own, which no real conference
+ * has: a work reviewed anonymized ("blind_work") and one whose reviewers are shown names
+ * ("shown_work"). Each asks for pictures twice: "images", which says nothing about anonymity
+ * and so is identifying, and "diagram", required, which the chairs said may be shown.
+ *
+ * Every picture is made by code (test-images.ts): a few pixels, and never a photograph.
+ */
+
+const NOW = new Date("2027-02-01T12:00:00Z");
+const DAY = 24 * 60 * 60 * 1000;
+const K = "files-call";
+const AGREEMENTS = fixtureCall.agreements?.map((a) => ({ key: a.key, version: a.version })) ?? [];
+
+function theCall(slug: string): ConferenceConfigInput {
+  const config = structuredClone(fixtureCall);
+  config.slug = slug;
+  const asksForFiles = (key: string, reviewPool: string) => ({
+    key,
+    name: { en: `A work (${key})` },
+    description: { en: "A made-up format whose form asks for pictures." },
+    reviewPool,
+    abstract: { label: { en: "Description" }, maxWords: 300 },
+    team: { min: 1, max: 4 },
+    countsTowardPresenterCap: false,
+    fields: [
+      { key: "notes", label: { en: "Notes" }, kind: "longtext" as const },
+      { key: "images", label: { en: "Pictures of the work" }, kind: "files" as const, maxFiles: 3 },
+      {
+        key: "diagram",
+        label: { en: "A diagram of the space" },
+        kind: "files" as const,
+        required: true,
+        identifying: false,
+        accept: ["png" as const, "jpeg" as const],
+        maxFiles: 1,
+        maxMegabytes: 1,
+      },
+    ],
+  });
+  config.submissionTypes = [
+    ...config.submissionTypes,
+    asksForFiles("blind_work", "scientific"),
+    asksForFiles("shown_work", "artistic"),
+  ];
+  return config;
+}
+
+let t: TestApp;
+let store: FileStore;
+let dir: string;
+let conferenceId: string;
+type Who = "owner" | "co" | "invitee" | "stranger" | "chair" | "reviewer" | "other";
+const WHO: Who[] = ["owner", "co", "invitee", "stranger", "chair", "reviewer", "other"];
+const cookies = {} as Record<Who, string>;
+const ids = {} as Record<Who, string>;
+const address = (who: string) => `pf-${who}@example.org`;
+
+type FileView = {
+  id: string;
+  fieldKey: string;
+  kind: string;
+  bytes: number;
+  width: number;
+  height: number;
+  description: string;
+};
+type Sub = {
+  id: string;
+  version: number;
+  view: string;
+  status: string;
+  files?: FileView[];
+  fileCounts?: Record<string, number>;
+};
+
+type Asker = { cookie?: string; token?: string; internal?: boolean };
+type UploadOpts = {
+  /** What the picture shows. `null` sends no description at all. */
+  description?: string | null;
+  /** The header's value as it is sent, where a test writes it itself. */
+  rawDescription?: string;
+  version?: number | string;
+  query?: string;
+  contentType?: string | null;
+  origin?: string | null;
+  headers?: Record<string, string>;
+};
+
+/** Send a file as the page does: the bytes as the body, the description in a header. */
+async function upload(
+  who: Asker,
+  s: { id: string; version: number },
+  field: string,
+  body: Uint8Array | ReadableStream<Uint8Array>,
+  opts: UploadOpts = {},
+) {
+  const headers: Record<string, string> = { ...opts.headers };
+  if (opts.origin !== null) headers.origin = opts.origin ?? ORIGIN;
+  if (who.cookie) headers.cookie = who.cookie;
+  if (who.token) headers.authorization = `Bearer ${who.token}`;
+  if (opts.contentType !== null) {
+    headers["content-type"] = opts.contentType ?? "application/octet-stream";
+  }
+  if (opts.rawDescription !== undefined) headers["x-file-description"] = opts.rawDescription;
+  else if (opts.description !== null) {
+    headers["x-file-description"] = encodeURIComponent(opts.description ?? "A made-up picture");
+  }
+  const query = opts.query ?? `version=${opts.version ?? s.version}`;
+  const request = new Request(
+    `http://local/api/submissions/${s.id}/fields/${field}/files?${query}`,
+    { method: "POST", headers, body: body as never, duplex: "half" } as RequestInit,
+  );
+  const res = await (who.internal ? t.internal : t.public).request(request);
+  const text = await res.text();
+  let json: unknown = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    json = text;
+  }
+  // biome-ignore lint/suspicious/noExplicitAny: tests assert on loosely typed JSON responses
+  return { status: res.status, json: json as any, headers: res.headers };
+}
+
+/** Ask for a file as a page's picture does, and take what comes back as it is. */
+async function fetchFile(
+  who: Asker,
+  submissionId: string,
+  fileId: string,
+  opts: { headers?: Record<string, string>; method?: string } = {},
+) {
+  const headers: Record<string, string> = { ...opts.headers };
+  if (who.cookie) headers.cookie = who.cookie;
+  if (who.token) headers.authorization = `Bearer ${who.token}`;
+  const res = await (who.internal ? t.internal : t.public).request(
+    `/api/submissions/${submissionId}/files/${fileId}`,
+    { method: opts.method ?? "GET", headers },
+  );
+  return {
+    status: res.status,
+    headers: res.headers,
+    bytes: Buffer.from(await res.arrayBuffer()),
+  };
+}
+
+const get = (who: Asker, id: string) =>
+  call(who.internal ? t.internal : t.public, "GET", `/api/submissions/${id}`, who);
+const read = async (cookie: string, id: string) => (await get({ cookie }, id)).json as Sub;
+
+async function draft(cookie: string, typeKey = "blind_work"): Promise<Sub> {
+  const res = await call(t.public, "POST", `/api/conferences/${K}/submissions`, {
+    cookie,
+    body: { typeKey, language: "en", participationMode: "in_person" },
+  });
+  expect(res.status, JSON.stringify(res.json)).toBe(201);
+  return res.json;
+}
+async function filled(cookie: string, s: Sub): Promise<Sub> {
+  const res = await call(t.public, "PATCH", `/api/submissions/${s.id}`, {
+    cookie,
+    body: { version: s.version, title: "A work with pictures", abstract: "A work, described." },
+  });
+  expect(res.status, JSON.stringify(res.json)).toBe(200);
+  return res.json;
+}
+async function submit(cookie: string, s: Sub): Promise<Sub> {
+  const res = await call(t.public, "POST", `/api/submissions/${s.id}/submit`, {
+    cookie,
+    body: { version: s.version, acceptedAgreements: AGREEMENTS },
+  });
+  expect(res.status, JSON.stringify(res.json)).toBe(200);
+  return res.json.submission;
+}
+/** Add a picture as the owner, and say it went through. */
+async function add(
+  s: Sub,
+  field: string,
+  bytes: Uint8Array,
+  description = "A made-up picture",
+  cookie = cookies.owner,
+): Promise<Sub> {
+  const res = await upload({ cookie }, s, field, bytes, { description });
+  expect(res.status, JSON.stringify(res.json)).toBe(201);
+  return res.json;
+}
+const remove = (who: Asker, s: { id: string; version: number }, fileId: string) =>
+  call(t.public, "DELETE", `/api/submissions/${s.id}/files/${fileId}`, {
+    ...who,
+    body: { version: s.version },
+  });
+
+const png = (colour = "#224466", size = { width: 12, height: 8 }) =>
+  plainPicture("png", size, colour);
+const jpeg = (colour = "#884422", size = { width: 12, height: 8 }) =>
+  plainPicture("jpeg", size, colour);
+const webp = (colour = "#448822", size = { width: 12, height: 8 }) =>
+  plainPicture("webp", size, colour);
+
+const rowsOf = (submissionId: string) =>
+  t.db.select().from(submissionFiles).where(eq(submissionFiles.submissionId, submissionId));
+const onDisk = () => readdirSync(dir).sort();
+const setPhase = (phase: string) =>
+  t.db.update(conferences).set({ phase }).where(eq(conferences.id, conferenceId));
+const auditOf = (submissionId: string, action: string) =>
+  t.db
+    .select()
+    .from(auditLog)
+    .where(and(eq(auditLog.targetId, submissionId), like(auditLog.action, action)));
+/** Limits that never bind: each test that is about a limit puts its own in place. */
+function openLimits() {
+  t.deps.limits.linkPerIp = new RateLimiter(100_000, 60_000);
+  t.deps.limits.writesPerPerson = new RateLimiter(100_000, 60_000);
+  t.deps.limits.uploadsPerPerson = new RateLimiter(100_000, 60_000);
+  t.deps.limits.uploadsPerProposal = new RateLimiter(100_000, 60_000);
+  t.deps.limits.uploadBytesPerPerson = new Budget(1e12, 60_000);
+  t.deps.limits.uploadBytesPerProposal = new Budget(1e12, 60_000);
+  t.deps.uploads = new UploadDesk(2, 100, 100);
+}
+
+/**
+ * A submitted proposal with a diagram and two pictures, a confirmed co-author and someone
+ * still invited, assigned to the reviewer: what the tests of reading are about.
+ */
+async function reviewed(
+  typeKey: string,
+): Promise<{ s: Sub; images: FileView[]; diagram: FileView }> {
+  let s = await filled(cookies.owner, await draft(cookies.owner, typeKey));
+  for (const who of ["co", "invitee"] as const) {
+    const res = await call(t.public, "POST", `/api/submissions/${s.id}/contributors`, {
+      cookie: cookies.owner,
+      body: { version: s.version, email: address(who), role: "coauthor", lang: "en", name: who },
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(201);
+    s = res.json;
+  }
+  const confirmed = await call(t.public, "POST", `/api/me/invitations/${s.id}/answer`, {
+    cookie: cookies.co,
+    body: { answer: "confirm", acceptedAgreements: AGREEMENTS },
+  });
+  expect(confirmed.status, JSON.stringify(confirmed.json)).toBe(200);
+  s = await read(cookies.owner, s.id);
+  s = await add(s, "diagram", await png(), `DIAGRAM-SAYS-${typeKey}`);
+  s = await add(s, "images", await jpeg(), `IMAGE-ONE-SAYS-${typeKey}`);
+  s = await add(s, "images", await webp(), `IMAGE-TWO-SAYS-${typeKey}`);
+  s = await submit(cookies.owner, s);
+  await t.db
+    .insert(assignments)
+    .values({ conferenceId, reviewerId: ids.reviewer, submissionId: s.id });
+  const files = s.files ?? [];
+  const diagram = files.find((f) => f.fieldKey === "diagram");
+  if (!diagram) throw new Error("no diagram");
+  return { s, images: files.filter((f) => f.fieldKey === "images"), diagram };
+}
+
+/** A real MCP client whose HTTP requests go straight into the in-process app. */
+async function connect(app: Hono<AppEnv>, token: string): Promise<Client> {
+  const client = new Client({ name: "test", version: "1.0.0" });
+  const transport = new StreamableHTTPClientTransport(new URL("http://local/api/mcp"), {
+    requestInit: { headers: { authorization: `Bearer ${token}` } },
+    fetch: async (input, init) => app.request(String(input), init as RequestInit),
+  });
+  await client.connect(transport);
+  return client;
+}
+
+beforeAll(async () => {
+  t = await makeTestApp();
+  dir = mkdtempSync(join(tmpdir(), "elochair-files-test-"));
+  store = openFileStore(dir, { minFreeMegabytes: 0 }).store;
+  t.deps.files = store;
+  openLimits();
+  t.setNow(NOW);
+  conferenceId = (await saveConference(t.db, theCall(K), "cfp_open")).id;
+  for (const who of WHO) {
+    cookies[who] = await signIn(t, address(who));
+    ids[who] = await personId(t, address(who));
+    const saved = await call(t.public, "PUT", "/api/me/profile", {
+      cookie: cookies[who],
+      body: {
+        displayName: `Person ${who}`,
+        affiliation: null,
+        country: null,
+        languages: ["en"],
+        pronouns: null,
+        orcid: null,
+        bios: {},
+      },
+    });
+    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+  }
+  await grantRole(t.db, { conferenceId, personId: ids.chair, role: "chair" });
+  await grantRole(t.db, {
+    conferenceId,
+    personId: ids.reviewer,
+    role: "reviewer",
+    scope: ["scientific", "artistic"],
+  });
+}, 120_000);
+
+afterAll(async () => {
+  await t.close();
+});
+
+describe("a picture on arrival", () => {
+  it("a JPEG, a PNG and a WebP are taken, each as the kind it is found to be, with its size in pixels and a name of the app's own", async () => {
+    let s = await draft(cookies.owner);
+    const before = onDisk();
+    s = await add(s, "images", await jpeg("#aa0000", { width: 20, height: 10 }), "A red picture");
+    s = await add(s, "images", await webp("#00aa00", { width: 9, height: 18 }), "A green picture");
+    s = await add(s, "diagram", await png("#0000aa", { width: 30, height: 30 }), "A blue plan");
+    // In the order they were added, each with what it was said to show.
+    expect(s.files?.map((f) => [f.fieldKey, f.kind, f.width, f.height, f.description])).toEqual([
+      ["images", "jpeg", 20, 10, "A red picture"],
+      ["images", "webp", 9, 18, "A green picture"],
+      ["diagram", "png", 30, 30, "A blue plan"],
+    ]);
+    const rows = await rowsOf(s.id);
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      // Thirty-two random hexadecimal digits and the ending of the kind that was found.
+      expect(isStoredName(row.storageName)).toBe(true);
+      expect(row.storageName.endsWith(row.kind === "jpeg" ? ".jpg" : `.${row.kind}`)).toBe(true);
+      expect(row.addedByPersonId).toBe(ids.owner);
+      expect(row.addedAt.toISOString()).toBe(NOW.toISOString());
+      // The file is on the disk, complete, and is what the row says it is.
+      const stored = readFileSync(join(dir, row.storageName));
+      expect(stored.byteLength).toBe(row.bytes);
+      expect(sniffKind(stored)).toBe(row.kind);
+      const meta = await sharp(stored).metadata();
+      expect([meta.format, meta.width, meta.height]).toEqual([row.kind, row.width, row.height]);
+      // Readable by the backup service, which is another user; written by nobody else.
+      expect(statSync(join(dir, row.storageName)).mode & 0o777).toBe(0o644);
+    }
+    // Three files more in the directory, and nothing else: no temporary file is left.
+    expect(
+      onDisk()
+        .filter((n) => !before.includes(n))
+        .sort(),
+    ).toEqual(rows.map((r) => r.storageName).sort());
+    // The names are told to nobody: not in the proposal, not in the audit log.
+    const names = rows.map((r) => r.storageName.slice(0, 32));
+    expect(findLeaks(s, names)).toEqual([]);
+    expect(findLeaks(await auditOf(s.id, "file.%"), names)).toEqual([]);
+  });
+
+  it("what a file is, is found by reading it: what the upload says it is decides nothing, and neither does any name sent with it", async () => {
+    const s = await draft(cookies.owner);
+    // Text under a picture's name and type: refused, in the words for what is no picture.
+    const text = Buffer.from("This is no picture at all, whatever it is called.\n".repeat(20));
+    const lying = await upload({ cookie: cookies.owner }, s, "images", text, {
+      headers: {
+        "content-disposition": 'attachment; filename="holiday.jpg"',
+        "x-file-name": "holiday.jpg",
+        "x-content-type": "image/jpeg",
+      },
+    });
+    expect([lying.status, lying.json.error]).toEqual([422, "not_an_image"]);
+    // The request's own type is never a picture's: a true PNG sent as one is not read at all.
+    for (const contentType of ["image/png", "image/jpeg", "multipart/form-data", "text/plain"]) {
+      const res = await upload({ cookie: cookies.owner }, s, "images", await png(), {
+        contentType,
+      });
+      expect([contentType, res.status, res.json.error]).toEqual([
+        contentType,
+        415,
+        "octet_stream_required",
+      ]);
+    }
+    const none = await upload({ cookie: cookies.owner }, s, "images", await png(), {
+      contentType: null,
+    });
+    expect([none.status, none.json.error]).toEqual([415, "octet_stream_required"]);
+    // And a PNG is a PNG whatever it was sent with: taken, and stored as what it is.
+    const honest = await upload({ cookie: cookies.owner }, s, "images", await png(), {
+      headers: { "x-file-name": "really-a.webp", "x-content-type": "image/webp" },
+    });
+    expect(honest.status, JSON.stringify(honest.json)).toBe(201);
+    expect(honest.json.files.map((f: FileView) => f.kind)).toEqual(["png"]);
+    expect(await rowsOf(s.id)).toHaveLength(1);
+  });
+
+  it("a name with path separators and control characters goes nowhere: no part of any name a person sends is a path, a row or a header", async () => {
+    const s = await draft(cookies.owner);
+    const outside = readdirSync(join(dir, ".."));
+    const hostile = "../../../../tmp/evil\u0001\u007f/..\\..\\passwd.png";
+    // In the address, a name is refused with every other thing the address does not take.
+    const named = await upload({ cookie: cookies.owner }, s, "images", await png(), {
+      query: `version=${s.version}&name=${encodeURIComponent(hostile)}`,
+    });
+    expect(named.status).toBe(400);
+    const asPath = await upload({ cookie: cookies.owner }, s, "images", await png(), {
+      query: `version=${s.version}&filename=${encodeURIComponent("../../x.png")}`,
+    });
+    expect(asPath.status).toBe(400);
+    // In headers, where a browser or a script might put one, it is not read.
+    const res = await upload({ cookie: cookies.owner }, s, "images", await png(), {
+      description: "A plan",
+      headers: {
+        "content-disposition": `attachment; filename="${hostile}"`,
+        "x-file-name": hostile,
+        "x-filename": "..%2F..%2F..%2Fetc%2Fpasswd",
+      },
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(201);
+    const [row] = await rowsOf(s.id);
+    expect(isStoredName(row?.storageName ?? "")).toBe(true);
+    // Nothing was written beside the directory, and nothing in it but that one file's name.
+    expect(readdirSync(join(dir, ".."))).toEqual(outside);
+    expect(onDisk().every((name) => isStoredName(name))).toBe(true);
+    for (const trace of ["evil", "passwd", "..", "tmp/"]) {
+      expect(JSON.stringify(row)).not.toContain(trace);
+      expect(JSON.stringify(res.json.files)).not.toContain(trace);
+      expect(JSON.stringify(await auditOf(s.id, "file.%"))).not.toContain(trace);
+    }
+    // Handed out again, it is offered under a name the app makes from the row's own id.
+    const file = res.json.files[0] as FileView;
+    const sent = await fetchFile({ cookie: cookies.owner }, s.id, file.id);
+    expect(sent.headers.get("content-disposition")).toBe(
+      `attachment; filename="picture-${file.id.slice(0, 8)}.png"`,
+    );
+    // The field in the address is a key of the format and nothing else.
+    for (const field of ["..%2F..%2Fetc", "images%2F..", "Images", "images%00"]) {
+      const odd = await upload({ cookie: cookies.owner }, res.json, field, await png());
+      expect([field, odd.status]).toEqual([field, 404]);
+    }
+  });
+
+  it("what a camera hides in a picture is gone from what is stored: the maker, the place, the thumbnail, XMP, IPTC and the comment; and the picture is upright", async () => {
+    const hidden = await jpegWithHiddenDetails({ width: 8, height: 4 }, 6);
+    // What goes in really holds all of it, as the image library itself reads it.
+    const said = await sharp(hidden).metadata();
+    expect([said.width, said.height, said.orientation]).toEqual([8, 4, 6]);
+    expect(said.exif && said.xmp && said.iptc).toBeTruthy();
+    for (const marker of [HIDDEN.maker, HIDDEN.xmp, HIDDEN.iptc, HIDDEN.comment]) {
+      expect(hidden.includes(marker)).toBe(true);
+    }
+    expect(jpegStarts(hidden)).toBe(2);
+
+    const s = await add(await draft(cookies.owner), "images", hidden, "A picture from a phone");
+    const [row] = await rowsOf(s.id);
+    const stored = readFileSync(join(dir, row?.storageName ?? ""));
+    for (const marker of [HIDDEN.maker, HIDDEN.xmp, HIDDEN.iptc, HIDDEN.comment]) {
+      expect(stored.includes(marker), marker).toBe(false);
+    }
+    // No EXIF, XMP or IPTC block at all, no colour profile, and no second picture inside it.
+    for (const block of ["Exif\0\0", "http://ns.adobe.com/xap", "Photoshop 3.0", "ICC_PROFILE"]) {
+      expect(stored.includes(block), block).toBe(false);
+    }
+    expect(jpegStarts(stored)).toBe(1);
+    const kept = await sharp(stored).metadata();
+    expect([kept.exif, kept.xmp, kept.iptc, kept.icc, kept.orientation]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    // Turned as the orientation said before that was dropped: 8 by 4 on its side is 4 by 8.
+    expect([kept.width, kept.height, row?.width, row?.height]).toEqual([4, 8, 4, 8]);
+    // What is sent to a reader is that stored picture, byte for byte.
+    const file = s.files?.[0] as FileView;
+    const sent = await fetchFile({ cookie: cookies.owner }, s.id, file.id);
+    expect(sent.bytes.equals(stored)).toBe(true);
+  });
+
+  it("text hidden in a PNG, and whatever follows the end of a picture, are not in what is stored", async () => {
+    let s = await draft(cookies.owner);
+    // An editor's note inside the PNG, and a page of script after its end: a polyglot.
+    const noted = Buffer.concat([await pngWithText("HIDDEN-PNG-NOTE"), scriptTail("PNGTAIL")]);
+    expect(noted.includes("HIDDEN-PNG-NOTE") && noted.includes("<script>")).toBe(true);
+    s = await add(s, "images", noted, "A PNG with a note in it");
+    const tailed = Buffer.concat([await jpeg(), scriptTail("JPEGTAIL")]);
+    s = await add(s, "images", tailed, "A JPEG with a page after it");
+    const tailedWebp = Buffer.concat([await webp(), scriptTail("WEBPTAIL")]);
+    s = await add(s, "images", tailedWebp, "A WebP with a page after it");
+    for (const row of await rowsOf(s.id)) {
+      const stored = readFileSync(join(dir, row.storageName));
+      for (const trace of ["HIDDEN-PNG-NOTE", "TAIL", "<script", "<html", "onerror", "tEXt"]) {
+        expect(stored.includes(trace), `${row.kind}: ${trace}`).toBe(false);
+      }
+      expect(sniffKind(stored)).toBe(row.kind);
+    }
+  });
+
+  it("a file that is no JPEG, PNG or WebP is refused whatever it is: SVG, GIF, TIFF, AVIF, HEIC, PDF, a page, nothing at all", async () => {
+    const s = await draft(cookies.owner);
+    const before = onDisk();
+    const heic = Buffer.concat([
+      Buffer.from([0, 0, 0, 0x18]),
+      Buffer.from("ftypheic\0\0\0\0mif1heic", "latin1"),
+      Buffer.alloc(64),
+    ]);
+    const refused: [string, Uint8Array][] = [
+      ["an SVG with a script", scriptedSvg("SVGRUNS")],
+      ["a GIF", await otherKind("gif")],
+      ["a GIF that is also a script", Buffer.from("GIF89a/*\u0001\u0001*/=1;alert('GIFJS');")],
+      ["a TIFF", await otherKind("tiff")],
+      ["an AVIF", await otherKind("avif")],
+      ["an HEIC by its first bytes", heic],
+      ["a PDF", Buffer.from("%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n")],
+      ["a page", Buffer.from("<!doctype html><script>alert(1)</script>")],
+      ["a BMP", Buffer.concat([Buffer.from("BM"), Buffer.alloc(60)])],
+      ["one byte", Buffer.from([0xff])],
+      ["a JPEG's first three bytes and nothing else", Buffer.from([0xff, 0xd8, 0xff])],
+      ["a PNG's first eight bytes and nothing else", (await png()).subarray(0, 8)],
+      ["a WebP header around nothing", Buffer.from("RIFF\u0010\0\0\0WEBPVP8 ", "latin1")],
+    ];
+    for (const [what, bytes] of refused) {
+      const res = await upload({ cookie: cookies.owner }, s, "images", bytes);
+      expect([what, res.status, res.json.error]).toEqual([what, 422, "not_an_image"]);
+    }
+    const empty = await upload({ cookie: cookies.owner }, s, "images", new Uint8Array(0));
+    expect([empty.status, empty.json.error]).toEqual([400, "empty_file"]);
+    // Nothing of any of them is kept: no row, no file, and the proposal is as it was.
+    expect(await rowsOf(s.id)).toEqual([]);
+    expect(onDisk()).toEqual(before);
+    expect((await read(cookies.owner, s.id)).version).toBe(s.version);
+  });
+
+  it("a picture that is cut short is refused, wherever it is cut", async () => {
+    const s = await draft(cookies.owner);
+    const before = onDisk();
+    const noise = Buffer.alloc(300 * 200 * 3);
+    for (let i = 0; i < noise.length; i++) noise[i] = (i * 7919) % 251;
+    const raw = { raw: { width: 300, height: 200, channels: 3 as const } };
+    const whole = {
+      jpeg: await sharp(noise, raw).jpeg().toBuffer(),
+      png: await sharp(noise, raw).png().toBuffer(),
+      webp: await sharp(noise, raw).webp().toBuffer(),
+    };
+    for (const [kind, bytes] of Object.entries(whole)) {
+      for (const part of [0.1, 0.5, 0.9]) {
+        const cut = bytes.subarray(0, Math.floor(bytes.length * part));
+        const res = await upload({ cookie: cookies.owner }, s, "images", cut);
+        expect([kind, part, res.status, res.json.error]).toEqual([kind, part, 422, "not_an_image"]);
+      }
+    }
+    expect(await rowsOf(s.id)).toEqual([]);
+    expect(onDisk()).toEqual(before);
+  });
+
+  it("a small file that claims an enormous size is refused before a pixel of it is decoded; a large picture that is within the limit is made smaller", async () => {
+    let s = await draft(cookies.owner);
+    // Seventy bytes that say 30,000 by 30,000 pixels.
+    const claim = pngClaiming(30_000, 30_000);
+    expect(claim.byteLength).toBeLessThan(200);
+    const started = Date.now();
+    const bomb = await upload({ cookie: cookies.owner }, s, "images", claim);
+    expect([bomb.status, bomb.json.error]).toEqual([422, "too_many_pixels"]);
+    expect(bomb.json.maxPixels).toBe(FILES.maxPixels);
+    expect(Date.now() - started).toBeLessThan(2000);
+    // One pixel over the limit, by its header alone.
+    const over = await upload(
+      { cookie: cookies.owner },
+      s,
+      "images",
+      pngClaiming(FILES.maxPixels / 1000 + 1, 1000),
+    );
+    expect([over.status, over.json.error]).toEqual([422, "too_many_pixels"]);
+    // A true picture of 48 million pixels, of one colour, which is a small file.
+    const flat = (width: number, height: number) =>
+      sharp({ create: { width, height, channels: 3, background: "#335577" } })
+        .png({ compressionLevel: 9 })
+        .toBuffer();
+    const large = await flat(8000, 6000);
+    expect(large.byteLength).toBeLessThan(MEGABYTE);
+    const tooMany = await upload({ cookie: cookies.owner }, s, "images", large);
+    expect([tooMany.status, tooMany.json.error]).toEqual([422, "too_many_pixels"]);
+    expect(await rowsOf(s.id)).toEqual([]);
+    // Twenty-four million pixels are within it: taken, and stored no larger than the app keeps.
+    s = await add(s, "images", await flat(6000, 4000), "A large flat picture");
+    const [file] = s.files ?? [];
+    expect([file?.width, file?.height]).toEqual([
+      FILES.maxEdge,
+      Math.round((FILES.maxEdge * 2) / 3),
+    ]);
+    // A small picture is not made larger.
+    s = await add(s, "images", await png("#123456", { width: 3, height: 5 }), "A tiny picture");
+    expect([s.files?.[1]?.width, s.files?.[1]?.height]).toEqual([3, 5]);
+  }, 60_000);
+
+  it("an animated picture is refused, in its own words", async () => {
+    const s = await draft(cookies.owner);
+    for (const [what, bytes] of [
+      ["an animated WebP", await animatedWebp()],
+      ["an animated PNG", await animatedPng()],
+    ] as const) {
+      const res = await upload({ cookie: cookies.owner }, s, "images", bytes);
+      expect([what, res.status, res.json.error]).toEqual([what, 422, "animated"]);
+    }
+    expect(isAnimatedPng(await animatedPng())).toBe(true);
+    expect(isAnimatedPng(await png())).toBe(false);
+    expect(await rowsOf(s.id)).toEqual([]);
+  });
+
+  it("a field takes the kinds it names and no other", async () => {
+    let s = await draft(cookies.owner);
+    // The diagram takes a PNG or a JPEG.
+    const res = await upload({ cookie: cookies.owner }, s, "diagram", await webp());
+    expect([res.status, res.json.error, res.json.accept]).toEqual([
+      422,
+      "kind_not_accepted",
+      ["png", "jpeg"],
+    ]);
+    s = await add(s, "diagram", await jpeg(), "A plan");
+    expect(s.files?.map((f) => f.kind)).toEqual(["jpeg"]);
+  });
+
+  it("the library reads the three kinds and nothing else, also when it is asked directly", async () => {
+    // Behind the first bytes: every other loader the library has is switched off for the
+    // whole process, so a file that got past the first check would still not be read.
+    for (const kind of ["gif", "tiff", "avif"] as const) {
+      await expect(sharp(await otherKind(kind)).metadata()).rejects.toThrow(/unsupported/i);
+    }
+    await expect(sharp(scriptedSvg("X")).metadata()).rejects.toThrow(/unsupported/i);
+    await expect(cleanImage(scriptedSvg("X"), ["jpeg", "png", "webp"])).rejects.toEqual(
+      new ImageRefused("not_an_image"),
+    );
+    // And a file whose first bytes say one kind and whose content is another is refused.
+    const mixed = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), await png()]);
+    await expect(cleanImage(mixed, ["jpeg", "png", "webp"])).rejects.toBeInstanceOf(ImageRefused);
+  });
+});
+
+describe("how much of an upload is read", () => {
+  /** A body that never ends, in pieces of 64 KB, which counts what was taken from it. */
+  function endless() {
+    const state = { pulled: 0, cancelled: false };
+    const piece = new Uint8Array(64 * 1024).fill(0x41);
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          state.pulled += piece.byteLength;
+          controller.enqueue(piece);
+        },
+        cancel() {
+          state.cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    return { stream, state };
+  }
+
+  it("a body that never ends is read up to the field's limit and no further", async () => {
+    const s = await draft(cookies.owner);
+    // The diagram takes one megabyte.
+    const { stream, state } = endless();
+    const res = await upload({ cookie: cookies.owner }, s, "diagram", stream);
+    expect([res.status, res.json.error, res.json.maxMegabytes]).toEqual([413, "too_large", 1]);
+    expect(state.cancelled).toBe(true);
+    // The megabyte, and the piece that went over it: never the megabytes that followed.
+    expect(state.pulled).toBeGreaterThan(MEGABYTE);
+    expect(state.pulled).toBeLessThanOrEqual(MEGABYTE + 3 * 64 * 1024);
+    expect(await rowsOf(s.id)).toEqual([]);
+  });
+
+  it("a length that is stated is not believed: over the limit it is refused unread, and under it the bytes are counted all the same", async () => {
+    const s = await draft(cookies.owner);
+    // It says twenty megabytes: refused before any of it is taken.
+    const honest = endless();
+    const big = await upload({ cookie: cookies.owner }, s, "diagram", honest.stream, {
+      headers: { "content-length": String(20 * MEGABYTE) },
+    });
+    expect([big.status, big.json.error]).toEqual([413, "too_large"]);
+    expect(honest.state.pulled).toBe(0);
+    // It says a hundred bytes, and goes on for ever: counted, and stopped at the limit.
+    const lying = endless();
+    const res = await upload({ cookie: cookies.owner }, s, "diagram", lying.stream, {
+      headers: { "content-length": "100" },
+    });
+    expect([res.status, res.json.error]).toEqual([413, "too_large"]);
+    expect(lying.state.pulled).toBeLessThanOrEqual(MEGABYTE + 3 * 64 * 1024);
+    // "images" takes the app's own ceiling, and no more than that.
+    const most = endless();
+    const atCeiling = await upload({ cookie: cookies.owner }, s, "images", most.stream);
+    expect([atCeiling.status, atCeiling.json.maxMegabytes]).toEqual([413, FILES.maxMegabytes]);
+    expect(most.state.pulled).toBeLessThanOrEqual(FILES.maxMegabytes * MEGABYTE + 3 * 64 * 1024);
+  });
+
+  it("nothing of a body is read for someone who may not add a file, or for a proposal that has moved on", async () => {
+    const s = await draft(cookies.owner);
+    const refusals: [string, Asker, UploadOpts, number][] = [
+      ["nobody signed in", {}, {}, 401],
+      ["a stranger", { cookie: cookies.stranger }, {}, 404],
+      ["another site", { cookie: cookies.owner }, { origin: "https://elsewhere.example" }, 403],
+      ["a picture's type", { cookie: cookies.owner }, { contentType: "image/png" }, 415],
+      ["no description", { cookie: cookies.owner }, { description: null }, 400],
+      ["an older version", { cookie: cookies.owner }, { version: s.version + 5 }, 409],
+    ];
+    for (const [what, who, opts, status] of refusals) {
+      const { stream, state } = endless();
+      const res = await upload(who, s, "images", stream, opts);
+      expect([what, res.status, state.pulled]).toEqual([what, status, 0]);
+    }
+    // A field that is no files field, and one the format does not have.
+    for (const field of ["notes", "nothing_here"]) {
+      const { stream, state } = endless();
+      const res = await upload({ cookie: cookies.owner }, s, field, stream);
+      expect([field, res.status, state.pulled]).toEqual([field, 404, 0]);
+    }
+  });
+
+  it("a body that stops arriving is given up on", async () => {
+    const stalled = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1, 2, 3]));
+      },
+    });
+    const request = new Request("http://local/", {
+      method: "POST",
+      body: stalled,
+      duplex: "half",
+    } as RequestInit);
+    await expect(readUpload(request, MEGABYTE, 50)).rejects.toMatchObject({
+      status: 408,
+      code: "upload_timeout",
+    });
+  });
+});
+
+describe("what an upload says beside the file", () => {
+  it("every picture has a description, which is the uploader's own words in any script", async () => {
+    let s = await draft(cookies.owner);
+    const said = "Plano de la sala: 3 × 4 m, con una mesa. 部屋の図。 Ünïcödé — «ok»";
+    s = await add(s, "images", await png(), said);
+    expect(s.files?.[0]?.description).toBe(said);
+    const refusals: [string, UploadOpts][] = [
+      ["none", { description: null }],
+      ["empty", { description: "" }],
+      ["spaces", { description: "   " }],
+      ["two lines", { description: "A plan\nof a room" }],
+      ["no letter or digit", { description: "???" }],
+      ["too long", { description: "x".repeat(FILES.descriptionChars + 1) }],
+      ["a hidden character", { description: "A plan‮ of a room" }],
+      ["a control character", { description: "A plan\u0007 of a room" }],
+      ["not percent-encoded", { rawDescription: "%E0%A4%A" }],
+      ["bytes that are no text", { rawDescription: "%FF%FE" }],
+    ];
+    for (const [what, opts] of refusals) {
+      const res = await upload({ cookie: cookies.owner }, s, "images", await png(), opts);
+      expect([what, res.status, res.json.error]).toEqual([what, 400, "invalid"]);
+    }
+    expect((await rowsOf(s.id)).map((r) => r.description)).toEqual([said]);
+  });
+
+  it("names the proposal's version, and nothing but the two", async () => {
+    const s = await draft(cookies.owner);
+    for (const query of [
+      "",
+      "version=0",
+      "version=abc",
+      `version=${s.version}&fieldKey=diagram`,
+      `version=${s.version}&submissionId=${s.id}`,
+      `version=${s.version}&description=in-the-address`,
+    ]) {
+      const res = await upload({ cookie: cookies.owner }, s, "images", await png(), { query });
+      expect([query, res.status]).toEqual([query, 400]);
+    }
+    expect(await rowsOf(s.id)).toEqual([]);
+  });
+});
+
+describe("who may add a picture, and when", () => {
+  it("the owner, in person: not a co-author, someone invited, a chair, a reviewer, a stranger, the public or an agent of either tier", async () => {
+    const { s } = await reviewed("shown_work");
+    await setPhase("reviewing");
+    const tokenM = (
+      await createApiToken(t.db, { personId: ids.chair, conferenceId, tier: "M", name: "m" })
+    ).token;
+    const tokenC = (
+      await createApiToken(t.db, { personId: ids.chair, conferenceId, tier: "C", name: "c" })
+    ).token;
+    try {
+      const current = await read(cookies.owner, s.id);
+      const askers: [string, Asker, number, string][] = [
+        ["the public", {}, 401, "unauthenticated"],
+        ["a stranger", { cookie: cookies.stranger }, 404, "not_found"],
+        ["a confirmed co-author", { cookie: cookies.co }, 403, "forbidden"],
+        ["someone invited", { cookie: cookies.invitee }, 403, "forbidden"],
+        ["a chair", { cookie: cookies.chair }, 403, "forbidden"],
+        ["its reviewer", { cookie: cookies.reviewer }, 403, "forbidden"],
+        ["an agent of tier M", { token: tokenM }, 403, "agents_read_only"],
+        ["an agent of tier C", { token: tokenC, internal: true }, 403, "agents_read_only"],
+      ];
+      for (const [what, who, status, error] of askers) {
+        const res = await upload(who, current, "images", await png());
+        expect([what, res.status, res.json.error]).toEqual([what, status, error]);
+        const first = current.files?.[0] as FileView;
+        const gone = await remove(who, current, first.id);
+        expect([what, "remove", gone.status]).toEqual([what, "remove", status]);
+      }
+      expect((await read(cookies.owner, s.id)).version).toBe(current.version);
+    } finally {
+      await setPhase("cfp_open");
+    }
+  });
+
+  it("in the call's window, on the proposal's version, and only while it can still be changed", async () => {
+    let s = await draft(cookies.owner);
+    s = await add(s, "diagram", await png(), "A plan");
+    // On an older version: told so, with the version there is.
+    const stale = await upload(
+      { cookie: cookies.owner },
+      { ...s, version: s.version - 1 },
+      "images",
+      await png(),
+    );
+    expect([stale.status, stale.json]).toEqual([409, { error: "stale", version: s.version }]);
+    const first = s.files?.[0] as FileView;
+    const staleRemove = await remove(
+      { cookie: cookies.owner },
+      { ...s, version: s.version - 1 },
+      first.id,
+    );
+    expect([staleRemove.status, staleRemove.json.error]).toEqual([409, "stale"]);
+    // After the call has closed: the conference has moved on to its review.
+    await setPhase("reviewing");
+    try {
+      const late = await upload({ cookie: cookies.owner }, s, "images", await png());
+      expect([late.status, late.json.error]).toEqual([409, "call_closed"]);
+      const lateRemove = await remove({ cookie: cookies.owner }, s, first.id);
+      expect([lateRemove.status, lateRemove.json.error]).toEqual([409, "call_closed"]);
+    } finally {
+      await setPhase("cfp_open");
+    }
+    // Withdrawn: it is nobody's to change.
+    s = await submit(cookies.owner, await filled(cookies.owner, s));
+    const withdrawn = await call(t.public, "POST", `/api/submissions/${s.id}/withdraw`, {
+      cookie: cookies.owner,
+      body: { version: s.version },
+    });
+    expect(withdrawn.status).toBe(200);
+    const after = await upload({ cookie: cookies.owner }, withdrawn.json, "images", await png());
+    expect([after.status, after.json.error]).toEqual([403, "forbidden"]);
+    const afterRemove = await remove({ cookie: cookies.owner }, withdrawn.json, first.id);
+    expect([afterRemove.status, afterRemove.json.error]).toEqual([403, "forbidden"]);
+    expect(await rowsOf(s.id)).toHaveLength(1);
+  });
+
+  it("is audited as a change to the proposal: in numbers, never the file, its description or a name", async () => {
+    let s = await draft(cookies.owner);
+    s = await add(
+      s,
+      "images",
+      await jpeg("#101010", { width: 16, height: 9 }),
+      "AUDIT-SAYS-NOTHING-OF-THIS",
+    );
+    const file = s.files?.[0] as FileView;
+    const [added] = await auditOf(s.id, "file.added");
+    expect(added).toMatchObject({
+      actorKind: "human",
+      actorPersonId: ids.owner,
+      conferenceId,
+      targetType: "submission",
+      details: {
+        fileId: file.id,
+        field: "images",
+        kind: "jpeg",
+        bytes: file.bytes,
+        width: 16,
+        height: 9,
+      },
+    });
+    expect(Object.keys(added?.details as object).sort()).toEqual(
+      ["bytes", "field", "fileId", "height", "kind", "width"].sort(),
+    );
+    const version = s.version;
+    const removed = await remove({ cookie: cookies.owner }, s, file.id);
+    expect(removed.status).toBe(200);
+    expect(removed.json.version).toBe(version + 1);
+    const [gone] = await auditOf(s.id, "file.removed");
+    expect(gone?.details).toEqual({ fileId: file.id, field: "images" });
+    const all = await auditOf(s.id, "file.%");
+    const [row] = await t.db.select().from(submissionFiles).where(eq(submissionFiles.id, file.id));
+    expect(row).toBeUndefined();
+    expect(findLeaks(all, ["AUDIT-SAYS-NOTHING-OF-THIS"])).toEqual([]);
+    // Each is a new version of the proposal, as any change is.
+    expect((await read(cookies.owner, s.id)).version).toBe(version + 1);
+  });
+
+  it("a field takes as many files as it says, and a proposal as many as the app allows", async () => {
+    let s = await draft(cookies.owner);
+    s = await add(s, "diagram", await png(), "A plan");
+    const second = await upload({ cookie: cookies.owner }, s, "diagram", await png());
+    expect([second.status, second.json]).toEqual([422, { error: "field_full", max: 1 }]);
+    for (const n of [1, 2, 3]) s = await add(s, "images", await png(), `Picture ${n}`);
+    const fourth = await upload({ cookie: cookies.owner }, s, "images", await png());
+    expect([fourth.status, fourth.json]).toEqual([422, { error: "field_full", max: 3 }]);
+    expect(await rowsOf(s.id)).toHaveLength(4);
+  });
+
+  it("a proposal holds no more than the app's own total, in files and on the disk", async () => {
+    // A format whose fields would take more than one proposal may hold.
+    const slug = "files-total";
+    const config = theCall(slug);
+    const type = config.submissionTypes.find((x) => x.key === "blind_work");
+    if (!type) throw new Error("no format");
+    type.fields = ["a", "b", "c"].map((key) => ({
+      key,
+      label: { en: key },
+      kind: "files" as const,
+      maxFiles: 10,
+    }));
+    await saveConference(t.db, config, "cfp_open");
+    const made = await call(t.public, "POST", `/api/conferences/${slug}/submissions`, {
+      cookie: cookies.owner,
+      body: { typeKey: "blind_work", language: "en", participationMode: "in_person" },
+    });
+    let s = made.json as Sub;
+    const tiny = await png("#000000", { width: 2, height: 2 });
+    for (let n = 0; n < FILES.maxFilesPerProposal; n++) {
+      s = await add(s, n < 10 ? "a" : "b", tiny, `Picture ${n}`);
+    }
+    const more = await upload({ cookie: cookies.owner }, s, "c", tiny);
+    expect([more.status, more.json]).toEqual([
+      422,
+      {
+        error: "proposal_full",
+        maxFiles: FILES.maxFilesPerProposal,
+        maxMegabytes: FILES.maxProposalMegabytes,
+      },
+    ]);
+    // And on the disk: with one file taken away, the number allows another, and the
+    // megabytes its files take do not.
+    const first = s.files?.[0] as FileView;
+    s = (await remove({ cookie: cookies.owner }, s, first.id)).json;
+    const [any] = await rowsOf(s.id);
+    await t.db
+      .update(submissionFiles)
+      .set({ bytes: FILES.maxProposalMegabytes * MEGABYTE })
+      .where(eq(submissionFiles.id, any?.id ?? ""));
+    const heavy = await upload({ cookie: cookies.owner }, s, "c", tiny);
+    expect([heavy.status, heavy.json.error]).toEqual([422, "proposal_full"]);
+  }, 60_000);
+});
+
+describe("limits against abuse", () => {
+  it("so many uploads from one person in a window, refused ones too; the first refusal is on record, with the limit's name alone", async () => {
+    const s = await draft(cookies.owner);
+    t.deps.limits.uploadsPerPerson = new RateLimiter(3, 15 * 60 * 1000);
+    try {
+      const text = Buffer.from("no picture");
+      for (let n = 0; n < 3; n++) {
+        const res = await upload({ cookie: cookies.owner }, s, "images", text);
+        expect(res.status).toBe(422);
+      }
+      for (let n = 0; n < 3; n++) {
+        const res = await upload({ cookie: cookies.owner }, s, "images", await png());
+        expect([res.status, res.json.error]).toEqual([429, "rate_limited"]);
+      }
+      const rows = await auditOf(s.id, "file.upload_rate_limited");
+      expect(rows.map((r) => r.details)).toEqual([{ limit: "uploads_per_person" }]);
+      // Someone else is not held to it.
+      const theirs = await draft(cookies.other);
+      const res = await upload({ cookie: cookies.other }, theirs, "images", await png());
+      expect(res.status).toBe(201);
+    } finally {
+      openLimits();
+    }
+  });
+
+  it("so many for one proposal, and so many megabytes for a person and for a proposal", async () => {
+    const s = await draft(cookies.owner);
+    try {
+      t.deps.limits.uploadsPerProposal = new RateLimiter(1, 15 * 60 * 1000);
+      expect((await upload({ cookie: cookies.owner }, s, "images", Buffer.from("x"))).status).toBe(
+        422,
+      );
+      const res = await upload({ cookie: cookies.owner }, s, "images", await png());
+      expect([res.status, res.json.error]).toEqual([429, "rate_limited"]);
+      openLimits();
+      // A budget of bytes: what was read is counted, whether or not it was a picture, and
+      // once it is over the budget nothing more is read in that window.
+      for (const [limit, set] of [
+        ["megabytes_per_person", "uploadBytesPerPerson"],
+        ["megabytes_per_proposal", "uploadBytesPerProposal"],
+      ] as const) {
+        const fresh = await draft(cookies.owner);
+        t.deps.limits[set] = new Budget(1000, 15 * 60 * 1000);
+        const junk = Buffer.alloc(1200, 0x41);
+        expect((await upload({ cookie: cookies.owner }, fresh, "images", junk)).status).toBe(422);
+        const over = await upload({ cookie: cookies.owner }, fresh, "images", await png());
+        expect([limit, over.status, over.json.error]).toEqual([limit, 429, "rate_limited"]);
+        await upload({ cookie: cookies.owner }, fresh, "images", await png());
+        const rows = await auditOf(fresh.id, "file.upload_rate_limited");
+        expect(rows.map((r) => r.details)).toEqual([{ limit }]);
+        openLimits();
+      }
+      const all = await auditOf(s.id, "file.upload_rate_limited");
+      expect(all.map((r) => r.details)).toEqual([{ limit: "uploads_per_proposal" }]);
+    } finally {
+      openLimits();
+    }
+  });
+
+  it("the budget of bytes lets a key go on until it is over, says the first refusal once, and starts again with the window", () => {
+    let now = 0;
+    const budget = new Budget(100, 1000, () => now);
+    expect(budget.check("a")).toBe("allowed");
+    budget.spend("a", 100);
+    expect(budget.check("a")).toBe("allowed");
+    budget.spend("a", 1);
+    expect([budget.check("a"), budget.check("a"), budget.check("b")]).toEqual([
+      "refused_first",
+      "refused",
+      "allowed",
+    ]);
+    now = 1000;
+    expect(budget.check("a")).toBe("allowed");
+  });
+
+  it("only so many uploads are held at once, and only so many pictures worked on: one more is told to try again, unread", async () => {
+    const s = await draft(cookies.owner);
+    // One place in all, and it is taken.
+    t.deps.uploads = new UploadDesk(1, 1, 1);
+    const leave = t.deps.uploads.enter("someone-else");
+    try {
+      const res = await upload({ cookie: cookies.owner }, s, "images", await png());
+      expect([res.status, res.json.error, res.headers.get("retry-after")]).toEqual([
+        503,
+        "busy",
+        "10",
+      ]);
+      leave?.();
+      const next = await upload({ cookie: cookies.owner }, s, "images", await png());
+      expect(next.status).toBe(201);
+      // The place is given back when an upload ends, however it ends.
+      expect(t.deps.uploads.busy).toBe(0);
+      await upload({ cookie: cookies.owner }, next.json, "images", Buffer.from("no picture"));
+      expect(t.deps.uploads.busy).toBe(0);
+    } finally {
+      openLimits();
+    }
+    // One person holds two places at most, whatever is free.
+    const desk = new UploadDesk(2, 10, 2);
+    const mine = [desk.enter("p"), desk.enter("p"), desk.enter("p")];
+    expect(mine.map((x) => x !== null)).toEqual([true, true, false]);
+    expect(desk.enter("q")).not.toBeNull();
+    mine[0]?.();
+    mine[0]?.();
+    expect(desk.enter("p")).not.toBeNull();
+    // Two pictures are worked on at once; a third waits for a turn.
+    const turns = new UploadDesk(2, 10, 10);
+    let running = 0;
+    let most = 0;
+    const work = () =>
+      turns.work(async () => {
+        running += 1;
+        most = Math.max(most, running);
+        await new Promise((r) => setTimeout(r, 10));
+        running -= 1;
+      });
+    await Promise.all([work(), work(), work(), work(), work()]);
+    expect(most).toBe(2);
+  });
+
+  it("no file is taken while the disk is nearly full, or where the server has nowhere to keep files", async () => {
+    const s = await draft(cookies.owner);
+    const { stream, state } = (() => {
+      const st = { pulled: 0 };
+      return {
+        state: st,
+        stream: new ReadableStream<Uint8Array>({
+          pull(controller) {
+            st.pulled += 1;
+            controller.enqueue(new Uint8Array(1024));
+          },
+        }),
+      };
+    })();
+    // A store that wants more room than any disk has.
+    t.deps.files = openFileStore(dir, { minFreeMegabytes: 1e12 }).store;
+    try {
+      const full = await upload({ cookie: cookies.owner }, s, "images", stream);
+      expect([full.status, full.json.error]).toEqual([503, "files_unavailable"]);
+      expect(state.pulled).toBeLessThanOrEqual(1);
+      // FILES_DIR is not set: the server runs, and says plainly that it keeps no files.
+      t.deps.files = null;
+      const none = await upload({ cookie: cookies.owner }, s, "images", await png());
+      expect([none.status, none.json.error]).toEqual([503, "files_unavailable"]);
+    } finally {
+      t.deps.files = store;
+    }
+    expect(await store.freeMegabytes()).toBeGreaterThan(0);
+  });
+
+  it("a directory that was asked for and cannot be used is refused at the start, with the reason", async () => {
+    const file = join(dir, "..", `not-a-directory-${Date.now()}`);
+    writeFileSync(file, "x");
+    expect(() => openFileStore(join(file, "files"))).toThrow(FilesDirError);
+    expect(() => openFileStore(file)).toThrow(/FILES_DIR is set to .*not a directory/);
+    const locked = mkdtempSync(join(tmpdir(), "elochair-files-locked-"));
+    const { chmodSync } = await import("node:fs");
+    chmodSync(locked, 0o555);
+    try {
+      await expect(openFileStore(locked).check()).rejects.toThrow(
+        /FILES_DIR is set to .*cannot write a file there/,
+      );
+    } finally {
+      chmodSync(locked, 0o755);
+    }
+    // One that can be used is made if it is not there, and is left with nothing in it.
+    const fresh = join(mkdtempSync(join(tmpdir(), "elochair-files-new-")), "a", "b");
+    await openFileStore(fresh).check();
+    expect(readdirSync(fresh)).toEqual([]);
+  });
+});
+
+describe("who is sent a picture", () => {
+  const HEADERS = {
+    "content-security-policy":
+      "default-src 'none'; sandbox; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
+    "x-content-type-options": "nosniff",
+    "cache-control": "private, no-store",
+    "cross-origin-resource-policy": "same-origin",
+  };
+
+  it("under anonymized review a reviewer is sent the diagram and nothing of the pictures; everyone else is sent what their page lists", async () => {
+    const { s, images, diagram } = await reviewed("blind_work");
+    const tokenM = (
+      await createApiToken(t.db, { personId: ids.chair, conferenceId, tier: "M", name: "m" })
+    ).token;
+    const tokenC = (
+      await createApiToken(t.db, { personId: ids.chair, conferenceId, tier: "C", name: "c" })
+    ).token;
+    await setPhase("reviewing");
+    try {
+      const [image] = images as [FileView, FileView];
+      const askers: [string, Asker, number, number][] = [
+        // who, as whom, the status for the diagram, the status for a picture
+        ["the owner", { cookie: cookies.owner }, 200, 200],
+        ["a confirmed co-author", { cookie: cookies.co }, 200, 200],
+        ["someone invited", { cookie: cookies.invitee }, 200, 200],
+        ["a chair", { cookie: cookies.chair }, 200, 200],
+        ["its reviewer", { cookie: cookies.reviewer }, 200, 404],
+        ["a stranger", { cookie: cookies.stranger }, 404, 404],
+        ["the public", {}, 401, 401],
+        ["an agent of tier M", { token: tokenM }, 403, 403],
+        ["an agent of tier C", { token: tokenC, internal: true }, 403, 403],
+      ];
+      for (const [what, who, forDiagram, forImage] of askers) {
+        const a = await fetchFile(who, s.id, diagram.id);
+        const b = await fetchFile(who, s.id, image.id);
+        expect([what, a.status, b.status]).toEqual([what, forDiagram, forImage]);
+        for (const res of [a, b]) {
+          // Every answer from this address says it is no page, a refusal too.
+          for (const [name, value] of Object.entries(HEADERS)) {
+            expect([what, name, res.headers.get(name)]).toEqual([what, name, value]);
+          }
+          // A refusal carries no picture: a few bytes of JSON, and never a file's.
+          if (res.status !== 200) {
+            expect(sniffKind(res.bytes)).toBeNull();
+            expect(res.bytes.byteLength).toBeLessThan(100);
+          }
+        }
+        // And the page of each lists exactly what it is sent: no id, description or number of
+        // a picture for the reviewer, and none of anything for whoever is refused.
+        const page = (await get(who, s.id)).json;
+        const hidden = images.flatMap((f) => [f.id, f.description]);
+        const shown = [diagram.id, diagram.description];
+        if (what === "its reviewer") {
+          expect(findLeaks(page, hidden)).toEqual([]);
+          expect(findLeaks(page, shown)).toEqual(shown);
+          expect(JSON.stringify(page)).not.toContain('"images"');
+          expect(page.fileCounts).toBeUndefined();
+        } else if (forImage === 200) {
+          expect(findLeaks(page, [...hidden, ...shown]).sort()).toEqual(
+            [...hidden, ...shown].sort(),
+          );
+        } else {
+          expect(findLeaks(page, [...hidden, ...shown])).toEqual([]);
+        }
+      }
+      // An agent is given numbers, and nothing else of a file: by either door.
+      const m = (await get({ token: tokenM }, s.id)).json;
+      expect([m.view, m.fileCounts, m.files]).toEqual([
+        "metadata",
+        { images: 2, diagram: 1 },
+        undefined,
+      ]);
+      expect(m.filledFieldKeys).toEqual(["diagram", "images"]);
+      const c = (await get({ token: tokenC, internal: true }, s.id)).json;
+      expect([c.view, c.fileCounts, c.files]).toEqual([
+        "chair",
+        { images: 2, diagram: 1 },
+        undefined,
+      ]);
+    } finally {
+      await setPhase("cfp_open");
+    }
+  });
+
+  it("where the committee is shown names, its reviewer is sent every picture; and nobody reads before review, after being released, or with a conflict", async () => {
+    const { s, images, diagram } = await reviewed("shown_work");
+    const [image] = images as [FileView, FileView];
+    // Before the conference is in review an assigned reviewer is a stranger to it.
+    for (const file of [diagram, image]) {
+      expect((await fetchFile({ cookie: cookies.reviewer }, s.id, file.id)).status).toBe(404);
+    }
+    await setPhase("reviewing");
+    try {
+      for (const file of [diagram, image]) {
+        const res = await fetchFile({ cookie: cookies.reviewer }, s.id, file.id);
+        expect(res.status).toBe(200);
+      }
+      const page = (await get({ cookie: cookies.reviewer }, s.id)).json;
+      expect(page.view).toBe("reviewer");
+      expect(page.files.map((f: FileView) => f.id).sort()).toEqual(
+        [diagram, ...images].map((f) => f.id).sort(),
+      );
+      // Released: a stranger again.
+      await t.db.delete(assignments).where(eq(assignments.submissionId, s.id));
+      for (const file of [diagram, image]) {
+        expect((await fetchFile({ cookie: cookies.reviewer }, s.id, file.id)).status).toBe(404);
+      }
+      // A chair who is one of its people is its co-author, and a chair with a conflict is
+      // given what the public is: nothing.
+      const { conflicts } = await import("./db/schema");
+      await t.db.insert(conflicts).values({
+        conferenceId,
+        personId: ids.chair,
+        submissionId: s.id,
+        kind: "declared",
+        declaredBy: "chair",
+      });
+      expect((await fetchFile({ cookie: cookies.chair }, s.id, image.id)).status).toBe(404);
+      await t.db.delete(conflicts).where(eq(conflicts.personId, ids.chair));
+      expect((await fetchFile({ cookie: cookies.chair }, s.id, image.id)).status).toBe(200);
+    } finally {
+      await setPhase("cfp_open");
+    }
+  });
+
+  it("a file is asked for by its own proposal and its own id: another proposal's address, another's id, a name on the disk and a path all find nothing", async () => {
+    let mine = await draft(cookies.owner);
+    mine = await add(mine, "images", await png(), "Mine");
+    let theirs = await draft(cookies.other);
+    theirs = await add(theirs, "images", await png(), "Theirs", cookies.other);
+    const myFile = mine.files?.[0] as FileView;
+    const theirFile = theirs.files?.[0] as FileView;
+    // Their file under my proposal's address, and mine under theirs.
+    expect((await fetchFile({ cookie: cookies.owner }, mine.id, theirFile.id)).status).toBe(404);
+    expect((await fetchFile({ cookie: cookies.owner }, theirs.id, theirFile.id)).status).toBe(404);
+    expect((await fetchFile({ cookie: cookies.owner }, theirs.id, myFile.id)).status).toBe(404);
+    expect((await fetchFile({ cookie: cookies.owner }, mine.id, myFile.id)).status).toBe(200);
+    // In capitals it is the same file, for the same person only.
+    expect(
+      (await fetchFile({ cookie: cookies.owner }, mine.id.toUpperCase(), myFile.id.toUpperCase()))
+        .status,
+    ).toBe(200);
+    expect(
+      (await fetchFile({ cookie: cookies.other }, mine.id.toUpperCase(), myFile.id.toUpperCase()))
+        .status,
+    ).toBe(404);
+    // The name on the disk opens nothing, anywhere: not as an id, not as a path.
+    const [row] = await rowsOf(mine.id);
+    const name = row?.storageName ?? "";
+    const paths = [
+      `/api/submissions/${mine.id}/files/${name}`,
+      `/api/submissions/${mine.id}/files/${name.slice(0, 32)}`,
+      `/api/submissions/${mine.id}/files/..%2F${name}`,
+      `/api/submissions/${mine.id}/files/${myFile.id}/..%2F..%2F${name}`,
+      `/api/submissions/${mine.id}/files`,
+      `/api/submissions/${mine.id}/files/`,
+      `/api/files/${name}`,
+      `/files/${name}`,
+      `/${name}`,
+      `/assets/${name}`,
+      `/api/submissions/${mine.id}/fields/images/files`,
+      `/api/submissions/${mine.id}/fields/images/files/${myFile.id}`,
+    ];
+    for (const path of paths) {
+      const res = await t.public.request(path, { headers: { cookie: cookies.owner } });
+      const body = Buffer.from(await res.arrayBuffer());
+      expect([path, res.status === 200 && sniffKind(body) !== null]).toEqual([path, false]);
+      expect([path, res.status]).toEqual([path, 404]);
+    }
+  });
+
+  it('the whole file, every time, as what it was found to be: a part of it, or it "if changed", is answered like any other request, after the same question', async () => {
+    let s = await draft(cookies.owner);
+    s = await add(s, "images", await jpeg(), "A picture");
+    s = await add(s, "images", await webp(), "Another");
+    s = await add(s, "diagram", await png(), "A plan");
+    for (const file of s.files ?? []) {
+      const [row] = await t.db
+        .select()
+        .from(submissionFiles)
+        .where(eq(submissionFiles.id, file.id));
+      const stored = readFileSync(join(dir, row?.storageName ?? ""));
+      const tricks: Record<string, string>[] = [
+        {},
+        { range: "bytes=0-9" },
+        { range: "bytes=5-" },
+        { "if-none-match": "*" },
+        { "if-modified-since": "Wed, 01 Jan 2031 00:00:00 GMT" },
+        { "if-range": '"x"', range: "bytes=0-0" },
+        { accept: "text/html" },
+      ];
+      for (const headers of tricks) {
+        const res = await fetchFile({ cookie: cookies.owner }, s.id, file.id, { headers });
+        expect([JSON.stringify(headers), res.status]).toEqual([JSON.stringify(headers), 200]);
+        expect(res.bytes.equals(stored)).toBe(true);
+        expect(res.headers.get("content-type")).toBe(`image/${file.kind}`);
+        expect(res.headers.get("content-length")).toBe(String(stored.byteLength));
+        expect(res.headers.get("accept-ranges")).toBe("none");
+        expect(res.headers.get("content-range")).toBeNull();
+        expect(res.headers.get("etag")).toBeNull();
+        expect(res.headers.get("last-modified")).toBeNull();
+        expect(res.headers.get("content-disposition")).toMatch(
+          /^attachment; filename="picture-[0-9a-f]{8}\.(jpg|png|webp)"$/,
+        );
+        for (const [name, value] of Object.entries(HEADERS)) {
+          expect(res.headers.get(name)).toBe(value);
+        }
+      }
+      // The same tricks from someone who may not read it get the same refusal.
+      for (const headers of tricks) {
+        const res = await fetchFile({ cookie: cookies.stranger }, s.id, file.id, { headers });
+        expect(res.status).toBe(404);
+        expect(res.bytes.byteLength).toBeLessThan(100);
+      }
+      // Asked for its headers alone: the same question, and no body.
+      const head = await fetchFile({ cookie: cookies.owner }, s.id, file.id, { method: "HEAD" });
+      expect([head.status, head.bytes.byteLength]).toEqual([200, 0]);
+      expect(
+        (await fetchFile({ cookie: cookies.stranger }, s.id, file.id, { method: "HEAD" })).status,
+      ).toBe(404);
+    }
+    // A row whose file is gone from the disk is not found, and says nothing else.
+    const [last] = await rowsOf(s.id);
+    const { unlinkSync } = await import("node:fs");
+    unlinkSync(join(dir, last?.storageName ?? ""));
+    expect((await fetchFile({ cookie: cookies.owner }, s.id, last?.id ?? "")).status).toBe(404);
+  });
+
+  it("every list, export and tool that mentions a proposal says of its files what the reader may know, and no more", async () => {
+    const { s, images, diagram } = await reviewed("blind_work");
+    const marks = [...images, diagram].flatMap((f) => [f.id, f.description]);
+    const hidden = images.flatMap((f) => [f.id, f.description]);
+    const tokenM = (
+      await createApiToken(t.db, { personId: ids.chair, conferenceId, tier: "M", name: "m" })
+    ).token;
+    const tokenC = (
+      await createApiToken(t.db, { personId: ids.chair, conferenceId, tier: "C", name: "c" })
+    ).token;
+    await setPhase("reviewing");
+    try {
+      // The chairs' list and the owner's own list carry the files of each proposal they hold.
+      const list = await call(t.public, "GET", `/api/conferences/${K}/submissions?limit=500`, {
+        cookie: cookies.chair,
+      });
+      const listed = list.json.items.find((x: Sub) => x.id === s.id);
+      expect(findLeaks(listed, marks).sort()).toEqual([...marks].sort());
+      const own = await call(t.public, "GET", "/api/me/submissions", { cookie: cookies.owner });
+      expect(findLeaks(own.json, marks).sort()).toEqual([...marks].sort());
+      // A reviewer's list of what they review says nothing of any file.
+      const mine = await call(t.public, "GET", "/api/me/reviews", { cookie: cookies.reviewer });
+      expect(mine.status).toBe(200);
+      expect(findLeaks(mine.json, marks)).toEqual([]);
+      // The lists an agent reads: numbers, and never a file's id or what it is said to show.
+      for (const who of [{ token: tokenM }, { token: tokenC, internal: true }] as Asker[]) {
+        const res = await call(
+          who.internal ? t.internal : t.public,
+          "GET",
+          `/api/conferences/${K}/submissions?limit=500`,
+          who,
+        );
+        expect(res.status).toBe(200);
+        expect(findLeaks(res.json, marks)).toEqual([]);
+        const item = res.json.items.find((x: Sub) => x.id === s.id);
+        expect(item.fileCounts).toEqual({ images: 2, diagram: 1 });
+      }
+      // The tools, through a real client: every answer, for both tiers.
+      for (const [app, token] of [
+        [t.public, tokenM],
+        [t.internal, tokenC],
+      ] as const) {
+        const client = await connect(app, token);
+        const tools = (await client.listTools()).tools.map((x) => x.name);
+        expect(tools.some((name) => /file|picture|upload/i.test(name))).toBe(false);
+        const answers = [
+          await client.callTool({ name: "conference_overview", arguments: {} }),
+          await client.callTool({ name: "list_submissions", arguments: { limit: 500 } }),
+          await client.callTool({ name: "get_submission", arguments: { id: s.id } }),
+          await client.callTool({ name: "presenter_cap_report", arguments: {} }),
+        ];
+        expect(findLeaks(answers, marks)).toEqual([]);
+        expect(JSON.stringify(answers[2])).toContain("fileCounts");
+        await client.close();
+      }
+      // The proposals export says how many files each files field holds, for a chair and for
+      // an agent alike: a number in the field's column, and nothing of a file.
+      const csv = await t.public.request(`/api/conferences/${K}/submissions.csv`, {
+        headers: { cookie: cookies.chair },
+      });
+      const text = await csv.text();
+      expect(findLeaks(text, marks)).toEqual([]);
+      const lines = text.split("\r\n");
+      const header = (lines[0] ?? "").replace(/^﻿/, "").split(",");
+      const line = lines.find((l) => l.includes(s.id)) ?? "";
+      const cells = line.split('","');
+      const cell = (name: string) => cells[header.indexOf(`"${name}"`)]?.replace(/"/g, "");
+      expect([cell("blind_work.images"), cell("blind_work.diagram")]).toEqual(["2", "1"]);
+      const people = await t.public.request(`/api/conferences/${K}/contributors.csv`, {
+        headers: { cookie: cookies.chair },
+      });
+      expect(findLeaks(await people.text(), marks)).toEqual([]);
+      // The check its people read looks through what the diagram is said to show, and not
+      // through what the pictures are: those are kept from anonymized review.
+      const check = await call(t.public, "GET", `/api/submissions/${s.id}/check`, {
+        cookie: cookies.owner,
+      });
+      expect(check.status).toBe(200);
+      expect(findLeaks(check.json, marks)).toEqual([]);
+      // Nothing the reviewer can ask for says anything of the pictures.
+      for (const path of [
+        `/api/submissions/${s.id}`,
+        `/api/submissions/${s.id}/conference`,
+        `/api/submissions/${s.id}/review`,
+        "/api/me/reviews",
+        "/api/me/menu",
+      ]) {
+        const res = await call(t.public, "GET", path, { cookie: cookies.reviewer });
+        expect([path, findLeaks(res.json, hidden)]).toEqual([path, []]);
+      }
+    } finally {
+      await setPhase("cfp_open");
+    }
+  });
+});
+
+describe("taking a picture away", () => {
+  const nameOf = async (fileId: string) =>
+    (await t.db.select().from(submissionFiles).where(eq(submissionFiles.id, fileId)))[0]
+      ?.storageName ?? "";
+  const later = (ms: number) => new Date(NOW.getTime() + ms);
+
+  it("the row goes at once and nobody is sent the file again; the file itself leaves the disk a day later", async () => {
+    let s = await draft(cookies.owner);
+    s = await add(s, "images", await png(), "To be removed");
+    s = await add(s, "images", await jpeg(), "To be kept");
+    const [gone, kept] = s.files as [FileView, FileView];
+    const [goneName, keptName] = [await nameOf(gone.id), await nameOf(kept.id)];
+    // The files were added a week ago, by the clock: the day counts from the removal.
+    for (const name of [goneName, keptName]) {
+      utimesSync(join(dir, name), later(-7 * DAY), later(-7 * DAY));
+    }
+    const res = await remove({ cookie: cookies.owner }, s, gone.id);
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.files.map((f: FileView) => f.id)).toEqual([kept.id]);
+    expect((await rowsOf(s.id)).map((r) => r.id)).toEqual([kept.id]);
+    expect((await fetchFile({ cookie: cookies.owner }, s.id, gone.id)).status).toBe(404);
+    // Removed a second time, it is not there.
+    expect((await remove({ cookie: cookies.owner }, res.json, gone.id)).status).toBe(404);
+    // Still on the disk: a backup made a moment ago names it, and finds it.
+    expect(existsSync(join(dir, goneName))).toBe(true);
+    expect(await store.sweep(t.db, NOW)).toMatchObject({ removed: 0 });
+    expect(await store.sweep(t.db, later(DAY - 60_000))).toMatchObject({ removed: 0 });
+    expect(existsSync(join(dir, goneName))).toBe(true);
+    // A day after it was removed, it goes (with whatever else the tests above let go of);
+    // the file a row still names stays, however old.
+    expect((await store.sweep(t.db, later(DAY + 60_000))).removed).toBeGreaterThanOrEqual(1);
+    expect(existsSync(join(dir, goneName))).toBe(false);
+    expect(existsSync(join(dir, keptName))).toBe(true);
+    // Run again, and a year on: nothing more to do, and never a file a row names.
+    expect(await store.sweep(t.db, later(DAY + 60_000))).toMatchObject({ removed: 0 });
+    expect(await store.sweep(t.db, later(365 * DAY))).toMatchObject({ removed: 0 });
+    expect(existsSync(join(dir, keptName))).toBe(true);
+    expect((await fetchFile({ cookie: cookies.owner }, s.id, kept.id)).status).toBe(200);
+  });
+
+  it("the sweep removes only files of the app's own making that no row names: never another file, a directory, a link, or anything outside", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "elochair-files-outside-"));
+    const secret = join(outside, "0123456789abcdef0123456789abcdef.png");
+    writeFileSync(secret, "outside the directory");
+    const old = later(-30 * DAY);
+    const touch = (path: string) => utimesSync(path, old, old);
+    // An upload that never got its row, and one that never finished: ours, and stale.
+    const orphan = await store.put("png", await png(), old);
+    const unfinished = "tmp-00112233445566778899aabbccddeeff";
+    writeFileSync(join(dir, unfinished), "half a file");
+    touch(join(dir, unfinished));
+    // Not ours: other names, a directory named like a file, a link named like a file.
+    const others = ["notes.txt", "0123.png", ".hidden", "ABCDEF0123456789ABCDEF0123456789.png"];
+    for (const name of others) {
+      writeFileSync(join(dir, name), "somebody else's");
+      touch(join(dir, name));
+    }
+    const { mkdirSync } = await import("node:fs");
+    const folder = "ffffffffffffffffffffffffffffffff.jpg";
+    mkdirSync(join(dir, folder));
+    writeFileSync(join(dir, folder, "inside.txt"), "kept");
+    const linked = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.png";
+    symlinkSync(secret, join(dir, linked));
+    try {
+      const fresh = await store.put("png", await png(), NOW);
+      const swept = await store.sweep(t.db, NOW);
+      expect(swept.removed).toBe(2);
+      expect(existsSync(join(dir, orphan))).toBe(false);
+      expect(existsSync(join(dir, unfinished))).toBe(false);
+      // A file written a moment ago has no row yet, and stays: its upload is on its way.
+      expect(existsSync(join(dir, fresh))).toBe(true);
+      for (const name of [...others, folder, linked]) {
+        expect([name, existsSync(join(dir, name))]).toEqual([name, true]);
+      }
+      expect(readFileSync(join(dir, folder, "inside.txt"), "utf8")).toBe("kept");
+      expect(readFileSync(secret, "utf8")).toBe("outside the directory");
+      // Nor is a link read, or a name that is not the app's: reading is by the same names.
+      expect(await store.read(linked)).toBeNull();
+      expect(await store.read("../outside.png")).toBeNull();
+      expect(
+        await store.read(`../${outside.split("/").pop()}/${secret.split("/").pop()}`),
+      ).toBeNull();
+      expect(await store.read("notes.txt")).toBeNull();
+      expect(await store.read(folder)).toBeNull();
+      await store.discard("../../etc/passwd");
+      await store.markRemoved(["../../etc/passwd", linked, "notes.txt"], NOW);
+      expect(readFileSync(secret, "utf8")).toBe("outside the directory");
+      await store.discard(fresh);
+    } finally {
+      const { rmSync } = await import("node:fs");
+      for (const name of [...others, folder, linked]) rmSync(join(dir, name), { recursive: true });
+    }
+  });
+
+  it("a required picture cannot be taken off a proposal that was submitted; from a draft it can", async () => {
+    let s = await filled(cookies.owner, await draft(cookies.owner));
+    s = await add(s, "diagram", await png(), "A plan");
+    s = await add(s, "images", await png(), "A picture");
+    const [diagram, image] = s.files as [FileView, FileView];
+    s = await submit(cookies.owner, s);
+    const refused = await remove({ cookie: cookies.owner }, s, diagram.id);
+    expect([refused.status, refused.json]).toEqual([
+      422,
+      { error: "invalid", issues: [{ path: "fields.diagram", code: "required" }] },
+    ]);
+    expect((await rowsOf(s.id)).map((r) => r.id).sort()).toEqual([diagram.id, image.id].sort());
+    // An optional one can go, and another can be added while the call is open.
+    s = (await remove({ cookie: cookies.owner }, s, image.id)).json;
+    s = await add(s, "images", await png(), "Another picture");
+    // Back to a draft, the diagram can go: the proposal then cannot be submitted without one.
+    const back = await call(t.public, "POST", `/api/submissions/${s.id}/unsubmit`, {
+      cookie: cookies.owner,
+      body: { version: s.version },
+    });
+    s = (await remove({ cookie: cookies.owner }, back.json, diagram.id)).json;
+    const again = await call(t.public, "POST", `/api/submissions/${s.id}/submit`, {
+      cookie: cookies.owner,
+      body: { version: s.version, acceptedAgreements: AGREEMENTS },
+    });
+    expect([again.status, again.json.issues]).toEqual([
+      422,
+      [{ path: "fields.diagram", code: "required" }],
+    ]);
+  });
+
+  it("a files field's answer is never a value of the form: it is not saved as one", async () => {
+    const s = await draft(cookies.owner);
+    for (const fields of [
+      { images: "picture.png" },
+      { diagram: ["a", "b"] },
+      { notes: "Fine.", images: "x" },
+    ]) {
+      const res = await call(t.public, "PATCH", `/api/submissions/${s.id}`, {
+        cookie: cookies.owner,
+        body: { version: s.version, fields },
+      });
+      expect(res.status).toBe(422);
+      expect(res.json.issues.every((i: { code: string }) => i.code === "wrong_kind")).toBe(true);
+    }
+    const [row] = await t.db.select().from(submissions).where(eq(submissions.id, s.id));
+    expect(row?.fields).toEqual({});
+  });
+
+  it("a deleted draft takes its pictures' rows with it, and the files a day later", async () => {
+    let s = await draft(cookies.owner);
+    s = await add(s, "images", await png(), "One");
+    s = await add(s, "diagram", await jpeg(), "Two");
+    const names = (await rowsOf(s.id)).map((r) => r.storageName);
+    for (const name of names) utimesSync(join(dir, name), later(-7 * DAY), later(-7 * DAY));
+    const res = await call(t.public, "DELETE", `/api/submissions/${s.id}`, {
+      cookie: cookies.owner,
+      body: { version: s.version },
+    });
+    expect(res.status).toBe(204);
+    expect(await rowsOf(s.id)).toEqual([]);
+    await store.sweep(t.db, later(DAY - 60_000));
+    expect(names.map((name) => existsSync(join(dir, name)))).toEqual([true, true]);
+    await store.sweep(t.db, later(DAY + 60_000));
+    expect(names.map((name) => existsSync(join(dir, name)))).toEqual([false, false]);
+  });
+
+  it("a draft that changes format keeps the pictures its new format asks for, and loses the others", async () => {
+    let s = await draft(cookies.owner);
+    s = await add(s, "images", await png(), "A picture");
+    s = await add(s, "diagram", await png(), "A plan");
+    // To the other format that asks for the same two: nothing goes.
+    let res = await call(t.public, "PATCH", `/api/submissions/${s.id}`, {
+      cookie: cookies.owner,
+      body: { version: s.version, typeKey: "shown_work" },
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.files).toHaveLength(2);
+    // To a talk, which asks for no files: they go with the other answers, on record.
+    const names = (await rowsOf(s.id)).map((r) => r.storageName);
+    res = await call(t.public, "PATCH", `/api/submissions/${s.id}`, {
+      cookie: cookies.owner,
+      body: { version: res.json.version, typeKey: "talk" },
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.files).toBeUndefined();
+    expect(await rowsOf(s.id)).toEqual([]);
+    const [last] = (await auditOf(s.id, "submission.updated")).slice(-1);
+    expect(last?.details).toEqual({ changed: ["files", "typeKey"] });
+    // The files stay their day, and then go.
+    expect(names.map((name) => existsSync(join(dir, name)))).toEqual([true, true]);
+    await store.sweep(t.db, later(DAY + 60_000));
+    expect(names.map((name) => existsSync(join(dir, name)))).toEqual([false, false]);
+  });
+
+  it("the reset of test data takes the test proposals' pictures: the rows at once, the files a day later, and no real proposal's", async () => {
+    const slug = "files-test-people";
+    const k = await saveConference(t.db, theCall(slug), "draft");
+    await grantRole(t.db, { conferenceId: k.id, personId: ids.chair, role: "chair" });
+    // A real proposal's picture, at the first conference, which must outlive the reset.
+    let real = await draft(cookies.owner);
+    real = await add(real, "images", await png(), "A real picture");
+    const [realName] = (await rowsOf(real.id)).map((r) => r.storageName);
+    // A chair views as a test author, who starts a proposal and adds a picture: the call
+    // and the phase do not bind a test proposal.
+    const people = await call(t.public, "GET", `/api/conferences/${slug}/test-people`, {
+      cookie: cookies.chair,
+    });
+    expect(people.status, JSON.stringify(people.json)).toBe(200);
+    const author = people.json.people.find((p: { kind: string }) => p.kind === "author");
+    const acting = await call(
+      t.public,
+      "POST",
+      `/api/conferences/${slug}/test-people/${author.id}/act`,
+      { cookie: cookies.chair, body: {} },
+    );
+    expect(acting.status, JSON.stringify(acting.json)).toBe(200);
+    try {
+      const made = await call(t.public, "POST", `/api/conferences/${slug}/submissions`, {
+        cookie: cookies.chair,
+        body: { typeKey: "blind_work", language: "en", participationMode: "in_person" },
+      });
+      expect(made.status, JSON.stringify(made.json)).toBe(201);
+      const added = await upload({ cookie: cookies.chair }, made.json, "images", await png(), {
+        description: "A test picture",
+      });
+      expect(added.status, JSON.stringify(added.json)).toBe(201);
+      const [testName] = (await rowsOf(made.json.id)).map((r) => r.storageName);
+      // The audit row names the chair who acted, and the test person they acted as.
+      const [row] = await auditOf(made.json.id, "file.added");
+      expect(row?.actorPersonId).toBe(ids.chair);
+      expect(row?.details).toMatchObject({ actingAs: author.id });
+      await call(t.public, "POST", "/api/me/acting/end", { cookie: cookies.chair, body: {} });
+      for (const name of [testName, realName]) {
+        utimesSync(join(dir, name ?? ""), later(-7 * DAY), later(-7 * DAY));
+      }
+      const gone = await resetTestData(t.db, k, "system", { files: store, now: NOW });
+      expect(gone.proposals).toBe(1);
+      expect(await rowsOf(made.json.id)).toEqual([]);
+      expect(existsSync(join(dir, testName ?? ""))).toBe(true);
+      await store.sweep(t.db, later(DAY + 60_000));
+      expect(existsSync(join(dir, testName ?? ""))).toBe(false);
+      expect(existsSync(join(dir, realName ?? ""))).toBe(true);
+      expect(await rowsOf(real.id)).toHaveLength(1);
+    } finally {
+      await call(t.public, "POST", "/api/me/acting/end", { cookie: cookies.chair, body: {} });
+    }
+  });
+});
+
+describe("the conference's settings and submitted pictures", () => {
+  const slug = "files-settings";
+  let s: Sub;
+  const current = async () =>
+    (await call(t.public, "GET", `/api/conferences/${slug}`, { cookie: cookies.chair })).json;
+  /** What a save of the configuration with one field changed would do. */
+  async function review(change: (field: Record<string, unknown>, fields: unknown[]) => void) {
+    const { config } = await current();
+    const type = config.submissionTypes.find((x: { key: string }) => x.key === "blind_work");
+    change(
+      type.fields.find((f: { key: string }) => f.key === "images"),
+      type.fields,
+    );
+    const res = await call(t.public, "POST", `/api/conferences/${slug}/config/preview`, {
+      cookie: cookies.chair,
+      body: config,
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    return { review: res.json, config };
+  }
+
+  beforeAll(async () => {
+    const k = await saveConference(t.db, theCall(slug), "cfp_open");
+    await grantRole(t.db, { conferenceId: k.id, personId: ids.chair, role: "chair" });
+    const made = await call(t.public, "POST", `/api/conferences/${slug}/submissions`, {
+      cookie: cookies.owner,
+      body: { typeKey: "blind_work", language: "en", participationMode: "in_person" },
+    });
+    s = await filled(cookies.owner, made.json);
+    s = await add(s, "diagram", await png(), "A plan");
+    s = await add(s, "images", await png(), "One");
+    s = await add(s, "images", await png(), "Two");
+    s = await submit(cookies.owner, s);
+  });
+
+  it("a change that would leave submitted work without a required picture, over a field's number, or with pictures nobody asked for is refused; one that does not is taken", async () => {
+    // Fewer than a submitted proposal holds.
+    const fewer = await review((field) => {
+      field.maxFiles = 1;
+    });
+    expect(fewer.review.blocked).toMatchObject({ count: 1, byCode: { too_many_files: 1 } });
+    expect(fewer.review.canSave).toBe(false);
+    // The field gone, or become another kind, with pictures under it.
+    const gone = await review((_field, fields) => {
+      fields.splice(1, 1);
+    });
+    expect(gone.review.blocked).toMatchObject({ count: 1, byCode: { unknown_field: 1 } });
+    const retyped = await review((field) => {
+      field.kind = "longtext";
+      delete field.maxFiles;
+    });
+    expect(retyped.review.blocked).toMatchObject({ count: 1, byCode: { unknown_field: 1 } });
+    // A second proposal, submitted without a picture: "images" cannot become required.
+    const made = await call(t.public, "POST", `/api/conferences/${slug}/submissions`, {
+      cookie: cookies.other,
+      body: { typeKey: "blind_work", language: "en", participationMode: "in_person" },
+    });
+    let other = await filled(cookies.other, made.json);
+    other = await add(other, "diagram", await png(), "A plan", cookies.other);
+    await submit(cookies.other, other);
+    const required = await review((field) => {
+      field.required = true;
+    });
+    expect(required.review.blocked).toMatchObject({ count: 1, byCode: { required: 1 } });
+    // Over the app's ceiling is no valid configuration at all.
+    const over = await review((field) => {
+      field.maxFiles = FILES.maxFilesPerField + 1;
+    });
+    expect(over.review.issues[0]).toMatchObject({
+      path: "submissionTypes.blind_work.fields.images.maxFiles",
+      code: "too_big",
+      params: { max: FILES.maxFilesPerField },
+    });
+    // The chairs' settings for the field: its label, its help, more files, a smaller size.
+    const fine = await review((field) => {
+      field.label = { en: "Pictures of the piece" };
+      field.help = { en: "Up to five." };
+      field.maxFiles = 5;
+      field.maxMegabytes = 2;
+    });
+    expect(fine.review.blocked).toBeNull();
+    expect(fine.review.canSave).toBe(true);
+    expect(fine.review.changes.map((c: { path: string }) => c.path).sort()).toEqual([
+      "submissionTypes.blind_work.fields.images.help.en",
+      "submissionTypes.blind_work.fields.images.label.en",
+      "submissionTypes.blind_work.fields.images.maxFiles",
+      "submissionTypes.blind_work.fields.images.maxMegabytes",
+    ]);
+    const saved = await call(t.public, "PUT", `/api/conferences/${slug}/config`, {
+      cookie: cookies.chair,
+      body: fine.config,
+      ifMatch: fine.review.token,
+    });
+    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+    // The pictures that were there stay, and the new limit holds from now on.
+    expect(await rowsOf(s.id)).toHaveLength(3);
+  });
+
+  it("an imported configuration is held to the same check, and is not imported on a server that has nowhere to keep files", async () => {
+    const out: string[] = [];
+    const file = join(mkdtempSync(join(tmpdir(), "elochair-files-config-")), "config.json");
+    const run = (env: { FILES_DIR?: string }) =>
+      runCli(["import-config", file], {
+        db: t.db,
+        env: { NODE_ENV: "test", ...env },
+        migrate: async () => {},
+        out: {
+          log: (x: string) => out.push(x),
+          error: (x: string) => out.push(x),
+          table: () => {},
+        },
+      });
+    const { config } = await current();
+    // The same configuration, on a server whose FILES_DIR is not set.
+    writeFileSync(file, JSON.stringify(config));
+    expect(await run({})).toBe(1);
+    expect(out.join("\n")).toMatch(/asks for files \(blind_work\.images, .*FILES_DIR is not set/);
+    // And on one whose directory cannot be used.
+    out.length = 0;
+    const blocker = join(mkdtempSync(join(tmpdir(), "elochair-files-blocked-")), "a-file");
+    writeFileSync(blocker, "x");
+    expect(await run({ FILES_DIR: blocker })).toBe(1);
+    expect(out.join("\n")).toMatch(/FILES_DIR is set to .*not a directory/);
+    // With somewhere to keep files it is imported.
+    out.length = 0;
+    expect(await run({ FILES_DIR: dir })).toBe(0);
+    // One that would leave submitted work without a picture it would need is not.
+    const type = config.submissionTypes.find((x: { key: string }) => x.key === "blind_work");
+    type.fields.find((f: { key: string }) => f.key === "images").required = true;
+    writeFileSync(file, JSON.stringify(config));
+    out.length = 0;
+    expect(await run({ FILES_DIR: dir })).toBe(1);
+    expect(out.join("\n")).toMatch(/blind_work.*1 submitted proposal.*required/s);
+    // A configuration without a files field needs no such place.
+    writeFileSync(file, JSON.stringify({ ...structuredClone(fixtureCall), slug: "files-none" }));
+    out.length = 0;
+    expect(await run({})).toBe(0);
+  });
+});

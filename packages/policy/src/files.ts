@@ -1,4 +1,4 @@
-import { type FileKind, fileCountsByField, findType, type SubmissionFile } from "@elochair/schema";
+import { type FileKind, fileCountsByField, findType } from "@elochair/schema";
 import { type Access, type SubmissionContext, submissionAccess } from "./access";
 import type { Viewer } from "./viewer";
 
@@ -60,9 +60,6 @@ function fileFieldsFor(access: Access, ctx: SubmissionContext): string[] {
   }
 }
 
-const inOrder = (files: readonly SubmissionFile[]) =>
-  [...files].sort((a, b) => a.addedAt.localeCompare(b.addedAt) || a.id.localeCompare(b.id));
-
 /**
  * What an access level is given of a proposal's files: the files themselves for a person, and
  * numbers for an agent. Nothing at all (neither key) where the access is given no files field:
@@ -75,7 +72,8 @@ export function filesGiven(
 ): { files?: FileView[]; fileCounts?: Record<string, number> } {
   const keys = new Set(fileFieldsFor(access, ctx));
   if (keys.size === 0) return {};
-  const given = inOrder(ctx.submission.files ?? []).filter((f) => keys.has(f.fieldKey));
+  // In the order the proposal holds them, which is the order they were added in.
+  const given = (ctx.submission.files ?? []).filter((f) => keys.has(f.fieldKey));
   // An agent, and the metadata view (which only an agent is given): numbers, by the keys of
   // the configuration, never a key someone wrote.
   if (to.agent || access === "metadata" || access === "metadata_own") {

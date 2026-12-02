@@ -32,6 +32,7 @@ import {
   revokeApiToken,
   saveConference,
 } from "./repo";
+import { type FileStore, openFileStore } from "./services/fileStore";
 import { submittedWorkGains } from "./services/settings";
 import { resetTestData } from "./services/testPeople";
 
@@ -68,7 +69,7 @@ Uses DATABASE_URL, or the development PGlite database in .data/pglite (stop the 
 /** What a command needs from its surroundings; tests pass an in-memory database. */
 export type CliContext = {
   db: Db;
-  env: Pick<Env, "NODE_ENV">;
+  env: Pick<Env, "NODE_ENV" | "FILES_DIR">;
   migrate: () => Promise<void>;
   /** Who ran the command, for the audit log. */
   user?: string;
@@ -203,6 +204,9 @@ async function runCommand(
   };
   const forced = Boolean(values.force);
   const reason = values.reason?.trim() || undefined;
+  /** Where proposals' files are kept, as the server has it (FILES_DIR), or null without one. */
+  const fileStore = (): FileStore | null =>
+    ctx.env.FILES_DIR ? openFileStore(ctx.env.FILES_DIR).store : null;
 
   /** Audit a phase move made by the CLI (inside the move's transaction). */
   const auditPhaseChange = (
@@ -322,6 +326,24 @@ async function runCommand(
           json.deadlines = { ...json.deadlines, submissionsOpen: open, submissionsClose: close };
         }
         const config = ConferenceConfig.parse(json);
+        // A form that asks for files needs somewhere to keep them (spec 05, §1.5): a server
+        // that has no such place is not given such a form, and says why. The check also
+        // writes a file there and removes it, as the server does when it starts.
+        const asksForFiles = config.submissionTypes.flatMap((t) =>
+          t.fields.filter((f) => f.kind === "files").map((f) => `${t.key}.${f.key}`),
+        );
+        if (asksForFiles.length > 0) {
+          if (!ctx.env.FILES_DIR) {
+            fail(
+              `this configuration asks for files (${asksForFiles.join(", ")}), and this server has nowhere to keep them: FILES_DIR is not set. Give the server its files volume first (deploy/README.md, "Files"), then import.`,
+            );
+          }
+          try {
+            await openFileStore(ctx.env.FILES_DIR).check();
+          } catch (err) {
+            fail(err instanceof Error ? err.message : String(err));
+          }
+        }
         const phase = values.phase === undefined ? undefined : phaseArg(values.phase);
         /** The stored configuration could not be read, so nothing was compared with it. */
         let unread = false;
@@ -420,7 +442,11 @@ async function runCommand(
         // for them, and the test people themselves. Run it before rolling the app back to a
         // version that does not know them: that version would take what is left for real.
         const k = await conferenceOrFail(arg(0, "slug"));
-        const gone = await resetTestData(db, k, "system", { people: true });
+        const gone = await resetTestData(db, k, "system", {
+          people: true,
+          files: fileStore(),
+          now: now(),
+        });
         out.log(
           `${k.slug}: removed ${gone.proposals} test proposals, ${gone.mail} kept emails and ${gone.people} test people`,
         );

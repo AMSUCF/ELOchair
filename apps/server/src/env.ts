@@ -24,6 +24,14 @@ export const Env = z.object({
   /** e.g. smtp://user:pass@smtp.example.org:587 */
   SMTP_URL: z.string().optional(),
   MAIL_FROM: z.string().default("ELOchair <no-reply@eliterature.org>"),
+  /**
+   * Where the files people add to proposals are kept (spec 05, §1.5): a directory on the
+   * server's disk, beside the database and never inside it. In production it is a volume of
+   * its own (deploy/docker-compose.yml). Set and not usable (it cannot be made, or the server
+   * cannot write to it), the server does not start, and says why. Unset: the server runs
+   * without files, and an upload is refused in plain words (503 `files_unavailable`).
+   */
+  FILES_DIR: z.string().min(1).optional(),
   /** Directory of the built web app to serve; unset in development (Vite serves it). */
   WEB_DIST: z.string().optional(),
   /** Where the SQL migrations live; defaults to apps/server/drizzle next to the source. */

@@ -32,6 +32,7 @@ import {
   submissions,
 } from "./db/schema";
 import { hashToken, newToken } from "./secrets";
+import { loadFiles } from "./services/files";
 
 /*
  * Data access. Functions here return domain records (packages/schema shapes), never raw rows,
@@ -543,6 +544,8 @@ export async function loadSubmissionRecords(
     .from(contributionEntries)
     .where(inArray(contributionEntries.submissionId, ids));
   const entries = new Map(entryRows.map((e) => [`${e.submissionId}:${e.personId}`, e]));
+  // Each proposal's files (spec 05, §1.5): the answers to its format's files fields.
+  const files = await loadFiles(db, ids);
   const personIds = [...new Set(contribs.map((c) => c.personId))];
   const peopleRows = personIds.length
     ? await db.select().from(people).where(inArray(people.id, personIds))
@@ -607,6 +610,7 @@ export async function loadSubmissionRecords(
       updatedAt: iso(s.updatedAt),
       submittedAt: isoOrNull(s.submittedAt),
       ...(s.test ? { test: true } : {}),
+      ...(files.has(s.id) ? { files: files.get(s.id) } : {}),
     };
     const subConflicts: Conflict[] = confls
       .filter(
