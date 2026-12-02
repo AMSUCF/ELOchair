@@ -532,6 +532,44 @@ summary {
   color: var(--notice-text);
 }
 
+/*
+ * The test proposals on "Submissions" (spec 04): a group of their own above the list, in the
+ * colours of a notice. Not told apart by colour alone: the group has a heading and a dashed
+ * line around it, and each proposal in it carries the label.
+ */
+.test-proposals {
+  margin: 16px 0 24px;
+  padding: 14px 16px;
+  border: 2px dashed var(--notice-text);
+  border-radius: var(--radius);
+  background: var(--notice-bg);
+  color: var(--notice-text);
+}
+
+.test-proposals > h2,
+.test-proposals > p {
+  margin: 0 0 8px;
+  color: inherit;
+}
+
+.test-proposals > p > a {
+  color: inherit;
+}
+
+.test-proposals > .cards {
+  margin: 8px 0 0;
+}
+
+/* A proposal in the group is a card as in the list, in the page's own colours. */
+.test-proposals .card {
+  color: var(--text);
+}
+
+.test-proposals .card h3 {
+  margin-top: 0;
+  font-size: 1.3rem;
+}
+
 /* The test people, each with the way to view as them; and the mail kept for them. */
 .test-people,
 .test-mail {

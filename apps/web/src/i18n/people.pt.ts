@@ -176,7 +176,7 @@ export const peoplePt: Record<keyof typeof peopleEn, string> = {
   testStep1:
     "Seja um autor de teste: prima «Ver como» junto a um e submeta uma proposta. Depois volte a ser quem é.",
   testStep2:
-    "Atribua uma pessoa revisora de teste e seja essa pessoa: abra a proposta a partir de «Submissões», com «Propostas de teste», atribua na sua página uma pessoa revisora de teste, e depois prima aqui «Ver como» junto a ela e escreva a revisão.",
+    "Atribua uma pessoa revisora de teste e seja essa pessoa: abra a proposta a partir de «Submissões», em «Propostas de teste», atribua na sua página uma pessoa revisora de teste, e depois prima aqui «Ver como» junto a ela e escreva a revisão.",
   testStep3:
     "Decida, envie e leia o que é comunicado a quem a escreveu: registe uma decisão na página da proposta, prima mais abaixo «Enviar as decisões de teste» e leia o email em «Correio para as pessoas de teste». Vendo como o autor de teste, a página da proposta também mostra a decisão.",
   testAuthorsTitle: "Autores de teste",
@@ -208,6 +208,10 @@ export const peoplePt: Record<keyof typeof peopleEn, string> = {
   testLabel: "Teste",
   testProposalNote:
     "Esta é uma proposta de teste, feita por um utilizador de teste. Não é contada em lado nenhum e só aceita pessoas revisoras de teste. A sua decisão é de teste e é enviada a partir da página «Utilizadores de teste». «Apagar os dados de teste» nessa página remove-a.",
-  submissionsTestFilter: "Propostas de teste",
-  submissionsTestNote: "A mostrar só as propostas de teste. Não estão em nenhuma exportação.",
+  submissionsTestTitle: "Propostas de teste",
+  submissionsTestWhat:
+    "Foram submetidas pelos utilizadores de teste deste congresso. Não são contadas em lado nenhum e não estão em nenhuma exportação. O rascunho de um autor de teste aparece aqui depois de submetido.",
+  submissionsTestReset:
+    "Para as remover: «Apagar os dados de teste», na página «Utilizadores de teste»",
+  submissionsTestShowing: "A mostrar as {shown} mais recentes de {total}.",
 };
