@@ -153,6 +153,22 @@ const STAGE_ONE = [
     kind: "bool",
     fieldKinds: ["number"],
   },
+  // A files field (spec 05, §1.5): how many files it takes, and how large each may be, within
+  // the app's own ceilings. Left empty, each is the ceiling.
+  {
+    id: "field.maxFiles",
+    pattern: "submissionTypes.*.fields.*.maxFiles",
+    kind: "int",
+    optional: true,
+    fieldKinds: ["files"],
+  },
+  {
+    id: "field.maxMegabytes",
+    pattern: "submissionTypes.*.fields.*.maxMegabytes",
+    kind: "int",
+    optional: true,
+    fieldKinds: ["files"],
+  },
   { id: "pool.name", pattern: "reviewPools.*.name.@", kind: "text" },
   { id: "pool.blindMode", pattern: "reviewPools.*.blindMode", kind: "blindMode" },
   {

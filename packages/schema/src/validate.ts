@@ -1,5 +1,6 @@
 import type { ConferenceConfig, CustomField, SubmissionType } from "./config";
 import type { Contribution, FieldValue, Submission } from "./domain";
+import { fileRules } from "./files";
 import { LIMITS } from "./limits";
 import { findType } from "./lookup";
 import { offersRole } from "./roles";
@@ -20,6 +21,8 @@ export type SubmissionIssue = {
     /** A number with a fraction where its field takes whole numbers only. */
     | "not_integer"
     | "unknown_option"
+    /** More files under a files field than it takes (params: count, max). */
+    | "too_many_files"
     | "team_size"
     | "no_lead"
     | "multiple_leads"
@@ -66,6 +69,20 @@ export function isFilledValue(v: FieldValue | undefined): boolean {
   return true;
 }
 
+/**
+ * A files field (spec 05, §1.5): its answer is the proposal's files under its key, and never a
+ * value among `fields`. Required means one file at least.
+ */
+function checkFiles(f: CustomField, v: FieldValue | undefined, count: number): SubmissionIssue[] {
+  const path = `fields.${f.key}`;
+  if (v !== undefined) return [{ path, code: "wrong_kind" }];
+  if (count === 0) return f.required ? [{ path, code: "required" }] : [];
+  const { maxFiles } = fileRules(f);
+  return count > maxFiles
+    ? [{ path, code: "too_many_files", params: { count, max: maxFiles } }]
+    : [];
+}
+
 function checkField(f: CustomField, v: FieldValue | undefined, lang: string): SubmissionIssue[] {
   const path = `fields.${f.key}`;
   // A required checkbox (consent, licence) must be ticked; an unticked optional one is fine.
@@ -98,6 +115,9 @@ function checkField(f: CustomField, v: FieldValue | undefined, lang: string): Su
     case "multiselect":
       if (!Array.isArray(v)) return [{ path, code: "wrong_kind" }];
       return v.every((x) => options.has(x)) ? [] : [{ path, code: "unknown_option" }];
+    // Never reached: a files field is checked by checkFiles, with the proposal's files.
+    case "files":
+      return [{ path, code: "wrong_kind" }];
     case "number": {
       if (typeof v !== "number" || !Number.isFinite(v)) return [{ path, code: "wrong_kind" }];
       const issues: SubmissionIssue[] = [];
@@ -122,7 +142,11 @@ export function validateSubmission(
   submission: Pick<
     Submission,
     "typeKey" | "trackKey" | "topicKeys" | "language" | "title" | "abstract" | "fields"
-  > & { participationMode?: Submission["participationMode"] },
+  > & {
+    participationMode?: Submission["participationMode"];
+    /** The proposal's files: the answers to its format's files fields. Absent means none. */
+    files?: readonly { fieldKey: string }[];
+  },
   /**
    * The submission's contributions. Declined people are ignored. `hasName` (whether a name is
    * known for the person, from their profile or the invitation) is checked when given.
@@ -170,13 +194,28 @@ export function validateSubmission(
     });
   }
 
-  for (const f of type.fields) {
-    issues.push(...checkField(f, submission.fields[f.key], submission.language));
+  const fileCount = new Map<string, number>();
+  for (const file of submission.files ?? []) {
+    fileCount.set(file.fieldKey, (fileCount.get(file.fieldKey) ?? 0) + 1);
   }
-  // Keys the type does not define are refused, not ignored: they are owner-written text.
+  for (const f of type.fields) {
+    const value = submission.fields[f.key];
+    issues.push(
+      ...(f.kind === "files"
+        ? checkFiles(f, value, fileCount.get(f.key) ?? 0)
+        : checkField(f, value, submission.language)),
+    );
+  }
+  // Keys the type does not define are refused, not ignored: they are owner-written text. So
+  // are files under a key that is no files field of the type: nobody could see or remove them.
   const defined = new Set(type.fields.map((f) => f.key));
-  for (const key of Object.keys(submission.fields).sort()) {
-    if (!defined.has(key)) issues.push({ path: `fields.${key}`, code: "unknown_field" });
+  const takesFiles = new Set(type.fields.filter((f) => f.kind === "files").map((f) => f.key));
+  const stray = new Set([
+    ...Object.keys(submission.fields).filter((key) => !defined.has(key)),
+    ...[...fileCount.keys()].filter((key) => !takesFiles.has(key)),
+  ]);
+  for (const key of [...stray].sort()) {
+    issues.push({ path: `fields.${key}`, code: "unknown_field" });
   }
 
   const team = contributions.filter((c) => c.status !== "declined");

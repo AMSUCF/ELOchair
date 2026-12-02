@@ -74,6 +74,8 @@ export const settingsEn = {
   settingsLabel_field_min: "Smallest number",
   settingsLabel_field_max: "Largest number",
   settingsLabel_field_integer: "Whole numbers only",
+  settingsLabel_field_maxFiles: "Most files",
+  settingsLabel_field_maxMegabytes: "Largest file, in megabytes",
   settingsLabel_pool_name: "Name",
   settingsLabel_pool_blindMode: "How authors appear to reviewers",
   settingsLabel_pool_reviewsPerSubmission: "Reviews per proposal",

@@ -264,6 +264,7 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   issue_out_of_range_min: "Escreva um número igual ou superior a {min}.",
   issue_out_of_range_max: "Escreva um número igual ou inferior a {max}.",
   issue_not_integer: "Escreva um número inteiro.",
+  issue_too_many_files: "Aqui cabem no máximo {max} (agora há {count}). Retire um.",
   issue_generic: "Verifique este valor.",
   issue_choose_country: "Escolha um país da lista ou deixe o campo vazio.",
   issue_choose_language:
@@ -401,6 +402,7 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   issueLabel_required: "Falta uma resposta obrigatória",
   issueLabel_wrong_kind: "Uma resposta do tipo errado",
   issueLabel_unknown_option: "Opção desconhecida",
+  issueLabel_too_many_files: "Ficheiros a mais",
   issueLabel_team_size: "Número de pessoas errado",
   issueLabel_no_lead: "Ninguém no papel principal",
   issueLabel_multiple_leads: "Mais de uma pessoa no papel principal",

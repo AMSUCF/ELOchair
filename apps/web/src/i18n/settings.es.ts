@@ -78,6 +78,8 @@ export const settingsEs: Record<keyof typeof settingsEn, string> = {
   settingsLabel_field_min: "Número más pequeño",
   settingsLabel_field_max: "Número más grande",
   settingsLabel_field_integer: "Solo números enteros",
+  settingsLabel_field_maxFiles: "Máximo de archivos",
+  settingsLabel_field_maxMegabytes: "Tamaño máximo de cada archivo, en megabytes",
   settingsLabel_pool_name: "Nombre",
   settingsLabel_pool_blindMode: "Cómo ven quienes revisan a las personas autoras",
   settingsLabel_pool_reviewsPerSubmission: "Revisiones por propuesta",

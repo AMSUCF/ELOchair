@@ -256,6 +256,7 @@ export const submissionEn = {
   issue_out_of_range_min: "Enter a number that is {min} or more.",
   issue_out_of_range_max: "Enter a number that is {max} or less.",
   issue_not_integer: "Enter a whole number.",
+  issue_too_many_files: "At most {max} here ({count} now). Remove one.",
   issue_generic: "Check this value.",
   issue_choose_country: "Choose a country from the list, or leave the field empty.",
   issue_choose_language:
@@ -403,6 +404,7 @@ export const submissionEn = {
   issueLabel_required: "A required answer is missing",
   issueLabel_wrong_kind: "An answer of the wrong kind",
   issueLabel_unknown_option: "Unknown option",
+  issueLabel_too_many_files: "Too many files",
   issueLabel_team_size: "Wrong number of people",
   issueLabel_no_lead: "No lead",
   issueLabel_multiple_leads: "More than one lead",
