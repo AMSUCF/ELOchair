@@ -27,6 +27,11 @@ export const decisionsEs: Record<keyof typeof decisionsEn, string> = {
   decisionOutcome_waitlisted: "lista de espera",
   decisionOutcome_rejected: "rechazar",
   decisionSendWhere: "Se envía con las demás, en la página Decisiones.",
+  decisionTestDoes:
+    "Esta es una decisión de prueba, sobre una propuesta de prueba. Registrarla aquí no avisa a nadie. Se envía desde la página «Usuarios de prueba», con «Enviar las decisiones de prueba», aparte de las decisiones reales del congreso y en cualquier fase del congreso. Hasta entonces puedes cambiarla o retirarla.",
+  decisionTestSendWhere:
+    "Se envía desde la página «Usuarios de prueba», con «Enviar las decisiones de prueba».",
+  decisionTestToPage: "Usuarios de prueba: enviar las decisiones de prueba",
   decisionSendLater:
     "Se podrá enviar cuando el congreso esté en la fase «{deciding}», en la página Decisiones.",
   decisionTold: "A las personas autoras se les comunicó el {date}: «{status}».",
@@ -83,6 +88,16 @@ export const decisionsEs: Record<keyof typeof decisionsEn, string> = {
   sendNotYet:
     "Todavía no se pueden enviar las decisiones: el congreso está en la fase «{phase}». Se podrán enviar cuando esté en «{deciding}», cuando las revisiones ya no se puedan cambiar.",
   sendOpen: "Enviar las decisiones",
+  sendTestTitle: "Enviar las decisiones de prueba",
+  sendTestDoes:
+    "Esto hace con las propuestas de prueba de este congreso lo que «Enviar las decisiones» hace en la página Decisiones con las reales: sale cada decisión de prueba registrada y aún sin enviar, la propuesta de prueba recibe su nuevo estado, y sus autores de prueba reciben el correo con el resultado y los comentarios de las personas revisoras de prueba. Nada sale del sistema: esos correos se guardan en esta página, en «Correo para las personas de prueba». Ninguna propuesta real se cuenta, se cambia ni recibe aviso.",
+  sendTestNothing:
+    "No hay ninguna decisión de prueba pendiente de envío. Registra una en la página de una propuesta de prueba, en «Decisión».",
+  sendTestOpen: "Enviar las decisiones de prueba",
+  sendTestAsk: "¿Enviar estas decisiones de prueba?",
+  sendTestCounts:
+    "Estos números cuentan solo las propuestas de prueba de este congreso. Las personas son personas de prueba: su correo se guarda en esta página y no se envía a nadie.",
+  sendTestDo: "Sí, enviar las decisiones de prueba",
   sendAsk: "¿Enviar estas decisiones?",
   sendWill_accepted: "Propuestas a las que se comunicará «aceptada»: {n}",
   sendWill_waitlisted: "Propuestas a las que se comunicará «en lista de espera»: {n}",

@@ -169,17 +169,25 @@ export function DecisionsPage() {
 /**
  * Sending the decisions: what waits, and the one step that sends it. The button moves nothing:
  * it opens the confirmation in its place.
+ *
+ * One component for two sends that never meet (spec 04). On the Decisions page it sends the
+ * conference's real decisions. With `test`, on "Test users", it sends the decisions of the
+ * conference's test proposals: the same confirmation with its numbers and its three emails,
+ * the same token, another address, and words that say nothing leaves the system.
  */
-function SendDecisions({
+export function SendDecisions({
   slug,
   phase,
   config,
   waiting,
   onChanged,
+  test = false,
 }: {
   slug: string;
   phase: ConferencePhase;
   config: ConferenceConfig;
+  /** The test send (spec 04): the conference's test decisions, whatever the phase. */
+  test?: boolean;
   /** What waits to be sent as the page last read it. */
   waiting: SendConfirmation;
   /** The page is read again: what waits now, or nothing where it could not be read. */
@@ -252,10 +260,12 @@ function SendDecisions({
     busily(async () => {
       if (!asked) return;
       setNote("");
-      const res = await api<SendSummary>(`/api/conferences/${slug}/decisions/send`, {
-        method: "POST",
-        body: { token: asked.token },
-      });
+      const res = await api<SendSummary>(
+        test
+          ? `/api/conferences/${slug}/test-people/decisions/send`
+          : `/api/conferences/${slug}/decisions/send`,
+        { method: "POST", body: { token: asked.token } },
+      );
       if (res.ok) {
         const sent = res.data;
         return close(
@@ -296,14 +306,16 @@ function SendDecisions({
 
   return (
     <section className="send-decisions" aria-labelledby="send-decisions">
-      <h2 id="send-decisions">{t("sendTitle")}</h2>
-      <p>{t("sendDoes")}</p>
+      <h2 id="send-decisions" tabIndex={-1}>
+        {t(test ? "sendTestTitle" : "sendTitle")}
+      </h2>
+      <p>{t(test ? "sendTestDoes" : "sendDoes")}</p>
       <StatusLine said={said} />
       {asked ? (
         <Ask
           level="h3"
-          question={t("sendAsk")}
-          yes={t("sendDo")}
+          question={t(test ? "sendTestAsk" : "sendAsk")}
+          yes={t(test ? "sendTestDo" : "sendDo")}
           busy={busy}
           note={note}
           onYes={send}
@@ -317,7 +329,7 @@ function SendDecisions({
             <li>{t("sendWill_undecided", { n: asked.undecided })}</li>
             {asked.dropped > 0 && <li>{t("sendWill_dropped", { n: asked.dropped })}</li>}
           </ul>
-          <p>{t("sendCounts")}</p>
+          <p>{t(test ? "sendTestCounts" : "sendCounts")}</p>
           <p>{t("sendFinal")}</p>
           <EmailPreviews config={config} emails={asked.emails} />
         </Ask>
@@ -339,12 +351,12 @@ function SendDecisions({
               aria-disabled={busy ? "true" : undefined}
               onClick={open}
             >
-              {t("sendOpen")}
+              {t(test ? "sendTestOpen" : "sendOpen")}
             </button>
           </p>
         </>
       ) : (
-        <p>{t("sendNothing")}</p>
+        <p>{t(test ? "sendTestNothing" : "sendNothing")}</p>
       )}
     </section>
   );

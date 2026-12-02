@@ -66,9 +66,16 @@ function useDecision(url: string) {
 export function ProposalDecisionSection({
   slug,
   submissionId,
+  test = false,
 }: {
   slug: string;
   submissionId: string;
+  /**
+   * A test proposal (spec 04): its decision is a test. It is recorded here as a real one is,
+   * and sent in a step of its own, from "Test users": the section says so in place of what
+   * it says about the Decisions page.
+   */
+  test?: boolean;
 }) {
   const { lang, t } = useT();
   const url = `/api/conferences/${slug}/decisions/submissions/${submissionId}`;
@@ -162,7 +169,7 @@ export function ProposalDecisionSection({
   return (
     <section className="decision" aria-labelledby="decision">
       {heading}
-      {data.takes === "yes" && <p>{t("decisionDoes")}</p>}
+      {data.takes === "yes" && <p>{t(test ? "decisionTestDoes" : "decisionDoes")}</p>}
       <p>
         {t("decisionReviews", { sent: data.reviews.sent, asked: data.reviews.asked })}{" "}
         {data.reviews.sent > 0 &&
@@ -197,9 +204,11 @@ export function ProposalDecisionSection({
             : t("decisionNone")}{" "}
           {data.recorded &&
             data.takes === "yes" &&
-            (data.canSend
-              ? t("decisionSendWhere")
-              : t("decisionSendLater", { deciding: t(phaseKey("deciding")) }))}
+            (test
+              ? t("decisionTestSendWhere")
+              : data.canSend
+                ? t("decisionSendWhere")
+                : t("decisionSendLater", { deciding: t(phaseKey("deciding")) }))}
         </p>
       )}
       <StatusLine said={said} />
@@ -232,9 +241,18 @@ export function ProposalDecisionSection({
         data.recorded && <p className="actions">{takeBackButton}</p>
       )}
       <p>
-        <Link className="block-link" to={`/${lang}/c/${slug}/decisions`}>
-          {t("decisionToPage")}
-        </Link>
+        {test ? (
+          <Link
+            className="block-link"
+            to={{ pathname: `/${lang}/c/${slug}/test-users`, hash: "#send-decisions" }}
+          >
+            {t("decisionTestToPage")}
+          </Link>
+        ) : (
+          <Link className="block-link" to={`/${lang}/c/${slug}/decisions`}>
+            {t("decisionToPage")}
+          </Link>
+        )}
       </p>
     </section>
   );

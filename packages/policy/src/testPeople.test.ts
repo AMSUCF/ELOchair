@@ -1,4 +1,11 @@
-import { CONFERENCE_PHASES, type ConferenceConfig, type Submission } from "@elochair/schema";
+import {
+  CONFERENCE_PHASES,
+  type ConferenceConfig,
+  type Decision,
+  decisionsCanBeRecorded,
+  decisionsCanBeSent,
+  type Submission,
+} from "@elochair/schema";
 import { describe, expect, it } from "vitest";
 import { isAssignedReviewer, type SubmissionContext, submissionAccess } from "./access";
 import { ACTION_TIMING, type SubmissionAction, timingAllows } from "./actions";
@@ -10,6 +17,16 @@ import {
   reviewerOffer,
   takesReviewers,
 } from "./assignments";
+import {
+  type DecisionsRecord,
+  decisionsSendable,
+  projectAuthorDecision,
+  projectDecisions,
+  projectProposalDecision,
+  projectSendSummary,
+  sendPlan,
+  takesDecision,
+} from "./decisions";
 import { emailRoles, noticesWait, notificationHolds, projectEmailChoices } from "./notifications";
 import type { SubmissionRecord } from "./projections";
 import {
@@ -467,5 +484,177 @@ describe("test reviewers", () => {
       expect(notificationHolds(chair, kind, ctx(true, "reviewing"), 5), kind).toBe(false);
       expect(notificationHolds(admin, kind, ctx(true, "reviewing"), 5), kind).toBe(false);
     }
+  });
+
+  /*
+   * Decisions on test proposals (step 3): recorded and sent whatever the phase, in a world of
+   * their own; told to the test proposal's confirmed people and to nobody else.
+   */
+  const decision = (submissionId: string, more: Partial<Decision> = {}): Decision => ({
+    id: `d-${submissionId}`,
+    conferenceId: K,
+    submissionId,
+    outcome: "accepted",
+    decidedByPersonId: "chair",
+    decidedAt: "2027-02-01T10:00:00Z",
+    sentAt: null,
+    sentByPersonId: null,
+    comments: null,
+    ...more,
+  });
+  const sent = (submissionId: string): Decision =>
+    decision(submissionId, {
+      sentAt: "2027-02-01T11:00:00Z",
+      sentByPersonId: "chair",
+      comments: ["MARK-comment-KRAM"],
+    });
+  const decisionsRecord = (
+    world: "real" | "test",
+    submissions: SubmissionRecord[],
+    decisions: Decision[],
+    phase = "cfp_open",
+  ): DecisionsRecord => ({
+    conferenceId: K,
+    config,
+    phase,
+    ...(world === "test" ? { test: true } : {}),
+    submissions,
+    decisions,
+    reviews: [],
+  });
+
+  it("a test proposal takes a decision whatever the phase, once it was sent in; a real one from review on, as before", () => {
+    for (const phase of CONFERENCE_PHASES) {
+      expect(takesDecision(ctx(true, phase)), phase).toBe("yes");
+      expect(takesDecision(ctx(true, phase, "waitlisted")), phase).toBe("yes");
+      expect(takesDecision(ctx(true, phase, "draft")), phase).toBe("not_under_consideration");
+      expect(takesDecision(ctx(true, phase, "withdrawn")), phase).toBe("not_under_consideration");
+      for (const status of ["accepted", "rejected"] as const) {
+        expect(takesDecision(ctx(true, phase, status)), phase).toBe("decided");
+      }
+      expect(takesDecision(ctx(false, phase)), phase).toBe(
+        decisionsCanBeRecorded(phase) ? "yes" : "not_in_review",
+      );
+      // The test send goes out whatever the phase; the real one from `deciding` on.
+      expect(decisionsSendable({ phase, test: true }), phase).toBe(true);
+      expect(decisionsSendable({ phase }), phase).toBe(decisionsCanBeSent(phase));
+      const section = (test: boolean) =>
+        projectProposalDecision(
+          chair,
+          decisionsRecord(test ? "test" : "real", [ctx(test, phase)], [], phase),
+          test ? "t" : "r",
+        );
+      expect(section(true), phase).toMatchObject({ takes: "yes", canSend: true });
+      expect(section(false)?.canSend, phase).toBe(decisionsCanBeSent(phase));
+    }
+    // The Decision section is the chair's, in person: never a test person's, whatever a row says.
+    const rec = decisionsRecord("test", [ctx(true)], [decision("t")]);
+    expect(projectProposalDecision(chair, rec, "t")?.recorded).toMatchObject({
+      outcome: "accepted",
+    });
+    for (const who of [testReviewer, testAuthor, realReviewer, track, elsewhere, agent("C")]) {
+      expect(projectProposalDecision(who, rec, "t")).toBeNull();
+    }
+  });
+
+  it("a send is planned from one world: neither counts, sends or drops a decision of the other, whatever it is handed", () => {
+    const real = ctx(false, "deciding");
+    const test = ctx(true, "deciding");
+    const both = [real, test];
+    const decisions = [decision("r", { outcome: "rejected" }), decision("t")];
+    // Both worlds in one record, as no loader hands them over: the plan keeps to its own.
+    const realPlan = sendPlan(decisionsRecord("real", both, decisions, "deciding"));
+    expect(realPlan.send.map((p) => p.decision.submissionId)).toEqual(["r"]);
+    expect(realPlan.dropped).toEqual([]);
+    const testPlan = sendPlan(decisionsRecord("test", both, decisions, "deciding"));
+    expect(testPlan.send.map((p) => p.decision.submissionId)).toEqual(["t"]);
+    expect(testPlan.dropped).toEqual([]);
+    // What is undecided is counted in its own world too.
+    expect(sendPlan(decisionsRecord("real", both, [], "deciding")).undecided).toBe(1);
+    expect(sendPlan(decisionsRecord("test", both, [], "deciding")).undecided).toBe(1);
+    // The numbers a chair confirms are those of the plan, and say whether it can go out now.
+    const summary = (world: "real" | "test", phase: string) => {
+      const rec = decisionsRecord(world, both, decisions, phase);
+      return projectSendSummary(chair, rec, sendPlan(rec));
+    };
+    expect(summary("real", "cfp_open")).toMatchObject({ canSend: false, rejected: 1, accepted: 0 });
+    expect(summary("test", "cfp_open")).toMatchObject({ canSend: true, rejected: 0, accepted: 1 });
+    expect(
+      projectSendSummary(testAuthor, decisionsRecord("test", both, decisions), testPlan),
+    ).toBeNull();
+    // A decision whose test proposal was withdrawn since is dropped by the test send only.
+    const gone = [real, ctx(true, "deciding", "withdrawn")];
+    expect(sendPlan(decisionsRecord("test", gone, decisions)).dropped.map((d) => d.id)).toEqual([
+      "d-t",
+    ]);
+    expect(sendPlan(decisionsRecord("real", gone, decisions)).dropped).toEqual([]);
+    // The Decisions page holds no test proposal, whatever it is handed.
+    const page = projectDecisions(chair, decisionsRecord("real", both, decisions, "deciding"));
+    expect(page?.pools.flatMap((p) => p.items.map((i) => i.id))).toEqual(["r"]);
+    expect(page?.pools.find((p) => p.key === "p")).toMatchObject({ proposals: 1 });
+  });
+
+  it("a test proposal's decision is told to its confirmed test people once it is sent, and to nobody else", () => {
+    const rec: SubmissionRecord = {
+      ...ctx(true, "cfp_open", "accepted"),
+      contributions: [
+        {
+          submissionId: "t",
+          personId: "test-author",
+          role: "lead",
+          position: 0,
+          status: "confirmed",
+        },
+        {
+          submissionId: "t",
+          personId: "test-two",
+          role: "coauthor",
+          position: 1,
+          status: "confirmed",
+        },
+        {
+          submissionId: "t",
+          personId: "test-three",
+          role: "coauthor",
+          position: 2,
+          status: "invited",
+        },
+      ] as SubmissionContext["contributions"],
+    };
+    const confirmedCoAuthor = person("test-two", { testOf: K });
+    const invited = person("test-three", { testOf: K });
+    // Before it is sent: nobody, its owner included.
+    for (const who of [testAuthor, confirmedCoAuthor, invited, testReviewer, chair]) {
+      expect(projectAuthorDecision(who, rec, [decision("t")]), who.personId).toBeNull();
+    }
+    // Once it is sent: its owner and its confirmed co-author, with the comments as they were sent.
+    for (const who of [testAuthor, confirmedCoAuthor]) {
+      expect(projectAuthorDecision(who, rec, [sent("t")])).toMatchObject({
+        outcome: "accepted",
+        comments: ["MARK-comment-KRAM"],
+      });
+    }
+    // Nobody else: someone invited and not confirmed, its reviewer, a chair (who reads it where
+    // chairs do), a real person carrying its owner's id, a test person of another conference,
+    // an agent, the public.
+    const others: Viewer[] = [
+      invited,
+      testReviewer,
+      chair,
+      admin,
+      site,
+      person("test-author"),
+      person("test-author", { testOf: "other" }),
+      agent("M"),
+      agent("C"),
+      { kind: "public" },
+    ];
+    for (const who of others) expect(projectAuthorDecision(who, rec, [sent("t")])).toBeNull();
+    // A real proposal's decision is its real authors' as before, and no test person's.
+    const realRec = { ...ctx(false, "deciding", "accepted") };
+    expect(projectAuthorDecision(person("test-author"), realRec, [sent("r")])?.outcome).toBe(
+      "accepted",
+    );
+    expect(projectAuthorDecision(testAuthor, realRec, [sent("r")])).toBeNull();
   });
 });

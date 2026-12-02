@@ -5,6 +5,7 @@ import {
   decisionOutcomesFor,
   decisionsCanBeRecorded,
   decisionsCanBeSent,
+  isTestAddress,
   type Person,
   plainText,
   RECOMMENDATIONS,
@@ -80,14 +81,29 @@ export function takesDecision(ctx: Pick<SubmissionContext, "submission" | "phase
   if (!awaitsDecision(ctx.submission)) {
     return DECIDED.has(ctx.submission.status) ? "decided" : "not_under_consideration";
   }
+  // A test proposal (spec 04) is decided whatever the phase, once it was sent in: a chair
+  // tries the whole road when they like, and nothing real is touched by it.
+  if (ctx.submission.test) return "yes";
   return decisionsCanBeRecorded(ctx.phase) ? "yes" : "not_in_review";
 }
 
-/** Everything needed to say what was decided at a conference, and what sending would do. */
+/**
+ * Everything needed to say what was decided at a conference, and what sending would do: for
+ * one world at a time (spec 04). The real one holds the conference's real proposals with their
+ * decisions and sent reviews, and is what every reader is given unless it asks. The test one
+ * (`test`) holds the conference's test proposals with theirs, and nothing real. Sending is
+ * planned from one record, so a send of one world never counts, lists or sends a decision of
+ * the other.
+ */
 export type DecisionsRecord = {
   conferenceId: string;
   config: ConferenceConfig;
   phase: string;
+  /**
+   * The record of the conference's test proposals (spec 04): their decisions are recorded and
+   * sent whatever the phase, in a step of their own, apart from the real send.
+   */
+  test?: boolean;
   /** The conference's submissions, each with the person records of its people. */
   submissions: SubmissionRecord[];
   /** Every decision of the conference: those waiting to be sent, and those that were. */
@@ -98,6 +114,17 @@ export type DecisionsRecord = {
    */
   reviews: readonly Review[];
 };
+
+/**
+ * Whether the decisions of a record can be sent now: a conference's real ones from `deciding`
+ * on; its test ones (spec 04) whatever the phase.
+ */
+export const decisionsSendable = (rec: Pick<DecisionsRecord, "phase" | "test">): boolean =>
+  rec.test === true || decisionsCanBeSent(rec.phase);
+
+/** Whether a proposal belongs to the world a record is of: test proposals to the test one. */
+const ofThisWorld = (rec: Pick<DecisionsRecord, "test">, s: SubmissionContext["submission"]) =>
+  (s.test === true) === (rec.test === true);
 
 /** The decision recorded for a proposal and not sent yet, if there is one. */
 export function waitingDecision(
@@ -232,8 +259,13 @@ export const decisionsPosition = (
  */
 export function projectDecisions(viewer: Viewer, rec: DecisionsRecord): DecisionsView | null {
   if (!canManagePeople(viewer, rec.conferenceId)) return null;
+  // Real proposals only: a test proposal (spec 04) is on no list and in no count of this page,
+  // whatever it is handed. Its decision is recorded on its own page.
   const open = rec.submissions.filter(
-    (s) => s.submission.conferenceId === rec.conferenceId && awaitsDecision(s.submission),
+    (s) =>
+      s.submission.conferenceId === rec.conferenceId &&
+      !s.submission.test &&
+      awaitsDecision(s.submission),
   );
   const mine = open.filter((s) => canDecide(viewer, s));
   const pools = rec.config.reviewPools.map((pool): DecisionsPool => {
@@ -323,7 +355,7 @@ export function projectProposalDecision(
       asked: reviewPoolOf(ctx)?.reviewsPerSubmission ?? 0,
       recommendations: recommendationsOf(sent),
     },
-    canSend: decisionsCanBeSent(rec.phase),
+    canSend: decisionsSendable({ phase: rec.phase, test: ctx.submission.test === true }),
   };
 }
 
@@ -366,6 +398,11 @@ export function sendPlan(rec: DecisionsRecord): SendPlan {
   const dropped: Decision[] = [];
   for (const decision of waiting) {
     const record = byId.get(decision.submissionId);
+    // A decision about a proposal of the other world (spec 04) is not this send's at all:
+    // neither sent nor dropped, whatever was handed in. (Whoever loads the record hands over
+    // one world's decisions; a decision whose proposal is not among the record's is dropped,
+    // as before, so that loader must never hand over the other world's.)
+    if (record && !ofThisWorld(rec, record.submission)) continue;
     // Only what can be recorded for a proposal can be sent to it: nothing for a proposal that
     // is no longer decided, and no second "waiting list" for one that is on it.
     if (
@@ -386,7 +423,9 @@ export function sendPlan(rec: DecisionsRecord): SendPlan {
       recipients: [...ids]
         .sort()
         .flatMap((id) => record.people.get(id) ?? [])
-        .filter((p) => p.email !== ""),
+        // A test proposal's people are test people (spec 04): whoever a row names besides,
+        // and the app writes no such row, is told nothing and counted nowhere.
+        .filter((p) => p.email !== "" && (!rec.test || isTestAddress(p.email))),
       comments: commentsForAuthors(rec, decision.submissionId),
     });
   }
@@ -397,6 +436,7 @@ export function sendPlan(rec: DecisionsRecord): SendPlan {
     undecided: rec.submissions.filter(
       (s) =>
         s.submission.conferenceId === rec.conferenceId &&
+        ofThisWorld(rec, s.submission) &&
         s.submission.status === "submitted" &&
         awaitsDecision(s.submission) &&
         !decided.has(s.submission.id),
@@ -434,7 +474,7 @@ export type SendSummary = {
  */
 export function projectSendSummary(
   viewer: Viewer,
-  rec: Pick<DecisionsRecord, "conferenceId" | "phase">,
+  rec: Pick<DecisionsRecord, "conferenceId" | "phase" | "test">,
   plan: SendPlan,
 ): SendSummary | null {
   if (!canManagePeople(viewer, rec.conferenceId)) return null;
@@ -442,7 +482,7 @@ export function projectSendSummary(
     plan.send.filter((p) => p.decision.outcome === outcome).length;
   return {
     view: "send_decisions",
-    canSend: decisionsCanBeSent(rec.phase),
+    canSend: decisionsSendable(rec),
     accepted: told("accepted"),
     waitlisted: told("waitlisted"),
     rejected: told("rejected"),

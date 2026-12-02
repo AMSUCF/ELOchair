@@ -8,6 +8,7 @@ import {
   type DecisionsRecord,
   type DecisionsView,
   decisionsPosition,
+  decisionsSendable,
   type PersonViewer,
   type ProposalDecision,
   projectAuthorDecision,
@@ -28,7 +29,6 @@ import {
   type DecisionOutcome,
   type DecisionWording,
   decisionOutcomesFor,
-  decisionsCanBeSent,
   decisionWording,
 } from "@elochair/schema";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
@@ -37,7 +37,7 @@ import type { Deps } from "../context";
 import type { CursorCodec } from "../cursor";
 import type { Db } from "../db/client";
 import { decisions, reviews, submissions } from "../db/schema";
-import { deliverPending, enqueueMail } from "../mail";
+import { deliverPending, enqueueProposalMail } from "../mail";
 import {
   type ConferenceRow,
   loadDecisions,
@@ -46,6 +46,7 @@ import {
   loadSubmissionRecords,
   shareConference,
   toReview,
+  whichOf,
 } from "../repo";
 import { Refusal } from "../routes/common";
 import { decisionMessage } from "../templates";
@@ -100,20 +101,33 @@ async function sentReviewsOf(db: Db, submissionId: string) {
   return rows.map(toReview);
 }
 
-/** Everything packages/policy needs to say what was decided at a conference. */
+/**
+ * Which decisions a reader is given (spec 04): the conference's real ones, or those of its
+ * test proposals. Real is what every reader gets unless it asks.
+ */
+export type World = "real" | "test";
+
+/**
+ * Everything packages/policy needs to say what was decided at a conference, in one world: its
+ * real proposals with their decisions and sent reviews, or (`world`) its test proposals with
+ * theirs. Nothing of the other world is in it. `records`, where the caller has them already,
+ * are of that same world.
+ */
 export async function loadDecisionsRecord(
   db: Db,
   conference: ConferenceRow,
   records?: SubmissionRecord[],
+  world: World = "real",
 ): Promise<DecisionsRecord> {
   return {
     conferenceId: conference.id,
     config: conference.config,
     phase: conference.phase,
-    submissions: records ?? (await loadSubmissionRecords(db, conference)),
-    decisions: await loadDecisions(db, conference.id),
+    ...(world === "test" ? { test: true } : {}),
+    submissions: records ?? (await loadSubmissionRecords(db, conference, undefined, world)),
+    decisions: await loadDecisions(db, conference.id, undefined, world),
     // Sent reviews only: a draft is its reviewer's own, and is not read for a chair.
-    reviews: await loadSentReviews(db, conference.id),
+    reviews: await loadSentReviews(db, conference.id, world),
   };
 }
 
@@ -169,7 +183,9 @@ export async function proposalDecision(
   submissionId: string,
 ): Promise<ProposalDecision | null> {
   if (!canManagePeople(viewer, conference.id)) return null;
-  const [record] = await loadSubmissionRecords(db, conference, { submissionId });
+  // The proposal of either world: a test proposal's decision (spec 04) is recorded on its
+  // own page, as a real one's is. Whose it is to decide is the policy's to say (canDecide).
+  const [record] = await loadSubmissionRecords(db, conference, { submissionId }, "any");
   if (!record || !canDecide(viewer, record)) return null;
   return projectProposalDecision(
     viewer,
@@ -177,8 +193,9 @@ export async function proposalDecision(
       conferenceId: conference.id,
       config: conference.config,
       phase: conference.phase,
+      ...(record.submission.test ? { test: true } : {}),
       submissions: [record],
-      decisions: await loadDecisions(db, conference.id, { submissionId }),
+      decisions: await loadDecisions(db, conference.id, { submissionId }, whichOf(record)),
       reviews: await sentReviewsOf(db, submissionId),
     },
     submissionId,
@@ -197,11 +214,12 @@ async function asDecidingChair(
   k: ConferenceRow,
   submissionId: string,
 ): Promise<{ actor: PersonViewer; conference: ConferenceRow; record: SubmissionRecord }> {
-  await lockProposal(tx, k, submissionId);
+  // The world the proposal belongs to is read from its row, under its lock.
+  const { which } = await lockProposal(tx, k, submissionId);
   const actor = await stillChair(tx, viewer, k.id);
   const conference = await shareConference(tx, k.id);
   if (!conference) throw new Refusal(404, "not_found");
-  const [record] = await loadSubmissionRecords(tx, conference, { submissionId });
+  const [record] = await loadSubmissionRecords(tx, conference, { submissionId }, which);
   if (!record || !canDecide(actor, record)) throw new Refusal(404, "not_found");
   return { actor, conference, record };
 }
@@ -308,11 +326,16 @@ export async function takeBackDecision(
  * the three emails, subject and text, in every language (`emails`). Two sends have the same
  * token exactly when they would do the same and mail the same. It is a hash, and holds
  * nothing that can be read back.
+ *
+ * It also names the world it was made for (spec 04): the token of the test send is never the
+ * token of the real one, also where neither has anything to send, so a confirmation of one is
+ * never taken for a confirmation of the other. A real send's token is made as it always was.
  */
-export const planToken = (plan: SendPlan, emails: DecisionWording): string =>
+export const planToken = (plan: SendPlan, emails: DecisionWording, world: World = "real"): string =>
   createHash("sha256")
     .update(
       JSON.stringify({
+        ...(world === "test" ? { world } : {}),
         send: plan.send.map((p) => [
           p.decision.id,
           p.decision.outcome,
@@ -334,19 +357,21 @@ export type SendConfirmation = SendSummary & { emails: DecisionWording; token: s
 
 /**
  * What sending the decisions would do now, for a chair of the conference in person: numbers,
- * and the token of the plan they describe. Null for anyone else.
+ * and the token of the plan they describe. Null for anyone else. Of the conference's real
+ * decisions, or (`world`) of its test ones: never of both.
  */
 export async function sendConfirmation(
   db: Db,
   viewer: Viewer,
   conference: ConferenceRow,
+  world: World = "real",
 ): Promise<SendConfirmation | null> {
   if (!canManagePeople(viewer, conference.id)) return null;
-  const rec = await loadDecisionsRecord(db, conference);
+  const rec = await loadDecisionsRecord(db, conference, undefined, world);
   const plan = sendPlan(rec);
   const summary = projectSendSummary(viewer, rec, plan);
   const emails = decisionWording(conference.config.messages);
-  return summary && { ...summary, emails, token: planToken(plan, emails) };
+  return summary && { ...summary, emails, token: planToken(plan, emails, world) };
 }
 
 /**
@@ -366,13 +391,22 @@ export async function sendConfirmation(
  * so that it is said once and does not wait for good. Where it is all that waits, nothing is
  * sent and it stays: a chair can take it back on its proposal's page (a withdrawn proposal's;
  * a draft is no chair's to open, and its decision goes with the next ones that are sent).
+ *
+ * One code path for two sends that never meet (spec 04). `world` is the input: the real send
+ * (the Decisions page) takes the rows of real proposals, reads the real record and sends real
+ * decisions; the test send ("Test users") takes the rows of the conference's test proposals,
+ * reads the test record and sends test decisions, whatever the phase. Neither counts, lists,
+ * drops or sends a decision of the other, and the token of one is refused by the other. The
+ * test send's emails go to test people, whose mail is kept and never delivered; a line of
+ * mail.ts refuses any other address for a test proposal.
  */
 export async function sendDecisions(
   deps: Deps,
   viewer: PersonViewer,
   k: ConferenceRow,
-  v: { token: string },
+  v: { token: string; world?: World },
 ): Promise<SendSummary> {
+  const world: World = v.world ?? "real";
   const now = deps.now();
   const origin = new URL(deps.env.APP_ORIGIN).origin;
   const sent = await deps.db.transaction(async (txRaw) => {
@@ -383,7 +417,15 @@ export async function sendDecisions(
     const waiting = await tx
       .selectDistinct({ submissionId: decisions.submissionId })
       .from(decisions)
-      .where(and(eq(decisions.conferenceId, k.id), isNull(decisions.sentAt)));
+      .innerJoin(submissions, eq(submissions.id, decisions.submissionId))
+      .where(
+        and(
+          eq(decisions.conferenceId, k.id),
+          isNull(decisions.sentAt),
+          // This world's proposals, and no other's.
+          eq(submissions.test, world === "test"),
+        ),
+      );
     const held = new Set(
       waiting.length === 0
         ? []
@@ -394,6 +436,7 @@ export async function sendDecisions(
               .where(
                 and(
                   eq(submissions.conferenceId, k.id),
+                  eq(submissions.test, world === "test"),
                   inArray(
                     submissions.id,
                     waiting.map((w) => w.submissionId),
@@ -407,16 +450,16 @@ export async function sendDecisions(
     const actor = await stillChair(tx, viewer, k.id);
     const conference = await shareConference(tx, k.id);
     if (!conference) throw new Refusal(404, "not_found");
-    if (!decisionsCanBeSent(conference.phase)) throw new Refusal(409, "not_deciding");
-
     // Everything is read again under those locks: the plan as it is when this commits.
-    const rec = await loadDecisionsRecord(tx, conference);
+    const rec = await loadDecisionsRecord(tx, conference, undefined, world);
+    // Real decisions go out from `deciding` on; test ones whatever the phase.
+    if (!decisionsSendable(rec)) throw new Refusal(409, "not_deciding");
     const plan = sendPlan(rec);
     const summary = projectSendSummary(actor, rec, plan);
     if (!summary) throw new Refusal(403, "forbidden");
     // The wording of the conference as it is under its row: what the emails below are made of.
     const emails = decisionWording(conference.config.messages);
-    const token = planToken(plan, emails);
+    const token = planToken(plan, emails, world);
     // A decision recorded for another proposal since the rows were taken is in the plan and
     // not under a lock of ours: it is also not what the token names, so nothing is sent.
     const all = [...plan.send.map((p) => p.decision), ...plan.dropped];
@@ -438,8 +481,10 @@ export async function sendDecisions(
       for (const person of recipients) {
         const lang = personLang(person, conference);
         const at = mailContext(conference, record, lang, origin);
-        await enqueueMail(
+        // Mail about a proposal: for a test proposal, to a test person's address or to nobody.
+        await enqueueProposalMail(
           tx,
+          s,
           DECISION_MESSAGES[decision.outcome],
           decisionMessage(conference.config, lang, person.email, {
             outcome: decision.outcome,
@@ -492,14 +537,16 @@ export async function authorDecision(
   submissionId: string,
 ): Promise<AuthorDecision | null> {
   if (viewer.kind !== "person") return null;
-  const loaded = await loadSubmission(db, submissionId);
+  // A proposal of either world: a test proposal's own people are test people (spec 04), and
+  // the policy gives it to nobody else as a submitter.
+  const loaded = await loadSubmission(db, submissionId, "any");
   // Asked before anything of a decision is read: for whoever is not its owner or a confirmed
   // co-author, none is.
   if (!loaded || submissionAccess(viewer, loaded.rec) !== "submitter") return null;
   return projectAuthorDecision(
     viewer,
     loaded.rec,
-    await loadDecisions(db, loaded.conference.id, { submissionId }),
+    await loadDecisions(db, loaded.conference.id, { submissionId }, whichOf(loaded.rec)),
   );
 }
 

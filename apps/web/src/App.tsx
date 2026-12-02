@@ -1,5 +1,5 @@
 import { dressedAs } from "@elochair/schema/pure";
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Link,
   Navigate,
@@ -202,12 +202,62 @@ export function RootError() {
  * every page says who they are viewing as and at which conference, with the way back. It
  * stays in view when the page scrolls. The line is there from the start, empty, so that a
  * screen reader says its words when they arrive (role="status").
+ *
+ * Staying in view, it covers the top of the page, and nothing that takes focus may come to rest
+ * under it (WCAG 2.2, 2.4.11 Focus Not Obscured): the top of whatever has focus is at or below
+ * the bar's lower edge. Two things hold that while the bar is shown.
+ *
+ * The page keeps the bar's height free at its top for whatever the browser scrolls into view
+ * (the root's scroll-padding-top): a control the keyboard moves to, a heading or a list of
+ * problems the app focuses, a part of the page a link names. The height is the bar's own,
+ * measured, and measured again whenever the bar changes size (a longer name, larger text, a
+ * narrower window); it goes when the bar does.
+ *
+ * That room is not enough by itself, and what it leaves out is not a matter of sizes. For a
+ * text field the browser brings the place where typing goes into view, not the field: it stops
+ * once the first line is clear, with the field's own top edge, its border and padding, still
+ * under the bar. So the rule is also held directly: whenever focus arrives on something whose
+ * top is above the bar's lower edge, the page moves by exactly that much. It is done as the
+ * focus arrives, when the browser has already moved the page as far as it will, on what is
+ * there then: no timer, and nothing to wait for. An element taller than the room that is
+ * left cannot be wholly in view; its top is clear of the bar all the same.
  */
 function ActingBar({ acting, name }: { acting: Menu["acting"]; name: string }) {
   const { lang, t } = useT();
   const navigate = useNavigate();
   const [failed, setFailed] = useState(false);
   const busy = useRef(false);
+  const bar = useRef<HTMLDivElement>(null);
+  const shown = acting !== null;
+  // Before the page's own effects run, which is when a page focuses its heading.
+  useLayoutEffect(() => {
+    const el = bar.current;
+    if (!shown || !el) return;
+    const root = document.documentElement;
+    const keepRoom = () => {
+      root.style.scrollPaddingTop = `${Math.ceil(el.getBoundingClientRect().height)}px`;
+    };
+    keepRoom();
+    const resized = new ResizeObserver(keepRoom);
+    resized.observe(el);
+    const clearOfBar = (event: FocusEvent) => {
+      const target = event.target;
+      // The bar's own button is in the bar; the link that skips to the content is placed at
+      // the top of the window when it has focus, and drawn in front of the bar (layout.css).
+      if (!(target instanceof Element) || el.contains(target)) return;
+      if (target.classList.contains("skip-link")) return;
+      const under = el.getBoundingClientRect().bottom - target.getBoundingClientRect().top;
+      // By whole pixels, rounded up: a page does not move by part of one, and what is left of
+      // a part would be left under the bar.
+      if (under > 0) window.scrollBy({ top: -Math.ceil(under), behavior: "instant" });
+    };
+    document.addEventListener("focusin", clearOfBar);
+    return () => {
+      resized.disconnect();
+      document.removeEventListener("focusin", clearOfBar);
+      root.style.removeProperty("scroll-padding-top");
+    };
+  }, [shown]);
   async function returnToYourself() {
     if (!acting || busy.current) return;
     busy.current = true;
@@ -222,7 +272,7 @@ function ActingBar({ acting, name }: { acting: Menu["acting"]; name: string }) {
     navigate(`/${lang}/c/${acting.slug}/test-users`);
   }
   return (
-    <div className="acting-bar" role="status">
+    <div className="acting-bar" role="status" ref={bar}>
       {acting && (
         <>
           <span className="acting-who">
