@@ -10,6 +10,7 @@ import {
   projectEmailChoices,
   reviewsOpen,
   type StoredChoices,
+  type SubmissionRecord,
   unsentReviews,
 } from "@elochair/policy";
 import {
@@ -24,7 +25,7 @@ import {
   REVIEW_EMAILS,
   reviewReminderWindow,
 } from "@elochair/schema";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { audit } from "../audit";
 import type { Deps } from "../context";
 import type { Db } from "../db/client";
@@ -33,6 +34,7 @@ import {
   conferences,
   notificationChoices,
   notifications,
+  people,
   reviewReminders,
 } from "../db/schema";
 import { enqueueMail, type MailMessage } from "../mail";
@@ -54,6 +56,7 @@ import {
   reviewReminderMessage,
   reviewsCompleteMessage,
 } from "../templates";
+import { testReviewers } from "./testPeople";
 
 /*
  * The emails of the review phase (spec 03, §1.7): new assignments and one reminder to a
@@ -83,6 +86,15 @@ import {
  *   reminder, until the day reviews are due.
  * The job takes none of the locks of services/roles.ts: what it reads may be a moment old, and
  * someone taken off a proposal in that moment may still be told of it.
+ *
+ * Test people (spec 04). A test reviewer is told what a reviewer is told, by their own choices:
+ * a new assignment (at once, whatever the phase: a test proposal is reviewed in any) and the
+ * reminder, when the conference's reviewers get theirs. Both are written to a test person's
+ * address, which nothing is ever delivered to (mail.ts): they are kept, for the chairs to read
+ * on "Test users". Nothing about a test proposal is written to a chair: it is not recorded
+ * where it happens (services/reviews.ts), and would not hold here if it were (notificationHolds).
+ * Each person's notices are read against the proposals of their own world, so a notice that
+ * names a proposal of the other one finds nothing and is dropped.
  */
 
 /** The message each kind of notification is sent as: also the `kind` of its outbox row. */
@@ -311,6 +323,14 @@ async function answerNotifications(
   const conference = await getConferenceById(db, conferenceId);
   if (!conference) return done;
   const summaryAt = dailyHourAtOrBefore(now, conference.config.timezone, REVIEW_EMAILS.dailyHour);
+  const testPeople = new Set(
+    (
+      await db
+        .select({ id: people.id })
+        .from(people)
+        .where(eq(people.testOfConferenceId, conferenceId))
+    ).map((r) => r.id),
+  );
   const stored = (
     await db
       .select()
@@ -337,6 +357,7 @@ async function answerNotifications(
       kind,
       frequency: kind === "assigned" ? choices.assignments : choices.chairNotices,
       phase: conference.phase,
+      test: testPeople.has(first.personId),
       pending: rows.map(toPending),
       summaryAt,
     };
@@ -347,8 +368,20 @@ async function answerNotifications(
   const due = groups.filter((g) => !noticesWait(g.asked));
   if (due.length === 0) return done;
 
-  const records = await loadSubmissionRecords(db, conference);
-  const submissions = new Map(records.map((r) => [r.submission.id, r]));
+  // The proposals of one world, real or test, read when someone of that world is due.
+  const worlds = new Map<"real" | "test", Map<string, SubmissionRecord>>();
+  const proposalsOf = async (which: "real" | "test") => {
+    const read =
+      worlds.get(which) ??
+      new Map(
+        (await loadSubmissionRecords(db, conference, undefined, which)).map((r) => [
+          r.submission.id,
+          r,
+        ]),
+      );
+    worlds.set(which, read);
+    return read;
+  };
   // How many reviews of each proposal are sent now, and nothing of what they say: a proposal
   // that was announced as having all its reviews must still have them (the chairs may have
   // raised the committee's number since).
@@ -361,6 +394,7 @@ async function answerNotifications(
   for (const { personId, kind, rows, asked } of due) {
     const to = await recipient(db, personId);
     if (!to) continue;
+    const submissions = await proposalsOf(asked.test ? "test" : "real");
     const plan = planNotices(to.viewer, { ...asked, submissions, sentReviews });
     if (plan.action === "wait") continue;
     const mails = plan.emails.map((email) =>
@@ -418,6 +452,10 @@ async function answerNotifications(
  * passed. If the chairs move the day afterwards, it is another day: reviewers are reminded of
  * it in its turn. A day that was reminded once stays reminded, also when the chairs move the
  * day away and back. Returns how many reminders were put in the outbox.
+ *
+ * The conference's test reviewers (spec 04) are reminded with its reviewers, of the test
+ * proposals they have not sent a review of and by their own choice: the reminder is kept, as
+ * all mail to a test person is. They are counted apart in the audit row.
  */
 async function remind(
   deps: Pick<Deps, "db" | "env">,
@@ -441,44 +479,62 @@ async function remind(
 
   const { config } = conference;
   const origin = new URL(deps.env.APP_ORIGIN).origin;
-  const records = await loadSubmissionRecords(db, conference);
-  // Which reviews were sent, and nothing of what they say.
-  const sent = (await loadSentReviews(db, conference.id)).map((r) => ({
-    submissionId: r.submissionId,
-    reviewerId: r.reviewerId,
-  }));
-  const reviewers = await db
-    .selectDistinct({ personId: conferenceRoles.personId })
-    .from(conferenceRoles)
-    .where(
-      and(eq(conferenceRoles.conferenceId, conference.id), eq(conferenceRoles.role, "reviewer")),
-    );
   const stored = (
     await db
       .select()
       .from(notificationChoices)
       .where(eq(notificationChoices.conferenceId, conference.id))
   ).map(toStored);
-  const mails: MailMessage[] = [];
-  for (const { personId } of reviewers) {
-    const mine = stored.find((s) => s.personId === personId);
-    if (!choicesInForce(personId, conference.id, mine).reminder) continue;
-    const to = await recipient(db, personId);
-    if (!to) continue;
-    const count = unsentReviews(to.viewer, records, sent);
-    if (count === 0) continue;
-    const lang = mailLang(to.person.languages, config.defaultLanguage);
-    const at = links(origin, lang, conference.slug);
-    mails.push(
-      reviewReminderMessage(config, lang, to.person.email, {
-        conference: localize(config.title, lang, config.defaultLanguage),
-        count,
-        link: at.reviews,
-        choices: at.choices,
-        deadline: formatDeadline(window.closes.toISOString(), config.timezone, lang),
-      }),
+  /** The reminders of one world: its reviewers, its proposals, its sent reviews. */
+  const remindersOf = async (which: "real" | "test", reviewerIds: readonly string[]) => {
+    const records = await loadSubmissionRecords(db, conference, undefined, which);
+    // Which reviews were sent, and nothing of what they say.
+    const sent = (await loadSentReviews(db, conference.id, which)).map((r) => ({
+      submissionId: r.submissionId,
+      reviewerId: r.reviewerId,
+    }));
+    const mails: MailMessage[] = [];
+    for (const personId of reviewerIds) {
+      const mine = stored.find((s) => s.personId === personId);
+      if (!choicesInForce(personId, conference.id, mine).reminder) continue;
+      const to = await recipient(db, personId);
+      if (!to) continue;
+      const count = unsentReviews(to.viewer, records, sent);
+      if (count === 0) continue;
+      const lang = mailLang(to.person.languages, config.defaultLanguage);
+      const at = links(origin, lang, conference.slug);
+      mails.push(
+        reviewReminderMessage(config, lang, to.person.email, {
+          conference: localize(config.title, lang, config.defaultLanguage),
+          count,
+          link: at.reviews,
+          choices: at.choices,
+          deadline: formatDeadline(window.closes.toISOString(), config.timezone, lang),
+        }),
+      );
+    }
+    return mails;
+  };
+  const reviewers = await db
+    .selectDistinct({ personId: conferenceRoles.personId })
+    .from(conferenceRoles)
+    .innerJoin(people, eq(people.id, conferenceRoles.personId))
+    .where(
+      and(
+        eq(conferenceRoles.conferenceId, conference.id),
+        eq(conferenceRoles.role, "reviewer"),
+        // Real people: a test reviewer has no such row, and is reminded below.
+        isNull(people.testOfConferenceId),
+      ),
     );
-  }
+  const mails = await remindersOf(
+    "real",
+    reviewers.map((r) => r.personId),
+  );
+  const testMails = await remindersOf(
+    "test",
+    (await testReviewers(db, conference)).map((r) => r.personId),
+  );
   return db.transaction(async (txRaw) => {
     const tx = txRaw as unknown as Db;
     // One row for the conference and this day, and its key refuses a second: a run that
@@ -489,15 +545,22 @@ async function remind(
       .onConflictDoNothing({ target: [reviewReminders.conferenceId, reviewReminders.reviewsDue] })
       .returning({ conferenceId: reviewReminders.conferenceId });
     if (marked.length === 0) return 0;
-    for (const mail of mails) await enqueueMail(tx, "review_reminder", mail, now);
+    for (const mail of [...mails, ...testMails]) {
+      await enqueueMail(tx, "review_reminder", mail, now);
+    }
     await audit(tx, "system", {
       action: "review_reminder.sent",
       conferenceId: conference.id,
       targetType: "conference",
       targetId: conference.id,
-      details: { reminded: mails.length, reviewsDue: window.closes.toISOString() },
+      details: {
+        reminded: mails.length,
+        reviewsDue: window.closes.toISOString(),
+        // Kept, never sent: the conference's test reviewers, where any was reminded.
+        ...(testMails.length ? { test: testMails.length } : {}),
+      },
     });
-    return mails.length;
+    return mails.length + testMails.length;
   });
 }
 

@@ -451,10 +451,18 @@ test.describe("conference settings", () => {
    * ("test-room", in review: its call is closed for everyone but its test people), which
    * nothing else reads, and it leaves that conference as it found it.
    */
-  test("a chair views the conference as a test author, whose proposal and mail are kept apart, and resets", async () => {
-    test.slow();
+  test("a chair views the conference as a test author and as a test reviewer, whose proposal, review and mail are kept apart, and resets", async () => {
+    test.setTimeout(240_000);
     const ROOM = "test-room";
     const TITLE = "A test paper about attention";
+    const REVIEWER = "Test reviewer 1 (Scientific committee)";
+    const REVIEWER_ADDRESS = `${ROOM}.reviewer1.scientific@testpeople.invalid`;
+    const REVIEW = `A test review, written while viewing as a reviewer: ${words(30)}.`;
+    const runJob = async () =>
+      expect((await chair.request.get("/api/_test/notifications/run")).ok()).toBe(true);
+    // The committee that reviews a talk, read while the chair is still themselves.
+    const pool = (await stored(chair, ROOM)).config.reviewPools.find((p) => p.key === "scientific");
+    if (!pool) throw new Error("test-room has no scientific committee");
     const header = chair.locator(".site-header");
     const bar = chair.locator(".acting-bar");
     const menu = chair.getByRole("navigation", { name: "Conference management" });
@@ -601,15 +609,163 @@ test.describe("conference settings", () => {
     await expect(card.locator(".test-badge")).toHaveText("Test");
     await expect(chair.getByRole("link", { name: /^Download/ })).toHaveCount(0);
     await expectAccessibleInBothThemes(chair);
-    // Its page, for a chair: labelled, said to be a test proposal, and nothing of the review.
+    // Its page, for a chair: labelled, said to be a test proposal, with no decision to record.
     await card.getByRole("link", { name: TITLE }).click();
     await expect(chair).toHaveURL(new RegExp(`${proposal}$`));
     await expect(chair.getByRole("heading", { level: 1, name: TITLE })).toBeVisible();
     await expect(chair.locator("main .test-badge")).toHaveText("Test");
     await expect(chair.getByText(/^This is a test proposal, made by a test user\./)).toBeVisible();
-    await expect(chair.getByRole("region", { name: "Reviewers" })).toHaveCount(0);
+    await expect(chair.getByRole("region", { name: "Decision" })).toHaveCount(0);
     await expect(chair.getByRole("alert")).toHaveCount(0);
+    // Its reviewers are assigned here, as a real proposal's are: the test reviewers of its
+    // committee are offered, and nobody else. The section says what a test proposal's are.
+    const reviewers = chair.getByRole("region", { name: "Reviewers" });
+    await expect(
+      reviewers.getByText(
+        /^This is a test proposal: only the test reviewers of its committee can be assigned to it\./,
+      ),
+    ).toBeVisible();
+    await expect(reviewers.getByText(/anonymized: without the authors' names/)).toBeVisible();
+    const offered = reviewers
+      .getByRole("list", { name: "Assign a reviewer" })
+      .getByRole("listitem");
+    await expect(offered).toHaveCount(2);
+    await expect(offered.first()).toContainText(REVIEWER);
+    await expect(offered.first()).toContainText(REVIEWER_ADDRESS);
+    await expect(offered.nth(1)).toContainText("Test reviewer 2 (Scientific committee)");
+    const assign = reviewers.getByRole("button", { name: `Assign ${REVIEWER} to this proposal` });
+    await expectTouchTarget(assign);
     await expectAccessibleInBothThemes(chair);
+    await expectNoHorizontalScroll(chair);
+    await assign.click();
+    await expect(reviewers.getByRole("status").first()).toHaveText(
+      `${REVIEWER} is now a reviewer of this proposal.`,
+    );
+    await expect(offered).toHaveCount(1);
+
+    // "View as" a test reviewer: listed under its committee, and it lands on "My reviews".
+    await chair.goto(`/en/c/${ROOM}/test-users`);
+    const testReviewers = chair.getByRole("region", { name: "Test reviewers" });
+    await expect(testReviewers.getByRole("heading", { level: 3 })).toHaveText([
+      "Scientific committee",
+      "Artistic committee",
+    ]);
+    await expect(testReviewers.getByRole("listitem")).toHaveCount(4);
+    await expect(
+      testReviewers.getByRole("list", { name: "Scientific committee" }).getByRole("listitem"),
+    ).toHaveText([new RegExp(`^${REVIEWER.replace(/[()]/g, "\\$&")}`), /^Test reviewer 2/]);
+    const asReviewer = chair.getByRole("button", { name: `View as ${REVIEWER}` });
+    await expectTouchTarget(asReviewer);
+    await expectAccessibleInBothThemes(chair);
+    for (const width of [360, 390]) {
+      await chair.setViewportSize({ width, height: 844 });
+      await expectNoHorizontalScroll(chair);
+    }
+    await asReviewer.click();
+    await expect(chair).toHaveURL(/\/en\/reviews$/);
+    await expect(chair.getByRole("heading", { level: 1, name: "My reviews" })).toBeVisible();
+    // The bar is still one line with the longer name, the way back in view, at both widths.
+    await expect(bar).toContainText(`Viewing as ${REVIEWER}`);
+    for (const width of [360, 390]) {
+      await chair.setViewportSize({ width, height: 844 });
+      expect((await bar.boundingBox())?.height ?? 99).toBeLessThanOrEqual(48);
+      await expect(back).toBeInViewport({ ratio: 1 });
+      await expectNoHorizontalScroll(chair);
+    }
+    await expect(header.getByRole("link", { name: "Manage conference" })).toHaveCount(0);
+    // Their own choice about emails, made while acting: an email for each new assignment.
+    await chair.goto("/en/me");
+    const emails = chair.getByRole("region", { name: "Emails about reviewing" });
+    await emails
+      .getByRole("group", { name: "When proposals are assigned to you" })
+      .getByRole("radio", { name: "An email for each one" })
+      .check();
+    await emails.getByRole("button", { name: /^Save email choices for / }).click();
+    await expect(emails.getByRole("status")).toHaveText(/^Your email choices for .* are saved\.$/);
+
+    // The list has the test proposal, though no real reviewer could write a review of anything
+    // differently: it is open, and says what is not started.
+    await chair.goto("/en/reviews");
+    const mine = chair.locator("li.card").filter({ hasText: TITLE });
+    await expect(mine).toHaveCount(1);
+    await expect(mine.locator(".badge")).toHaveText("Not started");
+    await expectAccessibleInBothThemes(chair);
+    await mine.getByRole("link").click();
+    // Read as the scientific committee reads: anonymized. The title and the abstract, a line
+    // that says why nobody is named, and no name or address of the test author.
+    await expect(chair).toHaveURL(new RegExp(`${proposal}$`));
+    await expect(chair.getByRole("heading", { level: 1, name: TITLE })).toBeVisible();
+    await expect(
+      chair.getByText(
+        "You are reading this proposal as one of its reviewers. The review is anonymized: the authors' names are not shown.",
+      ),
+    ).toBeVisible();
+    await expect(chair.getByRole("heading", { name: "People" })).toHaveCount(0);
+    await expect(chair.locator("main")).not.toContainText("Test author");
+    await expect(chair.locator("main")).not.toContainText("@testpeople.invalid");
+    // The review: a draft first, then sent, and changed afterwards.
+    const review = chair.getByRole("region", { name: "Your review" });
+    const said = review.getByRole("status");
+    const comments = review.getByLabel("Comments for the authors");
+    await comments.fill(words(3));
+    await review.getByRole("button", { name: "Save draft" }).click();
+    await expect(said).toHaveText(/^Draft saved\./);
+    for (const criterion of pool.criteria) {
+      await review
+        .getByRole("group", { name: criterion.label.en ?? "", exact: true })
+        .getByRole("radio", { name: String(criterion.max), exact: true })
+        .check();
+    }
+    await review
+      .getByRole("group", { name: "Your recommendation" })
+      .getByRole("radio", { name: "Accept" })
+      .check();
+    await comments.fill(REVIEW);
+    await review.getByRole("button", { name: "Send review" }).click();
+    await expect(said).toHaveText(/^Your review was sent\. The chairs can read it now\./);
+    await expectTouchTarget(review.getByRole("button", { name: "Change my review" }));
+    await expectAccessibleInBothThemes(chair);
+    await expectNoHorizontalScroll(chair);
+    await chair.goto("/en/reviews");
+    await expect(mine.locator(".badge")).toHaveText("Sent");
+
+    // Back to themselves. The chair reads the review on the test proposal's page, with who
+    // wrote it, and the email the reviewer would have got among the kept mail.
+    await back.click();
+    await expect(chair).toHaveURL(new RegExp(`/en/c/${ROOM}/test-users$`));
+    await expect(bar).toBeHidden();
+    await runJob();
+    await chair.reload();
+    const assignment = kept.getByRole("listitem").filter({ hasText: "assigned to you for review" });
+    await expect(assignment).toHaveCount(1);
+    await expect(assignment).toContainText(`To ${REVIEWER}`);
+    await assignment.locator("summary").click();
+    await expect(assignment).toContainText("Newly assigned: 1");
+    const handed = await chair.request.get(
+      `/api/_test/outbox/latest?to=${encodeURIComponent(REVIEWER_ADDRESS)}`,
+    );
+    expect(handed.ok() ? await handed.json() : null).toBeNull();
+    await chair.goto(`${proposal}#reviewers`);
+    const theirs = reviewers
+      .getByRole("list", { name: "Reviewers", exact: true })
+      .getByRole("listitem")
+      .filter({ hasText: REVIEWER });
+    await expect(theirs).toHaveCount(1);
+    await expect(theirs).toContainText(REVIEW);
+    await expect(theirs).toContainText("Accept");
+    // A sent review keeps its reviewer, as for any proposal.
+    await expect(theirs.getByRole("button", { name: /^Remove from this proposal/ })).toHaveCount(0);
+    await expectAccessibleInBothThemes(chair);
+    await expectNoHorizontalScroll(chair);
+    // The real pages know nothing of it: no proposal waits for reviewers, and nobody reviews.
+    await chair.goto(`/en/c/${ROOM}/assignments`);
+    await expect(chair.getByRole("heading", { level: 1, name: "Assignments" })).toBeVisible();
+    await expect(chair.locator("main")).not.toContainText(TITLE);
+    await expect(chair.locator("main")).not.toContainText("Test reviewer");
+    await chair.goto(`/en/c/${ROOM}/people`);
+    await expect(chair.getByRole("heading", { level: 1, name: "People" })).toBeVisible();
+    await expect(chair.locator("main")).not.toContainText("Test reviewer");
+    await expect(chair.locator("main")).not.toContainText("@testpeople.invalid");
 
     // "Reset test data" asks first, in its place, and says what will go.
     await chair.goto(`/en/c/${ROOM}/test-users`);
@@ -620,7 +776,7 @@ test.describe("conference settings", () => {
       chair.getByRole("heading", { name: "Remove the test data of this conference?" }),
     ).toBeFocused();
     await expect(
-      chair.getByText("Test proposals: 1. Kept emails: 1. They cannot be brought back."),
+      chair.getByText("Test proposals: 1. Kept emails: 2. They cannot be brought back."),
     ).toBeVisible();
     const yes = chair.getByRole("button", { name: "Yes, remove it" });
     await expectTouchTarget(yes);
@@ -628,14 +784,25 @@ test.describe("conference settings", () => {
     // Cancelling removes nothing, and gives the focus back to the button.
     await chair.getByRole("button", { name: "Cancel" }).click();
     await expect(reset).toBeFocused();
-    await expect(kept.getByRole("listitem")).toHaveCount(1);
+    await expect(kept.getByRole("listitem")).toHaveCount(2);
     await reset.click();
     await yes.click();
-    const done = chair.getByText("Removed. Test proposals: 1. Kept emails: 1.");
+    const done = chair.getByText("Removed. Test proposals: 1. Kept emails: 2.");
     await expect(done).toBeFocused();
     await expect(chair.getByText("No email has been kept yet.")).toBeVisible();
-    // The test people are still there, and the proposal is gone for good.
+    // The test people are still there, and the proposal is gone for good, with its review:
+    // the test reviewer's list is empty again, and their choice about emails as it began.
     await expect(authors).toHaveCount(2);
+    await expect(testReviewers.getByRole("listitem")).toHaveCount(4);
+    await asReviewer.click();
+    await expect(chair).toHaveURL(/\/en\/reviews$/);
+    await expect(chair.locator("li.card")).toHaveCount(0);
+    const choices = (await (await chair.request.get("/api/me/notifications")).json()) as {
+      conferences: { reviewer: { assignments: string } | null }[];
+    };
+    expect(choices.conferences.map((k) => k.reviewer?.assignments)).toEqual(["daily"]);
+    await back.click();
+    await expect(chair).toHaveURL(new RegExp(`/en/c/${ROOM}/test-users$`));
     expect(
       (await chair.request.get(`/api${proposal.replace("/en/s/", "/submissions/")}`)).status(),
     ).toBe(404);

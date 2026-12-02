@@ -69,6 +69,10 @@ export const assignmentsPt: Record<keyof typeof assignmentsEn, string> = {
     "Ainda não é possível atribuir ninguém: a chamada não fechou. Será possível quando passar a data de encerramento, ou quando o congresso estiver em revisão.",
   reviewersTakes_not_under_consideration:
     "Esta proposta já não admite novas atribuições: foi retirada, ou a sua decisão já foi enviada às pessoas autoras. Ainda pode retirar quem a tem atribuída.",
+  reviewersTestDoes:
+    "Esta é uma proposta de teste: só lhe podem ser atribuídas as pessoas revisoras de teste da sua comissão. Quem atribuir aqui poderá lê-la a partir desse momento, {how}, e revê-la em qualquer fase do congresso. Para ser essa pessoa, prima «Ver como» na página «Utilizadores de teste». O email que receberia fica guardado aí, e não é enviado a ninguém.",
+  reviewersTestNoCandidates:
+    "Não é possível atribuir a esta proposta mais nenhuma pessoa revisora de teste desta comissão.",
   reviewersNoCandidates:
     "Ninguém desta comissão pode rever esta proposta. A presidência convida quem revê na página Pessoas.",
   reviewersFind: "Procurar por nome ou endereço de email",

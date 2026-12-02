@@ -1,6 +1,6 @@
 # Spec 04: Test people
 
-Status: step 1 is built (test people, "View as", test authors and their proposals, kept mail, reset). Steps 2 and 3 are written here and not built.
+Status: steps 1 and 2 are built (test people, "View as", test authors and their proposals, kept mail, reset; test reviewers, their assignments and reviews). Step 3 is written here and not built.
 
 ## Why
 
@@ -15,10 +15,10 @@ A chair wants to see the conference as an author and as a reviewer see it, witho
 ### 1.1 Test people
 
 - Each conference has built-in **test people** that nobody else can be: two test authors (step 1), and two test reviewers for each review committee (step 2).
-- They are rows of `people`, marked with the conference they belong to (`test_of_conference_id`) and which of its test people they are (`test_key`: `author1`, `author2`).
+- They are rows of `people`, marked with the conference they belong to (`test_of_conference_id`) and which of its test people they are (`test_key`: `author1`, `author2`; `reviewer1.<committee>`, `reviewer2.<committee>`, the committee being its review pool's key).
 - Their addresses are in a domain no mail system delivers to: `<conference>.<key>@testpeople.invalid` (`.invalid` is reserved). `isTestAddress()` in `packages/schema` is the one test of it, and every guard below reads it.
-- They begin with plain names in the conference's default language ("Test author 1").
-- They come into being when a chair first opens the page "Test users", not at a migration. Making them is audited (§1.6).
+- They begin with plain names in the conference's default language ("Test author 1", "Test reviewer 1 (Scientific committee)").
+- They come into being when a chair first opens the page "Test users", not at a migration; the test reviewers of a committee that is added later are made at the next visit. Making them is audited (§1.6).
 
 ### 1.2 View as
 
@@ -34,25 +34,26 @@ A chair wants to see the conference as an author and as a reviewer see it, witho
 - **A test person cannot sign in.** No sign-in link or code is made for a test person's address: the request is answered as always and nothing is written or sent. No session is opened for one, whatever token is presented.
 - **Nor is anyone a test person by an emailed link.** The link in an invitation to a test proposal leads nowhere, for whoever holds it: to that link the proposal does not exist. The mail is kept where the chairs read it, links and all, and a chair who was since removed must not be the test person with it. A test co-author answers in the app, with a chair viewing as them.
 - **A test person exists only in its conference.** It cannot start, read or join anything at another conference.
-- **It runs nothing.** It is no site admin, chair, admin or track chair, whatever a row says (`loadPersonViewer`, `isConferenceChair`). The People page cannot invite its address to a role, and the command line refuses to grant it one or to make it a site admin.
+- **It runs nothing.** It is no site admin, chair, admin or track chair, whatever a row says (`loadPersonViewer`, `isConferenceChair`): no row of roles is read for a test person at all. A test reviewer is a reviewer by its key alone (§1.8). The People page cannot invite its address to a role, and the command line refuses to grant it one or to make it a site admin.
 - **A real proposal cannot invite a test person's address.** The refusal says that the address cannot be invited, and no more: whether a conference has test people is its chairs' to know.
 
 ### 1.4 Test proposals
 
 - A proposal started by a test author is a **test proposal**, for good: `submissions.test`, set at creation and never changed.
 - **Its people are test people of its conference only.** Inviting any other address from it is refused, in a plain sentence. Its invitations reach no mailbox, and are not held to the day's limits on invitations, which guard real ones: neither the first one nor one sent again. Sending the same invitation again is held to once an hour, for a test proposal as for a real one: that is part of what a chair is trying out.
-- **It is never public, and no agent of either tier is given it.** Its people have it as authors have theirs; the conference's chairs read it once it was sent in, under a "Test" label. Nobody else is given anything of it (`testSubmissionAccess`): a real person or a test person of another conference is not one of its people, whatever a row says.
+- **It is never public, and no agent of either tier is given it.** Its people have it as authors have theirs; the conference's chairs read it once it was sent in, under a "Test" label; the test reviewers assigned to it read it as its committee's reviewers read (§1.8). Nobody else is given anything of it (`testSubmissionAccess`): a real person or a test person of another conference is not one of its people, whatever a row says.
 - **And the reverse: a test person is given of a real proposal what the public is,** whatever a row says of them (`submissionAccess`). Both are held by a generated property over every kind of viewer and every status (`packages/policy/src/blindness.test.ts`).
 - **It is counted nowhere.** `loadSubmissionRecords` and `loadSubmission` (`apps/server/src/repo.ts`) give real proposals unless the reader asks otherwise (`Which`), also when one proposal is asked for by its id. So a test proposal is not in the figures on "Manage conference", not in either export, not in the presenter cap, not in what a settings save checks, not in the assignments, the reviews, the decisions, the review emails or the People page's counts, and not in what an agent reads.
 - **The readers that ask:** a proposal's own page and every change its people make to it; an invitation's answer in the app; "My submissions" of a test person; and "Submissions" when a chair turns on the filter "Test proposals", which then lists only those, each labelled. Asked by anyone but a chair of the conference, that filter changes nothing, not even a count.
 - **The call does not bind it.** A test author starts, edits, submits, takes back to draft, withdraws and deletes whatever the phase and whatever the dates say, and a test co-author confirms. `timingAllows()` in `packages/policy` takes the test mark as an input; a real proposal is bound exactly as before.
-- Until step 2, nothing of the review reaches a test proposal: it takes no reviewer and no decision, and those routes answer that it does not exist.
+- Until step 3, no decision is recorded on a test proposal: to those routes it does not exist, and its page shows no Decision section.
 
 ### 1.5 Mail
 
 - **Mail to a test person is kept and never sent.** The delivery pass skips every row addressed to the test domain, and refuses to hand one to the transport whatever claimed it. The row is as it was written, the links in it too.
 - **Chairs read it** on "Test users", under "Mail to test people", newest first, twenty at a time: exactly what an author would get.
-- **Nothing about test data is written to a real person.** A test proposal's people are test people, and every email about a proposal goes to its people.
+- **Nothing about test data is written to a real person.** A test proposal's people are test people, and every email about a proposal goes to its people. What a chair would be told about a real proposal (a reviewer gave it back, it has all its reviews) is not recorded for a test one, and would not hold if it were (`notificationHolds`).
+- **A test reviewer is told what a reviewer is told, by their own choices,** which follow the rule its reviews follow: they are listed and set on "Your account", while a chair acts as them, in whatever phase the conference is, an archived one included (real people have no choices at an archived conference, as before; `projectEmailChoices`). What it is told: a new assignment (at once, whatever the phase) and the reminder before reviews are due (with the conference's reviewers, when theirs goes out). Both are kept, as all mail to a test person is.
 
 ### 1.6 Audit
 
@@ -63,15 +64,32 @@ A chair wants to see the conference as an author and as a reviewer see it, witho
 
 ### 1.7 Reset
 
-- **"Reset test data"** on "Test users", for the chair group, read again under the roles lock in the transaction that removes (as beginning to act is): it removes every test proposal of the conference with all that hangs on it, the mail kept for its test people, and their rows in the ledger of invitations (`invitation_sends`), which names a proposal without a foreign key and so does not go with it: the rows that name one of those proposals and the rows a test person sent or was sent, those of test drafts deleted earlier among them. After it no table names a test proposal of the conference, except the audit log, which is never deleted from and holds ids only. The real ledger is not touched. The test people stay as they began: their profiles are cleared and what they agreed to is forgotten. A confirmation in its place says how many proposals and emails will go.
+- **"Reset test data"** on "Test users", for the chair group, read again under the roles lock in the transaction that removes (as beginning to act is): it removes every test proposal of the conference with all that hangs on it, the mail kept for its test people, and their rows in the ledger of invitations (`invitation_sends`), which names a proposal without a foreign key and so does not go with it: the rows that name one of those proposals and the rows a test person sent or was sent, those of test drafts deleted earlier among them. After it no table names a test proposal of the conference, except the audit log, which is never deleted from and holds ids only. The real ledger is not touched. What hangs on a test proposal goes with its row, each by its foreign key: its people, its assignments and the record of those released, its reviews (sent ones and drafts), a conflict a test reviewer declared with it, and the notices waiting about it. The test people stay as they began: their profiles are cleared, what they agreed to is forgotten, and their choices about emails are the defaults again. A confirmation in its place says how many proposals and emails will go.
 - It takes the rows of the test proposals first, as every write to a proposal takes its row (the one lock order, spec 02, §1.9), so a test author's write runs wholly before it or wholly after it, and two resets at once remove everything once between them. A test proposal started at the very moment of a reset may outlive it.
 - **The command line** has `reset-test-data <slug>`, which removes the test people as well. Run it before rolling the app back to a version that does not know test people. That version takes what is left for real: it counts and lists and exports the test proposals, hands the kept mail to the mail system (which cannot deliver it), and would make a sign-in link for a test address. After the command it finds nothing of the feature but four unused columns. The test people go too, because a version that does not know them would let someone invite one of their addresses or give it a role; they are made again when a chair next opens "Test users".
+
+### 1.8 Test reviewers (step 2)
+
+- **Who they are.** Two for each review committee of the conference, listed on "Test users" under their committee, each with "View as", which lands on "My reviews".
+- **Tied to the committee by the key alone.** `loadPersonViewer` reads `test_key` and gives a test reviewer the reviewer's role for that one committee, at its own conference. No row of `conference_roles` is written for one, so every reader of the conference's reviewers is given real people without having to ask: the People page, who is offered for a proposal, the loads on the Assignments page, the reminder. A role row that existed all the same gives a test person nothing, and is not listed. A test reviewer whose committee the conference no longer has is not listed, cannot be chosen for "View as", and reviews for nobody; the command line's reset removes it. (A session that was already viewing as one when its committee was removed goes on as a test person with nothing to review, until the chair returns to themselves.) Mail that was kept for it is still shown and counted, and the reset removes it.
+- **Two worlds.** Who reviews what is loaded for one world at a time (`loadReviewersRecord`): the real one (real proposals, the people who hold the reviewer's role, their sent reviews) is what every reader gets unless it asks; the test one holds the conference's test proposals, its test reviewers and their reviews. The policy keeps them apart as well, whatever it is handed (`isAssignedReviewer`, `couldReview`).
+- **Assigning.** A chair assigns on the test proposal's own page, reached through the filter "Test proposals", as for a real one. A test proposal takes only test reviewers of its committee, and a test reviewer only test proposals: anyone else is refused as a stranger is (409 `not_offered`), in the service, whatever the request says, and is not offered on the screen. A test proposal that was sent in takes its reviewers at once, whatever the phase and the call's dates (`takesReviewers`).
+- **Reviewing.** Viewing as a test reviewer, the chair has "My reviews" with the assigned test proposals, reads each exactly as that committee's reviewers read (anonymized where the committee is: nothing is added to the reviewer's view, not even the "Test" label), saves a draft, sends a review, changes it, and uses "I cannot review this proposal", whatever the phase (`reviewOpenFor`). The day reviews are due locks nothing, for anyone. Real reviewers and real proposals are bound exactly as before.
+- **What chairs see.** On the test proposal's page: its reviewers, their sent reviews, and who gave it back, as for a real one, under the "Test" label. A sent review keeps its reviewer. Nothing of it is in any count, list, export or load elsewhere.
+- **Guards read no test data.**
+  - The rule that names cannot be shown once a reviewer was ever assigned under anonymized review reads real proposals only (`everAssigned`): a test assignment never stops the chairs from changing how real proposals are reviewed.
+  - The check that sent reviews stay within the form when the settings change reads sent reviews of real proposals only (`loadSentReviews`).
+  - A proposal that has had a reviewer keeps its format: for a test proposal this reads the test proposal's own assignments, test data about test data, as for a real one.
+  - A reviewer's load, the numbers on the Assignments and People pages, and the Decisions page count real proposals only.
+  - The reminder and the notices are decided for each person against the proposals of their own world: a notice that names a proposal of the other one finds nothing and is dropped.
+- **Acting is as in §1.2.** Who may act, that acting is being, and that the audit log names the chair with the test person in `actingAs`, hold unchanged: assigning is the chair's, in person, and an acting session is refused it.
+- **Blindness.** Two generated properties (`packages/policy/src/blindness.test.ts`) hold all of it over every kind of viewer: a test proposal is given to its test people, to the test reviewers assigned to it (exactly the view a real reviewer of the same proposal would get, and no more), and once sent in to the chair group; a test reviewer is given of a real proposal what the public is, and a real reviewer nothing of a test one.
 
 ## 2. Contracts
 
 | Route | Who | Notes |
 | --- | --- | --- |
-| `GET /api/conferences/:slug/test-people` | a chair of the conference, in person | makes the test people on the first visit; `{people, counts: {proposals, mail}, mail}` |
+| `GET /api/conferences/:slug/test-people` | a chair of the conference, in person | makes the test people that are missing; `{people, counts: {proposals, mail}, mail}`, each person with `kind` (`author`, `reviewer`) and, for a reviewer, its `committee` |
 | `GET /api/conferences/:slug/test-people/mail?offset=` | the same | a page of the kept mail, newest first |
 | `POST /api/conferences/:slug/test-people/:personId/act` | the same | the session acts as that test person; 404 for anyone who is not a test person of this conference |
 | `POST /api/conferences/:slug/test-people/reset` | the same | `{proposals, mail, people}` removed |
@@ -80,12 +98,16 @@ A chair wants to see the conference as an author and as a reviewer see it, witho
 | `GET /api/conferences/:slug/submissions?test=true` | a chair of the conference, in person | the conference's test proposals; for anyone else, an agent among them, the flag changes nothing |
 | `POST /api/invitations/info`, `/answer` | anyone with the emailed link | 400 `invalid_or_expired` and 404 for an invitation to a test proposal: nobody is a test person by a link |
 
-An acting session is the test person on all of these: the first four refuse it, as they refuse anyone who does not chair the conference.
+| `GET`, `POST`, `DELETE /api/conferences/:slug/assignments/submissions/:id…` | a chair of the conference, in person | for a test proposal: its test reviewers, and the test reviewers of its committee as the only ones offered; 409 `not_offered` for anyone else |
+| `GET /api/me/reviews`, `GET`/`PUT /api/submissions/:id/review`, `POST …/review/decline` | an acting session that is a test reviewer | its test proposals, whatever the phase; 404 for a real proposal |
+| `GET`, `PUT /api/me/notifications…` | the same | the test reviewer's own choices about emails |
 
-Migration 0012 is additive: `people.test_of_conference_id`, `people.test_key`, `submissions.test` (false for every row there is), `sessions.acting_as_person_id`.
+An acting session is the test person on all of these: the first four refuse it, as they refuse anyone who does not chair the conference, and so do the routes that assign.
+
+Migration 0012 is additive: `people.test_of_conference_id`, `people.test_key`, `submissions.test` (false for every row there is), `sessions.acting_as_person_id`. Step 2 needs no migration: a test reviewer's committee is in its key.
 
 ## 3. Steps
 
 1. **Built:** test people, view as, test authors and their proposals kept apart, mail kept, reset.
-2. **Test reviewers:** the role; assignments (a test proposal takes only test reviewers, and a test reviewer only test proposals); reviews; the notices. Reviewing a test proposal is not bound by the phase.
+2. **Built:** test reviewers (§1.8): two for each committee; assignments (a test proposal takes only test reviewers, and a test reviewer only test proposals); reviews, whatever the phase; the notices, kept; the reset.
 3. **Decisions on test proposals,** recorded and sent in a step of their own, apart from the real send, whatever the phase.

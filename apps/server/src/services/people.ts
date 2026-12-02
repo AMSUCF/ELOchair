@@ -110,14 +110,18 @@ export function toRoleInvitation(r: InvitationRow): RoleInvitation {
  * people who hold a role and for nobody else: an invitee's profile is not even read.
  */
 export async function loadPeopleRecord(db: Db, conference: ConferenceRow): Promise<PeopleRecord> {
-  const grants = await db
+  const rows = await db
     .select()
     .from(conferenceRoles)
     .where(eq(conferenceRoles.conferenceId, conference.id));
-  const holderIds = [...new Set(grants.map((g) => g.personId))];
-  const holders = holderIds.length
-    ? await db.select().from(people).where(inArray(people.id, holderIds))
-    : [];
+  const holderIds = [...new Set(rows.map((g) => g.personId))];
+  // A test person (spec 04) holds no role and is one of nobody's people, whatever a row says:
+  // the app writes no role row for one, and one that existed all the same is not listed.
+  const holders = (
+    holderIds.length ? await db.select().from(people).where(inArray(people.id, holderIds)) : []
+  ).filter((p) => p.testOfConferenceId === null);
+  const real = new Set(holders.map((p) => p.id));
+  const grants = rows.filter((g) => real.has(g.personId));
   const profiles = await db
     .select()
     .from(reviewerProfiles)

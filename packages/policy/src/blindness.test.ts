@@ -14,6 +14,7 @@ import {
   type Contribution,
   conferences,
   effectiveBlindMode,
+  findType,
   type Person,
   reviewersCanRead,
   type Submission,
@@ -22,7 +23,9 @@ import {
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { submissionAccess } from "./access";
+import { projectEmailChoices } from "./notifications";
 import { projectCheck, projectSubmission, type SubmissionRecord } from "./projections";
+import { isReviewerOf, projectOwnReview } from "./reviews";
 import { findLeaks } from "./testing";
 import type { AgentViewer, PersonViewer, Tier } from "./viewer";
 
@@ -373,6 +376,18 @@ const strangerLike = (viewer: PersonViewer): PersonViewer => ({
   personId: "99999999-9999-4999-8999-999999999999",
 });
 
+/** What the blind mode of a proposal's format keeps from its reviewers. */
+function hiddenFromReviewer(b: Built): string[] {
+  const mode = effectiveBlindMode(b.rec.config, b.rec.submission.typeKey);
+  const forbidden =
+    mode === "double"
+      ? [...identity(b), ...b.m.identifyingFields, ...unconfirmed(b)]
+      : mode === "single"
+        ? [...b.m.emails, ...b.m.bios, ...chairOnly(b), ...unconfirmed(b)]
+        : [...b.m.emails, ...chairOnly(b), ...unconfirmed(b)];
+  return [...forbidden, ...b.m.unknownField];
+}
+
 describe("reviewers", () => {
   it("never see what their submission type's blind mode hides, nor anyone unconfirmed", () => {
     fc.assert(
@@ -380,14 +395,7 @@ describe("reviewers", () => {
         const b = build(s);
         const out = projectSubmission(reviewer(b), b.rec);
         expect(out?.view).toBe("reviewer");
-        const mode = effectiveBlindMode(b.rec.config, b.rec.submission.typeKey);
-        const forbidden =
-          mode === "double"
-            ? [...identity(b), ...b.m.identifyingFields, ...unconfirmed(b)]
-            : mode === "single"
-              ? [...b.m.emails, ...b.m.bios, ...chairOnly(b), ...unconfirmed(b)]
-              : [...b.m.emails, ...chairOnly(b), ...unconfirmed(b)];
-        expect(findLeaks(out, [...forbidden, ...b.m.unknownField])).toEqual([]);
+        expect(findLeaks(out, hiddenFromReviewer(b))).toEqual([]);
         expect(valuesIn(out, b.m.countries)).toEqual([]);
         // ...while still getting what they need to review.
         expect(findLeaks(out, b.m.content)).toEqual(b.m.content);
@@ -920,7 +928,11 @@ describe("test proposals and test people", () => {
   type Who = {
     /** Whose id they carry: nobody's, the assigned reviewer's, the chair's, or a contributor's. */
     id: "stranger" | "reviewer" | "chair" | number;
-    roles: { role: ConferenceRole; here: boolean; scope: "all" | "its_track" | "another" }[];
+    /**
+     * `scope` is a track for a track chair and a committee for a reviewer: none (all of them),
+     * the proposal's own, or another one.
+     */
+    roles: { role: ConferenceRole; here: boolean; scope: "all" | "its" | "another" }[];
     siteAdmin: boolean;
     testOf: "nowhere" | "here" | "elsewhere";
     /** A chair's session acting as them ("View as"). Only a test person is ever acted as. */
@@ -928,6 +940,8 @@ describe("test proposals and test people", () => {
     /** Themselves, or an agent of theirs: either tier, a token for this conference or another. */
     as: "person" | Tier;
     tokenHere: boolean;
+    /** A conflict with the proposal is on record for them. */
+    conflicted: boolean;
   };
   const who: fc.Arbitrary<Who> = fc.record({
     id: fc.oneof(
@@ -938,15 +952,16 @@ describe("test proposals and test people", () => {
       fc.record({
         role: fc.constantFrom(...ConferenceRole.options),
         here: fc.boolean(),
-        scope: fc.constantFrom<"all" | "its_track" | "another">("all", "its_track", "another"),
+        scope: fc.constantFrom<"all" | "its" | "another">("all", "its", "another"),
       }),
       { maxLength: 4 },
     ),
     siteAdmin: fc.boolean(),
     testOf: fc.constantFrom<Who["testOf"]>("nowhere", "here", "elsewhere"),
     acting: fc.boolean(),
-    as: fc.constantFrom<Who["as"]>("person", "person", "M", "C"),
+    as: fc.constantFrom<Who["as"]>("person", "person", "person", "M", "C"),
     tokenHere: fc.boolean(),
+    conflicted: fc.constantFrom(false, false, false, true),
   });
 
   const TRACK = "its_track";
@@ -976,11 +991,32 @@ describe("test proposals and test people", () => {
       grants: w.roles.map((r) => ({
         conferenceId: r.here ? b.conferenceId : ELSEWHERE,
         role: r.role,
-        scope: r.scope === "all" ? [] : [r.scope === "its_track" ? TRACK : "another_track"],
+        scope:
+          r.scope === "all"
+            ? []
+            : r.scope === "another"
+              ? ["another_one"]
+              : [r.role === "reviewer" ? poolOf(b) : TRACK],
       })),
       ...(testOf ? { testOf } : {}),
       ...(testOf && w.acting ? { acting: { by: b.chairId, conferenceId: testOf } } : {}),
     };
+  }
+  const poolOf = (b: Built) =>
+    findType(b.rec.config, b.rec.submission.typeKey)?.reviewPool ?? "no_pool";
+  /** The record with a conflict on record for whoever `w` is, where `w` says so. */
+  function withConflict(b: Built, w: Who): SubmissionRecord {
+    if (!w.conflicted) return b.rec;
+    const conflict: Conflict = {
+      id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      conferenceId: b.conferenceId,
+      personId: idOf(b, w),
+      submissionId: b.rec.submission.id,
+      otherPersonId: null,
+      kind: "declared",
+      declaredBy: "reviewer",
+    };
+    return { ...b.rec, conflicts: [conflict] };
   }
   const viewerOf = (b: Built, w: Who): PersonViewer | AgentViewer =>
     w.as === "person"
@@ -995,7 +1031,7 @@ describe("test proposals and test people", () => {
     ...b.m.unknownField,
   ];
 
-  it("a test proposal is given to its own test people and, once sent in, to the chair group: to nobody else, in any status", () => {
+  it("a test proposal is given to its own test people, to the test reviewers assigned to it and, once sent in, to the chair group: to nobody else, in any status", () => {
     fc.assert(
       fc.property(
         scenario,
@@ -1004,12 +1040,14 @@ describe("test proposals and test people", () => {
         who,
         (s, status, sentIn, w) => {
           const b = proposal(build(s), status, sentIn, true);
-          const out = projectSubmission(viewerOf(b, w), b.rec);
-          expect(projectSubmission({ kind: "public" }, b.rec)).toBeNull();
+          const rec = withConflict(b, w);
+          const out = projectSubmission(viewerOf(b, w), rec);
+          expect(projectSubmission({ kind: "public" }, rec)).toBeNull();
 
+          const person = w.as === "person";
           const row = typeof w.id === "number" ? b.rec.contributions[w.id] : undefined;
           const itsOwn =
-            w.as === "person" && w.testOf === "here" && row !== undefined
+            person && w.testOf === "here" && row !== undefined
               ? row.status === "confirmed"
                 ? "submitter"
                 : row.status === "invited"
@@ -1018,21 +1056,108 @@ describe("test proposals and test people", () => {
               : null;
           // The chair group: its chairs and admins and the site admins, as real people.
           const chairs =
-            w.as === "person" &&
+            person &&
             w.testOf === "nowhere" &&
             (w.siteAdmin ||
               w.roles.some((r) => r.here && (r.role === "chair" || r.role === "admin")));
+          // Its reviewer: a test person of this conference who carries the assigned reviewer's
+          // id and holds the reviewer's role here for its committee (the first such grant is
+          // the one read), with no conflict on record, while it is something reviewers read.
+          const reviews = w.roles.find((r) => r.here && r.role === "reviewer");
+          const itsReviewer =
+            person &&
+            w.testOf === "here" &&
+            w.id === "reviewer" &&
+            reviews !== undefined &&
+            reviews.scope !== "another" &&
+            !w.conflicted &&
+            NOT_PUBLISHED.includes(status);
           const wasSentIn = b.rec.submission.submittedAt !== null;
           if (itsOwn) expect(out?.view).toBe(itsOwn);
           else if (chairs && wasSentIn) expect(out?.view).toBe("chair");
-          else {
+          else if (itsReviewer && wasSentIn) {
+            // The reviewer's view and no more: exactly what a real reviewer of the same
+            // proposal, were it real and its conference in review, is given.
+            const real = build({ ...s, phase: "reviewing" });
+            real.rec.submission.status = status;
+            real.rec.submission.trackKey = TRACK;
+            expect(out?.view).toBe("reviewer");
+            expect(out).toEqual(projectSubmission(reviewer(real), real.rec));
+            expect(findLeaks(out, hiddenFromReviewer(b))).toEqual([]);
+            expect(valuesIn(out, b.m.countries)).toEqual([]);
+          } else {
             expect(out).toBeNull();
             expect(findLeaks(out, everything(b))).toEqual([]);
           }
         },
       ),
-      { numRuns: 2000 },
+      { numRuns: 3000 },
     );
+  });
+
+  it("an assigned test reviewer, a released one, the other committee's and a test author: what each can learn", () => {
+    // At a conference that is not in review: a test proposal is reviewed whatever the phase.
+    const b = proposal(example({ phase: "cfp_open" }), "submitted", true, true);
+    const testReviewer = (over: Partial<Who> = {}): Who => ({
+      id: "reviewer",
+      roles: [{ role: "reviewer", here: true, scope: "its" }],
+      siteAdmin: false,
+      testOf: "here",
+      acting: true,
+      as: "person",
+      tokenHere: true,
+      conflicted: false,
+      ...over,
+    });
+    const view = (w: Who, rec = withConflict(b, w)) => projectSubmission(viewerOf(b, w), rec);
+    // An assigned test reviewer, whatever the phase: the reviewer's view under the committee's
+    // blind mode. Names, addresses and the identifying fields stay hidden where it is double.
+    const assigned = view(testReviewer());
+    expect(assigned?.view).toBe("reviewer");
+    expect(findLeaks(assigned, hiddenFromReviewer(b))).toEqual([]);
+    expect(findLeaks(assigned, b.m.content)).toEqual(b.m.content);
+    // And nothing of who else is on it as a reviewer, or of anyone's id.
+    expect(findLeaks(assigned, [b.reviewerId, b.chairId, b.ownerId])).toEqual([]);
+    // Released: the assignment is no longer there, and neither is the proposal.
+    expect(view(testReviewer(), released(b))).toBeNull();
+    // The other committee's test reviewer, and one with a conflict on record.
+    expect(
+      view(testReviewer({ roles: [{ role: "reviewer", here: true, scope: "another" }] })),
+    ).toBeNull();
+    expect(view(testReviewer({ conflicted: true }))).toBeNull();
+    // A real reviewer with the same assignment and committee has nothing of it. A real one
+    // who chairs too is given it as a chair, and is not its reviewer: they write no review.
+    expect(view(testReviewer({ testOf: "nowhere", acting: false }))).toBeNull();
+    const chairToo = testReviewer({
+      testOf: "nowhere",
+      acting: false,
+      roles: [
+        { role: "chair", here: true, scope: "all" },
+        { role: "reviewer", here: true, scope: "its" },
+      ],
+    });
+    expect(view(chairToo)?.view).toBe("chair");
+    expect(isReviewerOf(viewerOf(b, chairToo), b.rec)).toBe(false);
+    expect(isReviewerOf(viewerOf(b, testReviewer()), b.rec)).toBe(true);
+    // A test reviewer of another conference, and any agent of the test reviewer.
+    expect(view(testReviewer({ testOf: "elsewhere" }))).toBeNull();
+    expect(view(testReviewer({ as: "C" }))).toBeNull();
+    expect(view(testReviewer({ as: "M" }))).toBeNull();
+    // A test author: the one on it has it as an author has theirs, with nothing of who
+    // reviews it; the other test author has nothing of it.
+    const itsAuthor = view(testReviewer({ id: 0, roles: [] }));
+    expect(itsAuthor?.view).toBe("submitter");
+    expect(findLeaks(itsAuthor, [b.reviewerId])).toEqual([]);
+    expect(view(testReviewer({ id: "stranger", roles: [] }))).toBeNull();
+    // And no author is shown a review, or that one exists: the reviewer's own is the reviewer's.
+    const author = viewerOf(b, testReviewer({ id: 0, roles: [] }));
+    expect(projectOwnReview(author, b.rec, null)).toBeNull();
+    expect(projectOwnReview(viewerOf(b, testReviewer()), b.rec, null)?.open).toBe(true);
+    // Once it is withdrawn or back to a draft, its reviewer has nothing of it.
+    for (const status of ["withdrawn", "draft"] as const) {
+      const gone = proposal(example({ phase: "reviewing" }), status, true, true);
+      expect(projectSubmission(viewerOf(gone, testReviewer()), gone.rec)).toBeNull();
+    }
   });
 
   it("a test person is given of a real proposal what the public is, whoever a row says they are", () => {
@@ -1056,6 +1181,31 @@ describe("test proposals and test people", () => {
         },
       ),
       { numRuns: 1000 },
+    );
+  });
+
+  it("choices about emails are a reviewer's and a chair's at a conference that is not archived: in an archived one, a test reviewer's at its own conference and nobody else's", () => {
+    fc.assert(
+      fc.property(scenario, fc.constantFrom(...CONFERENCE_PHASES), who, (s, phase, w) => {
+        const b = build({ ...s, phase });
+        const conference = { id: b.conferenceId, slug: "k", phase, config: b.rec.config };
+        const out = projectEmailChoices(viewerOf(b, w), conference, null);
+        const person = w.as === "person";
+        const holds = (roles: ConferenceRole[]) =>
+          w.roles.some((r) => r.here && roles.includes(r.role));
+        // A test person is a reviewer at its own conference only, and a chair nowhere.
+        const reviewer = person && holds(["reviewer"]) && w.testOf !== "elsewhere";
+        const chairs = person && holds(["chair", "admin"]) && w.testOf === "nowhere";
+        // The rule the reviews follow: a test reviewer's are there whatever the phase.
+        const shown = (reviewer || chairs) && (phase !== "archived" || w.testOf === "here");
+        if (shown) {
+          expect(out?.reviewer === null).toBe(!reviewer);
+          expect(out?.chair === null).toBe(!chairs);
+        } else {
+          expect(out).toBeNull();
+        }
+      }),
+      { numRuns: 2000 },
     );
   });
 });

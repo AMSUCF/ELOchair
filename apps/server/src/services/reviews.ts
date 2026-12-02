@@ -5,7 +5,7 @@ import {
   type PersonViewer,
   projectMyReviews,
   projectOwnReview,
-  reviewsOpen,
+  reviewOpenFor,
   type SubmissionRecord,
   type Viewer,
 } from "@elochair/policy";
@@ -67,6 +67,13 @@ import { lockRoles } from "./roles";
  *   it for update: the save's check of sent reviews never misses one that is being sent, a
  *   review is checked against the form in force when it commits, and none is written once the
  *   conference has left `reviewing`.
+ *
+ * A test proposal (spec 04) is reviewed by the test reviewers assigned to it, through the same
+ * routes and under the same locks, whatever the phase (reviewOpenFor). Every reader here asks
+ * for a proposal of either world and lets the policy say whose it is: a real reviewer is given
+ * nothing of a test proposal, and a test reviewer nothing of a real one (isReviewerOf). What a
+ * chair would be told about a real proposal (one given back, all its reviews in) is not
+ * recorded for a test one: nothing about test data is written to a real person.
  */
 
 /** One person's own reviews at a conference, drafts included: for that person only. */
@@ -99,11 +106,13 @@ export async function myReviews(db: Db, viewer: PersonViewer): Promise<MyReviews
   if (reviewing.size === 0) return [];
   const out: MyReviews[] = [];
   for (const k of await listConferences(db)) {
-    if (!reviewing.has(k.id) || !reviewersCanRead(k.phase)) continue;
+    // A test reviewer's list holds test proposals, of its own conference, whatever the phase.
+    const test = viewer.testOf === k.id;
+    if (!reviewing.has(k.id) || !(test || reviewersCanRead(k.phase))) continue;
     const view = projectMyReviews(
       viewer,
       k,
-      await loadSubmissionRecords(db, k),
+      await loadSubmissionRecords(db, k, undefined, test ? "test" : "real"),
       await ownReviews(db, k.id, viewer.personId),
     );
     if (view) out.push(view);
@@ -121,7 +130,7 @@ export async function readOwnReview(
   submissionId: string,
 ): Promise<OwnReview | null> {
   if (viewer.kind !== "person") return null;
-  const loaded = await loadSubmission(db, submissionId);
+  const loaded = await loadSubmission(db, submissionId, "any");
   if (!loaded || !isReviewerOf(viewer, loaded.rec)) return null;
   return projectOwnReview(viewer, loaded.rec, await ownReview(db, submissionId, viewer.personId));
 }
@@ -132,7 +141,7 @@ export async function readOwnReview(
  * here decides anything else: under the locks all of it is read again (asReviewer).
  */
 async function notItsReviewer(db: Db, viewer: PersonViewer, submissionId: string): Promise<void> {
-  const loaded = await loadSubmission(db, submissionId);
+  const loaded = await loadSubmission(db, submissionId, "any");
   if (!loaded || !isReviewerOf(viewer, loaded.rec)) throw new Refusal(404, "not_found");
 }
 
@@ -144,7 +153,7 @@ async function notItsReviewer(db: Db, viewer: PersonViewer, submissionId: string
  *   someone whose assignment was released or whose role was removed, and for a proposal that
  *   does not exist.
  * - 409 `not_reviewing` when the conference is not in `reviewing`: reviews are written in that
- *   phase, and read in the later ones.
+ *   phase, and read in the later ones. A test proposal's are written in any (reviewOpenFor).
  */
 async function asReviewer(
   tx: Db,
@@ -166,9 +175,9 @@ async function asReviewer(
   const actor = await loadPersonViewer(tx, viewer.personId);
   const conference = await shareConference(tx, locked.conferenceId);
   if (!actor || !conference) throw missing();
-  const [rec] = await loadSubmissionRecords(tx, conference, { submissionId });
+  const [rec] = await loadSubmissionRecords(tx, conference, { submissionId }, "any");
   if (!rec || !isReviewerOf(actor, rec)) throw missing();
-  if (!reviewsOpen(conference.phase)) throw new Refusal(409, "not_reviewing");
+  if (!reviewOpenFor(rec)) throw new Refusal(409, "not_reviewing");
   return { actor, conference, rec };
 }
 
@@ -248,8 +257,9 @@ export async function saveReview(
     // A review sent for the first time may be the one that gives the proposal all the reviews
     // its committee asks for: the chairs are to be told (spec 03, §1.7). Counted under the
     // proposal's row, so two reviews sent at once are counted one after the other, and the
-    // number is reached once. A sent review that is changed adds none.
-    if (input.send && current?.status !== "sent") {
+    // number is reached once. A sent review that is changed adds none. Nor does a review of
+    // a test proposal: no chair is written to about test data (spec 04).
+    if (input.send && current?.status !== "sent" && !rec.submission.test) {
       const [sent] = await tx
         .select({ n: count() })
         .from(reviews)
@@ -305,7 +315,7 @@ export async function declineReview(
   await notItsReviewer(deps.db, viewer, submissionId);
   await deps.db.transaction(async (txRaw) => {
     const tx = txRaw as unknown as Db;
-    const { actor, conference } = await asReviewer(tx, viewer, submissionId);
+    const { actor, conference, rec } = await asReviewer(tx, viewer, submissionId);
     const current = await ownReview(tx, submissionId, actor.personId);
     if (current?.status === "sent") throw new Refusal(409, "review_sent");
     const { released } = await releaseAssignments(tx, viewer, {
@@ -337,7 +347,9 @@ export async function declineReview(
     }
     // The chairs are to be told that a proposal was given back, and why in the app's own
     // words (spec 03, §1.7): never the note, and never to a chair who is kept from the
-    // proposal, which is decided when the email is made.
+    // proposal, which is decided when the email is made. Not for a test proposal (spec 04):
+    // the chair reads who gave it back on its own page, and nobody is written to.
+    if (rec.submission.test) return;
     await recordNotifications(tx, {
       conferenceId: conference.id,
       submissionId,

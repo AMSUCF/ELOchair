@@ -78,6 +78,10 @@ export const assignmentsEn = {
     "No reviewer can be assigned yet: the call has not closed. Reviewers can be assigned once its closing date has passed, or once the conference is in review.",
   reviewersTakes_not_under_consideration:
     "This proposal takes no new reviewers: it was withdrawn, or its decision was sent to the authors. You can still remove a reviewer it has.",
+  reviewersTestDoes:
+    "This is a test proposal: only the test reviewers of its committee can be assigned to it. One you assign here can read it from then on, {how}, and review it in whatever phase the conference is. To be that reviewer, press “View as” on the page “Test users”. The email a reviewer would get is kept there, and sent to nobody.",
+  reviewersTestNoCandidates:
+    "No other test reviewer of this committee can be assigned to this proposal.",
   reviewersNoCandidates:
     "No reviewer of this committee can be assigned to this proposal. Chairs invite reviewers on the People page.",
   reviewersFind: "Find a reviewer by name or email address",

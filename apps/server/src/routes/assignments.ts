@@ -1,4 +1,3 @@
-import { projectProposalReviewers } from "@elochair/policy";
 import { AssignmentsPoolQuery, AssignmentsQuery, AssignReviewerInput } from "@elochair/schema";
 import { type Context, Hono } from "hono";
 import type { AppEnv } from "../context";
@@ -7,7 +6,7 @@ import {
   AssignmentsCursorRefused,
   assignmentsPage,
   assignReviewer,
-  loadReviewersRecord,
+  proposalReviewers,
   releaseReviewer,
 } from "../services/assignments";
 import { idParam, Refusal, writer } from "./common";
@@ -58,12 +57,8 @@ export const assignmentRoutes = new Hono<AppEnv>()
   .get("/submissions/:id", async (c) => {
     const { viewer, k } = await chairInPerson(c);
     const { db, now } = c.get("deps");
-    const view = projectProposalReviewers(
-      viewer,
-      await loadReviewersRecord(db, k),
-      idParam(c.req.param("id")),
-      now(),
-    );
+    // A test proposal's reviewers (spec 04) are read among the conference's test people.
+    const view = await proposalReviewers(db, viewer, k, idParam(c.req.param("id")), now());
     if (!view) throw new Refusal(404, "not_found");
     return c.json(view);
   })

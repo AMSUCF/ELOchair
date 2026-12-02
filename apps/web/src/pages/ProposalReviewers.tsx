@@ -130,6 +130,7 @@ export function ProposalReviewersSection({
   typeKey,
   phase,
   config,
+  test = false,
 }: {
   slug: string;
   submissionId: string;
@@ -137,6 +138,12 @@ export function ProposalReviewersSection({
   /** The conference's phase: reviewers read what is assigned to them once it is in review. */
   phase: string;
   config: ConferenceConfig;
+  /**
+   * A test proposal (spec 04): it takes the test reviewers of its committee and nobody else,
+   * and is read and reviewed whatever the phase. The section says so in place of what it
+   * says about the phase and the People page.
+   */
+  test?: boolean;
 }) {
   const { lang, t } = useT();
   const base = `/api/conferences/${slug}/assignments/submissions/${submissionId}`;
@@ -296,16 +303,20 @@ export function ProposalReviewersSection({
   return (
     <section className="reviewers" aria-labelledby="reviewers">
       {heading}
-      <p>
-        {t(reviewersCanRead(phase) ? "reviewersDoes_now" : "reviewersDoes_before", { how })}{" "}
-        {t(
-          phase === "reviewing"
-            ? "reviewersMail_now"
-            : reviewersCanRead(phase)
-              ? "reviewersMail_after"
-              : "reviewersMail_before",
-        )}
-      </p>
+      {test ? (
+        <p>{t("reviewersTestDoes", { how })}</p>
+      ) : (
+        <p>
+          {t(reviewersCanRead(phase) ? "reviewersDoes_now" : "reviewersDoes_before", { how })}{" "}
+          {t(
+            phase === "reviewing"
+              ? "reviewersMail_now"
+              : reviewersCanRead(phase)
+                ? "reviewersMail_after"
+                : "reviewersMail_before",
+          )}
+        </p>
+      )}
       <p>{t("reviewersReviewsIntro")}</p>
       <p>
         {t("reviewersCount", {
@@ -420,10 +431,14 @@ export function ProposalReviewersSection({
       {data.takes !== "yes" ? (
         <p className="notice">{t(`reviewersTakes_${data.takes}`)}</p>
       ) : data.candidates.length === 0 ? (
-        <p>
-          {t("reviewersNoCandidates")}{" "}
-          <Link to={`/${lang}/c/${slug}/people`}>{t("managePeopleLink")}</Link>
-        </p>
+        test ? (
+          <p>{t("reviewersTestNoCandidates")}</p>
+        ) : (
+          <p>
+            {t("reviewersNoCandidates")}{" "}
+            <Link to={`/${lang}/c/${slug}/people`}>{t("managePeopleLink")}</Link>
+          </p>
+        )
       ) : (
         <>
           <p className="meta">{t("reviewersAssignIntro")}</p>

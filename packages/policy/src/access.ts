@@ -86,9 +86,16 @@ export function isConflicted(personId: string, ctx: SubmissionContext): boolean 
  * reviewers still read, and the conference is in review or past it. It says nothing of whether
  * they are one of the proposal's people or have a conflict with it: personAccess asks those
  * first, and whoever fails them is given nothing here either.
+ *
+ * Test proposals and test reviewers go together, and only together (spec 04): a test proposal
+ * is reviewed by test reviewers of its conference and by nobody real, and a test reviewer
+ * reviews no real proposal, whatever a row says. A test proposal is read by its reviewers
+ * whatever the phase: trying the review is not bound by the conference's calendar.
  */
 export function isAssignedReviewer(p: PersonViewer, ctx: SubmissionContext): boolean {
   const { submission: s } = ctx;
+  const test = s.test === true;
+  if (p.testOf ? !(test && isTestPersonOf(p, s.conferenceId)) : test) return false;
   const reviewer = hasRole(p, s.conferenceId, ["reviewer"]);
   const pool = findType(ctx.config, s.typeKey)?.reviewPool;
   if (!reviewer || !pool) return false;
@@ -96,7 +103,7 @@ export function isAssignedReviewer(p: PersonViewer, ctx: SubmissionContext): boo
   const assigned = ctx.assignments.some(
     (a) => a.reviewerId === p.personId && a.submissionId === s.id,
   );
-  return assigned && isReviewable(s) && reviewersCanRead(ctx.phase);
+  return assigned && isReviewable(s) && (test || reviewersCanRead(ctx.phase));
 }
 
 function personAccess(p: PersonViewer, ctx: SubmissionContext, baseline: Access): Access {
@@ -132,10 +139,12 @@ function personAccess(p: PersonViewer, ctx: SubmissionContext, baseline: Access)
 }
 
 /**
- * A test proposal (spec 04) is its people's, who are test people of its conference, and the
- * conference's chairs', once it was sent in. Nobody else is given anything of it: it is never
- * public whatever its status, and no agent of either tier reads it. Track chairs and
- * reviewers have no part in it (test reviewers come with a later step of that spec).
+ * A test proposal (spec 04) is its people's, who are test people of its conference; once it
+ * was sent in, the conference's chairs'; and its reviewers', who are test reviewers of its
+ * conference assigned to it, as a real proposal is its reviewers': the reviewer's view under
+ * the committee's blind mode, and no more. Nobody else is given anything of it: it is never
+ * public whatever its status, and no agent of either tier reads it. Track chairs and real
+ * reviewers have no part in it.
  */
 function testSubmissionAccess(viewer: Viewer, ctx: SubmissionContext): Access {
   if (viewer.kind !== "person") return "none";
@@ -147,7 +156,12 @@ function testSubmissionAccess(viewer: Viewer, ctx: SubmissionContext): Access {
   if (mine?.status === "confirmed") return "submitter";
   if (mine?.status === "invited") return "invitee";
   if (isNeverSubmitted(ctx.submission)) return "none";
-  return isConferenceChair(viewer, ctx.submission.conferenceId) ? "chair" : "none";
+  if (isConferenceChair(viewer, ctx.submission.conferenceId)) return "chair";
+  // The reviewer rule, as for a real proposal: assigned, in a committee they review for, no
+  // conflict with it or with one of its people. Only a test reviewer passes isAssignedReviewer
+  // for a test proposal.
+  if (isConflicted(viewer.personId, ctx) || !isAssignedReviewer(viewer, ctx)) return "none";
+  return `reviewer_${effectiveBlindMode(ctx.config, ctx.submission.typeKey)}`;
 }
 
 /**

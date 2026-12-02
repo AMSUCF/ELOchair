@@ -9,6 +9,7 @@ import {
   isForwardPhaseMove,
   isTestAddress,
   type Person,
+  parseTestKey,
   type Review,
   type RoleGrant,
   readStoredConfig,
@@ -337,6 +338,26 @@ export async function findOrCreatePerson(db: Db, email: string): Promise<Person>
 export async function loadPersonViewer(db: Db, personId: string): Promise<PersonViewer | null> {
   const [p] = await db.select().from(people).where(eq(people.id, personId));
   if (!p) return null;
+  if (p.testOfConferenceId) {
+    // A test person (spec 04) exists only in its conference, and runs nothing there or
+    // anywhere: it is no site admin, chair, admin or track chair. No row of roles is read for
+    // one, whatever a row says. What it is comes from its key alone: a test reviewer reviews
+    // for the one committee its key names, at its own conference, and a test author holds no
+    // role. No role row is written for a test reviewer either, so no list of the
+    // conference's reviewers (the People page, who is offered for a proposal, the loads,
+    // the reminder) ever holds one.
+    const key = parseTestKey(p.testKey);
+    return {
+      kind: "person",
+      personId,
+      siteAdmin: false,
+      grants:
+        key?.kind === "reviewer"
+          ? [{ conferenceId: p.testOfConferenceId, role: "reviewer", scope: [key.pool] }]
+          : [],
+      testOf: p.testOfConferenceId,
+    };
+  }
   const grants: RoleGrant[] = (
     await db.select().from(conferenceRoles).where(eq(conferenceRoles.personId, personId))
   ).map((g) => ({
@@ -344,19 +365,6 @@ export async function loadPersonViewer(db: Db, personId: string): Promise<Person
     role: g.role as RoleGrant["role"],
     scope: g.scope,
   }));
-  if (p.testOfConferenceId) {
-    // A test person (spec 04) exists only in its conference, and runs nothing there or
-    // anywhere: whatever a row says, it is no site admin, chair, admin or track chair.
-    return {
-      kind: "person",
-      personId,
-      siteAdmin: false,
-      grants: grants.filter(
-        (g) => g.conferenceId === p.testOfConferenceId && g.role === "reviewer",
-      ),
-      testOf: p.testOfConferenceId,
-    };
-  }
   return { kind: "person", personId, siteAdmin: p.siteAdmin, grants };
 }
 
@@ -420,13 +428,28 @@ export function toReview(r: ReviewRow): Review {
  * A conference's reviews that were sent (spec 03, §1.4): what the chairs' views, their counts
  * and the guard on the settings are given. A draft is its reviewer's own: it is read only for
  * that reviewer (services/reviews.ts), and never by this.
+ *
+ * Reviews of real proposals, unless `which` says otherwise (spec 04): a review of a test
+ * proposal is in no count, no guard, no decision and no notice, and is read only for the
+ * test proposal's own page.
  */
-export async function loadSentReviews(db: Db, conferenceId: string): Promise<Review[]> {
+export async function loadSentReviews(
+  db: Db,
+  conferenceId: string,
+  which: Which = "real",
+): Promise<Review[]> {
   const rows = await db
-    .select()
+    .select({ review: reviews })
     .from(reviews)
-    .where(and(eq(reviews.conferenceId, conferenceId), eq(reviews.status, "sent")));
-  return rows.map(toReview);
+    .innerJoin(submissions, eq(submissions.id, reviews.submissionId))
+    .where(
+      and(
+        eq(reviews.conferenceId, conferenceId),
+        eq(reviews.status, "sent"),
+        which === "any" ? undefined : eq(submissions.test, which === "test"),
+      ),
+    );
+  return rows.map((r) => toReview(r.review));
 }
 
 type DecisionRow = typeof decisions.$inferSelect;

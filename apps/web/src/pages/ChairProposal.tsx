@@ -87,7 +87,7 @@ export function ChairProposal({
         )}
       </p>
       <p className="notice">{t("editReadOnly")}</p>
-      {/* A test proposal (spec 04): said in words, and nothing of the review reaches it yet. */}
+      {/* A test proposal (spec 04): said in words. It takes test reviewers, and no decision. */}
       {sub.test && <p className="notice">{t("testProposalNote")}</p>}
       {problems.length > 0 && (
         <p className="notice">
@@ -195,13 +195,14 @@ export function ChairProposal({
       {managesReviewers && !sub.test && (
         <ProposalDecisionSection slug={slug} submissionId={sub.id} />
       )}
-      {managesReviewers && !sub.test && (
+      {managesReviewers && (
         <ProposalReviewersSection
           slug={slug}
           submissionId={sub.id}
           typeKey={sub.typeKey}
           phase={phase}
           config={config}
+          test={sub.test === true}
         />
       )}
       <p>

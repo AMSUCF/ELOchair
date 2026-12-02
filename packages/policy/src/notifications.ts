@@ -13,7 +13,7 @@ import {
 import type { SubmissionContext } from "./access";
 import { canManageReviewers, reviewPoolOf } from "./assignments";
 import { canWriteReview } from "./reviews";
-import { hasRole, type Viewer } from "./viewer";
+import { hasRole, isTestPersonOf, type Viewer } from "./viewer";
 
 /*
  * The emails of the review phase (spec 03, §1.7): whose they are, what a person is shown of
@@ -37,15 +37,21 @@ import { hasRole, type Viewer } from "./viewer";
  * reminder), a chair's (notices about reviewing), both or neither. A chair is someone who holds
  * the `chair` or the `admin` role there: a site admin without one is not written to, as they
  * are not listed among a conference's people.
+ *
+ * A test person (spec 04) is a reviewer at its own conference only, and a chair nowhere,
+ * whatever a row says.
  */
 export function emailRoles(
   viewer: Viewer,
   conferenceId: string,
 ): { reviewer: boolean; chair: boolean } {
   if (viewer.kind !== "person") return { reviewer: false, chair: false };
+  const real = !viewer.testOf;
   return {
-    reviewer: hasRole(viewer, conferenceId, ["reviewer"]) !== undefined,
-    chair: hasRole(viewer, conferenceId, ["chair", "admin"]) !== undefined,
+    reviewer:
+      (real || isTestPersonOf(viewer, conferenceId)) &&
+      hasRole(viewer, conferenceId, ["reviewer"]) !== undefined,
+    chair: real && hasRole(viewer, conferenceId, ["chair", "admin"]) !== undefined,
   };
 }
 
@@ -91,6 +97,12 @@ export function choicesInForce(
  * A person's own choices about these emails at one conference; null for an agent, for the
  * public, for someone who neither reviews nor chairs there, and for an archived conference,
  * where nothing is sent any more. Each part is there only for the role it belongs to.
+ *
+ * A test reviewer's choices at its own conference (spec 04) follow the rule its reviews follow:
+ * they are there whatever the phase, an archived conference included. Its test proposals are
+ * assigned and reviewed in any phase, and the notice of a new one is made by these choices,
+ * so they are the test reviewer's to see and to set wherever its list of reviews is. Real
+ * people are held to the archived rule as before.
  * `stored` is the viewer's own row, or nothing: a row that is someone else's, or another
  * conference's, is never read, whatever was handed in.
  */
@@ -101,7 +113,7 @@ export function projectEmailChoices(
 ): EmailChoicesView | null {
   const roles = emailRoles(viewer, conference.id);
   if (viewer.kind !== "person" || (!roles.reviewer && !roles.chair)) return null;
-  if (conference.phase === "archived") return null;
+  if (conference.phase === "archived" && !isTestPersonOf(viewer, conference.id)) return null;
   const choices = choicesInForce(viewer.personId, conference.id, stored);
   const { config } = conference;
   return {
@@ -144,6 +156,9 @@ export function notificationHolds(
 ): boolean {
   if (!ctx) return false;
   if (kind === "assigned") return canWriteReview(viewer, ctx);
+  // Nothing about a test proposal (spec 04) is ever written to a chair: no real person is
+  // mailed about test data.
+  if (ctx.submission.test) return false;
   if (!emailRoles(viewer, ctx.submission.conferenceId).chair) return false;
   if (!canManageReviewers(viewer, ctx)) return false;
   if (kind !== "reviews_complete") return true;
@@ -180,6 +195,8 @@ type Waiting = {
   frequency: NoticeFrequency;
   /** The phase the conference is in. */
   phase: string;
+  /** They are a test reviewer (spec 04), who reads and reviews whatever the phase. */
+  test?: boolean;
   pending: readonly PendingNotice[];
   /** The last time the conference's clock read the summary's hour. */
   summaryAt: Date;
@@ -195,7 +212,7 @@ type Waiting = {
  */
 export function noticesWait(v: Waiting): boolean {
   if (v.frequency === "none") return false;
-  if (v.kind === "assigned" && !reviewersCanRead(v.phase)) return true;
+  if (v.kind === "assigned" && !v.test && !reviewersCanRead(v.phase)) return true;
   if (v.frequency !== "daily") return false;
   const pending = v.pending.filter((n) => n.kind === v.kind);
   return !pending.some((n) => Date.parse(n.createdAt) < v.summaryAt.getTime());

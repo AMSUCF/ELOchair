@@ -67,6 +67,9 @@ export type TakesReviewers =
 
 export function takesReviewers(ctx: SubmissionContext, now: Date): TakesReviewers {
   if (!underConsideration(ctx.submission)) return "not_under_consideration";
+  // A test proposal that was sent in takes its (test) reviewers at once, whatever the phase
+  // and the call's dates (spec 04).
+  if (ctx.submission.test) return "yes";
   return callState(ctx.config, ctx.phase, now) === "closed" ? "yes" : "call_not_closed";
 }
 
@@ -83,9 +86,10 @@ export type ReviewersRecord = {
   phase: string;
   /**
    * Who holds the reviewer's role at the conference, with its scope: the pools they review for.
-   * No scope is every pool.
+   * No scope is every pool. `test` marks a test reviewer (spec 04): one is offered for test
+   * proposals only, and nobody else is offered for one (couldReview).
    */
-  reviewers: { personId: string; scope: string[] }[];
+  reviewers: { personId: string; scope: string[]; test?: boolean }[];
   /** What each reviewer said on accepting. A reviewer given the role on the server has none. */
   reviewerProfiles: { personId: string; languages: string[]; maxLoad: number }[];
   /** Person records of the reviewers, and of anyone else who has an assignment. */
@@ -156,6 +160,8 @@ export function couldReview(
   const pool = reviewPoolOf(ctx);
   const role = rec.reviewers.find((r) => r.personId === personId);
   if (!pool || !role) return false;
+  // A test proposal takes only test reviewers, and a test reviewer only test proposals.
+  if ((role.test === true) !== (ctx.submission.test === true)) return false;
   if (role.scope.length > 0 && !role.scope.includes(pool.key)) return false;
   if (ctx.contributions.some((c) => c.personId === personId)) return false;
   return !isConflicted(personId, ctx);
@@ -399,8 +405,13 @@ export function projectAssignments(
   now: Date,
 ): AssignmentsView | null {
   if (!canManagePeople(viewer, rec.conferenceId)) return null;
+  // Real proposals only: a test proposal (spec 04) is on no list and in no count of this page,
+  // whatever it is handed.
   const open = rec.submissions.filter(
-    (s) => s.submission.conferenceId === rec.conferenceId && underConsideration(s.submission),
+    (s) =>
+      s.submission.conferenceId === rec.conferenceId &&
+      !s.submission.test &&
+      underConsideration(s.submission),
   );
   const mine = open.filter((s) => canManageReviewers(viewer, s));
   const pools = rec.config.reviewPools.map((pool): AssignmentsPool => {

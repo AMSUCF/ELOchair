@@ -16,7 +16,7 @@ import {
 } from "./access";
 import { reviewerPools } from "./people";
 import { renderSubmission, type SubmissionRecord } from "./projections";
-import { hasRole, type PersonViewer, type Viewer } from "./viewer";
+import { hasRole, isTestPersonOf, type PersonViewer, type Viewer } from "./viewer";
 
 /*
  * Reviews (spec 03, §1.4 and §1.5): who may write one, and what anyone is shown of one.
@@ -45,6 +45,14 @@ import { hasRole, type PersonViewer, type Viewer } from "./viewer";
 export const reviewsOpen = (phase: string): boolean => phase === "reviewing";
 
 /**
+ * Whether reviews of this proposal are written now: while its conference is in `reviewing`. A
+ * test proposal's are written whatever the phase (spec 04): a chair tries the review when they
+ * like, and nothing real is touched by it.
+ */
+export const reviewOpenFor = (ctx: Pick<SubmissionContext, "phase" | "submission">): boolean =>
+  ctx.submission.test === true || reviewsOpen(ctx.phase);
+
+/**
  * A person who reviews the proposal, as things stand: someone the policy gives a reviewer's
  * view of it, or a chair who is given it as a chair and is also assigned to it as a reviewer of
  * its committee (a chair may review like anyone, never their own proposal or one they have a
@@ -61,7 +69,7 @@ export function isReviewerOf(viewer: Viewer, ctx: SubmissionContext): viewer is 
  * they cannot review it: its reviewer, in person, while the conference is in `reviewing`.
  */
 export function canWriteReview(viewer: Viewer, ctx: SubmissionContext): viewer is PersonViewer {
-  return isReviewerOf(viewer, ctx) && reviewsOpen(ctx.phase);
+  return isReviewerOf(viewer, ctx) && reviewOpenFor(ctx);
 }
 
 /**
@@ -133,7 +141,7 @@ export function projectOwnReview(
 ): OwnReview | null {
   if (!isReviewerOf(viewer, ctx)) return null;
   const own = mine(viewer, ctx, review);
-  const open = reviewsOpen(ctx.phase);
+  const open = reviewOpenFor(ctx);
   return {
     view: "own_review",
     submissionId: ctx.submission.id,
@@ -238,7 +246,10 @@ export function projectMyReviews(
 ): MyReviews | null {
   if (viewer.kind !== "person") return null;
   const role = hasRole(viewer, conference.id, ["reviewer"]);
-  if (!role || !reviewersCanRead(conference.phase)) return null;
+  // A test reviewer's list is there whatever the phase, and so is the writing (spec 04): what
+  // is on it are test proposals, which is all a test reviewer is ever given.
+  const testReviewer = isTestPersonOf(viewer, conference.id);
+  if (!role || !(testReviewer || reviewersCanRead(conference.phase))) return null;
   const { config } = conference;
   const own = new Map(
     reviews.filter((r) => r.reviewerId === viewer.personId).map((r) => [r.submissionId, r]),
@@ -280,7 +291,7 @@ export function projectMyReviews(
       timezone: config.timezone,
       defaultLanguage: config.defaultLanguage,
     },
-    open: reviewsOpen(conference.phase),
+    open: testReviewer || reviewsOpen(conference.phase),
     reviewsDue: config.deadlines.reviewsDue ?? null,
     counts: { sent: count("sent"), draft: count("draft"), notStarted: count("not_started") },
     committees: config.reviewPools

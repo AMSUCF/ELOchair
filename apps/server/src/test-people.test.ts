@@ -128,7 +128,7 @@ beforeAll(async () => {
     createApiToken(t.db, { personId: chairId, conferenceId: ids[K] as string, tier, name: tier });
   agentM = (await token("M")).token;
   agentC = (await token("C")).token;
-  authors = (await page(cookies.chair)).people;
+  authors = (await page(cookies.chair)).people.filter((p: { kind: string }) => p.kind === "author");
 }, 120_000);
 afterAll(() => t.close());
 
@@ -156,12 +156,25 @@ describe("test people", () => {
       actorPersonId: await personId(t, "tp-chair@example.org"),
       targetType: "conference",
       targetId: ids[K],
-      details: { count: 2, keys: ["author1", "author2"] },
+      // The two authors, and two reviewers for each committee (test-reviewers.test.ts).
+      details: {
+        count: 6,
+        keys: [
+          "author1",
+          "author2",
+          "reviewer1.scientific",
+          "reviewer2.scientific",
+          "reviewer1.artistic",
+          "reviewer2.artistic",
+        ],
+      },
     });
     // Opening the page again, by another chair, makes nobody twice, and writes no row.
-    expect((await page(cookies.admin)).people.map((p: { id: string }) => p.id)).toEqual(
-      authors.map((p) => p.id),
-    );
+    expect(
+      (await page(cookies.admin)).people
+        .filter((p: { kind: string }) => p.kind === "author")
+        .map((p: { id: string }) => p.id),
+    ).toEqual(authors.map((p) => p.id));
     expect(await made()).toHaveLength(1);
     // Another conference has none until one of its chairs opens its page.
     const elsewhere = await t.db
@@ -899,7 +912,7 @@ describe("a test person exists only in its conference, and a test proposal is ke
     );
     const after = await page(cookies.chair);
     expect(after.counts).toEqual({ proposals: 0, mail: 0 });
-    expect(after.people).toEqual(authors);
+    expect(after.people.filter((p: { kind: string }) => p.kind === "author")).toEqual(authors);
     const [row] = await t.db
       .select()
       .from(people)
@@ -937,7 +950,7 @@ describe("a test person exists only in its conference, and a test proposal is ke
       },
     });
     expect(done).toBe(0);
-    expect(lines.join("\n")).toMatch(/removed 1 test proposals, \d+ kept emails and 2 test people/);
+    expect(lines.join("\n")).toMatch(/removed 1 test proposals, \d+ kept emails and 6 test people/);
     expect(
       (
         await t.db
@@ -965,6 +978,10 @@ describe("a test person exists only in its conference, and a test proposal is ke
     expect((await page(cookies.chair)).people.map((p: { key: string }) => p.key)).toEqual([
       "author1",
       "author2",
+      "reviewer1.scientific",
+      "reviewer2.scientific",
+      "reviewer1.artistic",
+      "reviewer2.artistic",
     ]);
   });
 });
@@ -1040,13 +1057,20 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
       );
       expect(pages.map((p) => p.status)).toEqual([200, 200, 200, 200]);
       const rows = await pg.db.select().from(people).where(eq(people.testOfConferenceId, idB));
-      expect(rows.map((p) => p.testKey).sort()).toEqual(["author1", "author2"]);
+      expect(rows.map((p) => p.testKey).sort()).toEqual([
+        "author1",
+        "author2",
+        "reviewer1.artistic",
+        "reviewer1.scientific",
+        "reviewer2.artistic",
+        "reviewer2.scientific",
+      ]);
       // On record once between them: each row counts what its own request made.
       const made = await pg.db
         .select()
         .from(auditLog)
         .where(and(eq(auditLog.action, "test_people.created"), eq(auditLog.conferenceId, idB)));
-      expect(made.reduce((n, r) => n + Number((r.details as { count: number }).count), 0)).toBe(2);
+      expect(made.reduce((n, r) => n + Number((r.details as { count: number }).count), 0)).toBe(6);
     });
 
     it("two chairs resetting at once remove everything once between them", async () => {
