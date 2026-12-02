@@ -21,7 +21,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runCli } from "./cli";
 import type { AppEnv } from "./context";
 import { assignments, auditLog, conferences, submissionFiles, submissions } from "./db/schema";
-import { fixtureCall } from "./fixtures";
+import { filesFormats, fixtureCall } from "./fixtures";
 import { Budget, RateLimiter } from "./ratelimit";
 import { createApiToken, grantRole, saveConference } from "./repo";
 import { type FileStore, FilesDirError, isStoredName, openFileStore } from "./services/fileStore";
@@ -64,34 +64,7 @@ const AGREEMENTS = fixtureCall.agreements?.map((a) => ({ key: a.key, version: a.
 function theCall(slug: string): ConferenceConfigInput {
   const config = structuredClone(fixtureCall);
   config.slug = slug;
-  const asksForFiles = (key: string, reviewPool: string) => ({
-    key,
-    name: { en: `A work (${key})` },
-    description: { en: "A made-up format whose form asks for pictures." },
-    reviewPool,
-    abstract: { label: { en: "Description" }, maxWords: 300 },
-    team: { min: 1, max: 4 },
-    countsTowardPresenterCap: false,
-    fields: [
-      { key: "notes", label: { en: "Notes" }, kind: "longtext" as const },
-      { key: "images", label: { en: "Pictures of the work" }, kind: "files" as const, maxFiles: 3 },
-      {
-        key: "diagram",
-        label: { en: "A diagram of the space" },
-        kind: "files" as const,
-        required: true,
-        identifying: false,
-        accept: ["png" as const, "jpeg" as const],
-        maxFiles: 1,
-        maxMegabytes: 1,
-      },
-    ],
-  });
-  config.submissionTypes = [
-    ...config.submissionTypes,
-    asksForFiles("blind_work", "scientific"),
-    asksForFiles("shown_work", "artistic"),
-  ];
+  config.submissionTypes = [...config.submissionTypes, ...structuredClone(filesFormats)];
   return config;
 }
 
@@ -1800,8 +1773,8 @@ describe("the conference's settings and submitted pictures", () => {
     });
     // The chairs' settings for the field: its label, its help, more files, a smaller size.
     const fine = await review((field) => {
-      field.label = { en: "Pictures of the piece" };
-      field.help = { en: "Up to five." };
+      field.label = { ...(field.label as object), en: "Pictures of the piece" };
+      field.help = { ...(field.help as object), en: "Up to five." };
       field.maxFiles = 5;
       field.maxMegabytes = 2;
     });

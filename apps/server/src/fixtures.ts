@@ -12,7 +12,7 @@ import {
   reviews,
   submissions,
 } from "./db/schema";
-import { fixtureCall } from "./fixture-call";
+import { filesFormats, fixtureCall } from "./fixture-call";
 import { grantRole, saveConference } from "./repo";
 import { giveEntries } from "./services/entries";
 
@@ -689,6 +689,41 @@ export async function seedTestRoom(
 }
 
 /**
+ * A conference of its own for trying pictures on a proposal (spec 05, §1.5) in development and
+ * in the browser tests: the made-up call with the two made-up formats whose forms ask for
+ * pictures (filesFormats). No real conference's configuration asks for files. It is empty and
+ * in review, as the test room is, so that its call is closed for everyone but its test people:
+ * a chair tries it as a test author and as a test reviewer, and nobody signs in for it.
+ */
+export async function seedFilesRoom(
+  db: Db,
+  opts: { chairEmails?: string[] } = {},
+): Promise<{ conferenceId: string; slug: string }> {
+  const slug = "files-room";
+  const call = structuredClone(fixtureCall);
+  const conf = await saveConference(
+    db,
+    {
+      ...call,
+      slug,
+      placeholder: true,
+      title: {
+        en: "Files room: an empty conference for trying pictures on a proposal",
+        es: "Sala de archivos: un congreso vacío para probar las imágenes de una propuesta",
+        pt: "Sala de ficheiros: um congresso vazio para experimentar as imagens de uma proposta",
+      },
+      submissionTypes: [...call.submissionTypes, ...structuredClone(filesFormats)],
+    },
+    "reviewing",
+  );
+  for (const email of opts.chairEmails ?? []) {
+    const [p] = await db.select({ id: people.id }).from(people).where(eq(people.email, email));
+    if (p) await grantRole(db, { conferenceId: conf.id, personId: p.id, role: "chair" });
+  }
+  return { conferenceId: conf.id, slug };
+}
+
+/**
  * A conference in review with nothing in it, whose phase is there to be moved: in development,
  * and by the browser test of the phase control. Reviews are written only while a conference is
  * in `reviewing` (spec 03, §1.4), so the sandbox, where reviewers work, has to stay there:
@@ -1010,4 +1045,4 @@ export function seedTestCall(
   return seedCall(db, fixtureCall, { ...opts, slug: opts.slug ?? fixtureCall.slug });
 }
 
-export { fixtureCall };
+export { filesFormats, fixtureCall };

@@ -1,9 +1,10 @@
-import type { ConferenceConfig } from "@elochair/schema";
+import type { ConferenceConfig, CustomField } from "@elochair/schema";
 import { localize, reviewPoolFor } from "@elochair/schema/pure";
 import { Link } from "react-router";
-import { answerOf } from "../answers";
-import type { ChairSubmission } from "../api";
+import { type Answer, answerOf } from "../answers";
+import type { ChairSubmission, FileView } from "../api";
 import { EntryText } from "../entries";
+import { Pictures } from "../files";
 import { formatDateTime } from "../format";
 import { LANG_NAMES, useT } from "../i18n";
 import { contribStatusKey, type IssueCode, issueLabelKey, modeKey } from "../labels";
@@ -12,6 +13,9 @@ import { Localized, PageHeading, StatusBadge } from "../ui";
 import { ProposalDecisionSection } from "./ProposalDecision";
 import { ProposalReviewersSection } from "./ProposalReviewers";
 import { ReviewSection } from "./ReviewForm";
+
+/** One field of the form as this page shows it: what was typed, or the field's pictures. */
+type Shown = { field: CustomField; answer: Answer | null; pictures: FileView[] };
 
 /**
  * A proposal as a chair is given it (the chair projection in packages/policy): everything the
@@ -58,9 +62,15 @@ export function ChairProposal({
   const track = config.tracks.find((x) => x.key === sub.trackKey);
   const topics = config.topics.filter((x) => sub.topicKeys.includes(x.key));
   const words = { lang, fallback, yes: t("editYes"), no: t("editNo") };
-  const answers = (type?.fields ?? []).flatMap((field) => {
+  // In the order of the form: an answer that was typed, or the pictures of a files field
+  // (spec 05, §1.5). What arrives is what this reader is given: a field with nothing is left out.
+  const answers = (type?.fields ?? []).flatMap((field): Shown[] => {
+    if (field.kind === "files") {
+      const pictures = (sub.files ?? []).filter((f) => f.fieldKey === field.key);
+      return pictures.length ? [{ field, answer: null, pictures }] : [];
+    }
     const answer = answerOf(field, sub.fields[field.key], words);
-    return answer ? [{ field, answer }] : [];
+    return answer ? [{ field, answer, pictures: [] }] : [];
   });
   const people = [...sub.contributors].sort((a, b) => a.position - b.position);
   const problems: IssueCode[] = [
@@ -136,12 +146,15 @@ export function ChairProposal({
       <p className="prose" lang={sub.language}>
         {sub.abstract}
       </p>
-      {answers.map(({ field, answer }) => (
+      {answers.map(({ field, answer, pictures }) => (
         <section key={field.key}>
           <h2>
             <Localized text={field.label} fallback={fallback} />
           </h2>
-          {answer.href ? (
+          {!answer ? (
+            // Inside this page, each with what it is said to show: never a page of its own.
+            <Pictures submissionId={sub.id} files={pictures} />
+          ) : answer.href ? (
             <p>
               <a className="block-link" href={answer.href} target="_blank" rel="noreferrer">
                 {answer.text}

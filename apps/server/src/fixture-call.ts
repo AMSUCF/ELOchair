@@ -342,3 +342,87 @@ export const fixtureCall: ConferenceConfigInput = {
     },
   ],
 };
+
+/**
+ * Two made-up formats whose forms ask for pictures (spec 05, §1.5), for tests, development and
+ * the browser tests. No conference has them, and the made-up call above does not either: a
+ * test or a seeded conference that tries files adds them to its own copy of that call.
+ *
+ * One is reviewed by the scientific committee, which is anonymized, and one by the artistic
+ * committee, whose reviewers are shown names. Each asks for pictures twice:
+ * - "images" says nothing about anonymity, as a configuration written without a thought for
+ *   it would not: it is identifying, and kept from anonymized review;
+ * - "diagram" is required, takes one PNG or JPEG of a megabyte at most, and is a files field
+ *   the chairs said reviewers may be shown.
+ */
+const asksForPictures = (
+  key: string,
+  reviewPool: string,
+  name: { en: string; es: string; pt: string },
+): NonNullable<ConferenceConfigInput["submissionTypes"]>[number] => ({
+  key,
+  name,
+  description: {
+    en: "A made-up format whose form asks for pictures of the work and a diagram of the space.",
+    es: "Un formato inventado cuyo formulario pide imágenes de la obra y un diagrama del espacio.",
+    pt: "Um formato inventado cujo formulário pede imagens da obra e um diagrama do espaço.",
+  },
+  reviewPool,
+  abstract: {
+    label: { en: "Description of the work", es: "Descripción de la obra", pt: "Descrição da obra" },
+    maxWords: 300,
+  },
+  team: { min: 1, max: 4 },
+  countsTowardPresenterCap: false,
+  fields: [
+    {
+      key: "notes",
+      label: { en: "Technical notes", es: "Notas técnicas", pt: "Notas técnicas" },
+      kind: "longtext",
+      maxWords: 200,
+    },
+    {
+      key: "images",
+      label: { en: "Pictures of the work", es: "Imágenes de la obra", pt: "Imagens da obra" },
+      help: {
+        en: "Optional. Stills or photographs that show what the work looks like.",
+        es: "Opcional. Capturas o fotografías que muestren cómo es la obra.",
+        pt: "Opcional. Capturas ou fotografias que mostrem como é a obra.",
+      },
+      kind: "files",
+      maxFiles: 3,
+    },
+    {
+      key: "diagram",
+      label: {
+        en: "A diagram of the space",
+        es: "Un diagrama del espacio",
+        pt: "Um diagrama do espaço",
+      },
+      help: {
+        en: "A plan of the space the work needs, with what stands where.",
+        es: "Un plano del espacio que necesita la obra, con lo que va en cada lugar.",
+        pt: "Uma planta do espaço de que a obra precisa, com o que fica em cada lugar.",
+      },
+      kind: "files",
+      required: true,
+      identifying: false,
+      accept: ["png", "jpeg"],
+      maxFiles: 1,
+      maxMegabytes: 1,
+    },
+  ],
+});
+
+export const filesFormats: NonNullable<ConferenceConfigInput["submissionTypes"]> = [
+  asksForPictures("blind_work", "scientific", {
+    en: "Installation (anonymized review)",
+    es: "Instalación (revisión anónima)",
+    pt: "Instalação (revisão anónima)",
+  }),
+  asksForPictures("shown_work", "artistic", {
+    en: "Installation (names shown)",
+    es: "Instalación (con nombres)",
+    pt: "Instalação (com nomes)",
+  }),
+];

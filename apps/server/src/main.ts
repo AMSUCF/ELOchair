@@ -7,6 +7,7 @@ import { loadEnv } from "./env";
 import {
   seedChairReviews,
   seedDecisionsRoom,
+  seedFilesRoom,
   seedOpenCall,
   seedPhaseRoom,
   seedSandbox,
@@ -63,6 +64,11 @@ if (env.SEED_ON_START) {
   // Test users are tried in a conference of their own, which nothing else reads.
   if (!(await getConference(database.db, "test-room"))) {
     await seedTestRoom(database.db, { chairEmails: ["chair@example.org"] });
+  }
+  // Pictures on a proposal are tried in a conference of its own, whose made-up formats ask
+  // for them (spec 05, §1.5): only where this server keeps files at all.
+  if (files && !(await getConference(database.db, "files-room"))) {
+    await seedFilesRoom(database.db, { chairEmails: ["chair@example.org"] });
   }
   // A chair may also review: a small conference where the sandbox's chair does.
   if (!(await getConference(database.db, "chair-reviews"))) {

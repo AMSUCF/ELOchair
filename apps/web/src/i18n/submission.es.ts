@@ -265,6 +265,65 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   issue_out_of_range_max: "Escribe un número igual o menor que {max}.",
   issue_not_integer: "Escribe un número entero.",
   issue_too_many_files: "Aquí caben como máximo {max} (ahora hay {count}). Quita uno.",
+
+  // Imágenes en el formulario de una propuesta (spec 05, §1.5).
+  filesLimitOne: "Una imagen ({kinds}), de hasta {megabytes} MB.",
+  filesLimitMany: "Hasta {max} imágenes ({kinds}), de hasta {megabytes} MB cada una.",
+  filesKinds2: "{a} o {b}",
+  filesKinds3: "{a}, {b} o {c}",
+  filesGuideAll:
+    "Los datos ocultos de una imagen, como el lugar donde se tomó, se eliminan al añadirla; lo que la imagen muestra te toca comprobarlo a ti, y la verán las personas que figuran en esta propuesta, quienes presiden el congreso y quienes la revisan.",
+  filesGuideNotReviewers:
+    "Los datos ocultos de una imagen, como el lugar donde se tomó, se eliminan al añadirla; lo que la imagen muestra te toca comprobarlo a ti, y la verán las personas que figuran en esta propuesta y quienes presiden el congreso, pero no quienes la revisan, que no saben quién la presenta.",
+  filesGuideAnonymized:
+    "Los datos ocultos de una imagen, como el lugar donde se tomó, se eliminan al añadirla; lo que la imagen muestra te toca comprobarlo a ti, y la verán las personas que figuran en esta propuesta, quienes presiden el congreso y quienes la revisan: quienes revisan no saben quién la presenta, así que no muestres nada que te nombre.",
+  filesNone: "Aún no hay ninguna imagen.",
+  filesCount: "{count} de {max} añadidas.",
+  filesFull: "Este campo ya tiene todas las imágenes que admite. Quita una para añadir otra.",
+  filesFullOne: "Este campo admite una imagen. Quítala para añadir otra.",
+  filesChoose: "Elige una imagen",
+  filesDescribe: "Qué muestra la imagen",
+  filesDescribeHelp:
+    "Una línea. Se lee en voz alta en lugar de la imagen a quienes no pueden verla.",
+  filesAdd: "Añadir esta imagen",
+  filesSending: "Enviando la imagen…",
+  filesAdded: "Imagen añadida.",
+  filesRemove: "Quitar",
+  filesRemoveConfirm: "¿Quitar esta imagen de la propuesta?",
+  filesRemoved: "Imagen quitada.",
+  filesRequiredKept:
+    "Una propuesta enviada tiene que conservar una imagen aquí. Para cambiarla, devuelve la propuesta a borrador, cambia la imagen y envíala de nuevo.",
+  filesStale:
+    "Esta propuesta se cambió en otro lugar, así que no se hizo nada con sus imágenes. Carga la última versión al principio de la página e inténtalo de nuevo.",
+  filesDetails: "{kind}, {width} × {height} píxeles, {size}",
+  filesSizeMB: "{size} MB",
+  filesSizeKB: "{size} KB",
+  filesSave: "Guardar esta imagen",
+  filesNeedFile: "Elige primero una imagen.",
+  filesNeedDescription: "Di qué muestra la imagen.",
+  filesTooLargeSize:
+    "Este archivo ocupa {size} MB. Aquí una imagen puede ocupar {megabytes} MB como máximo.",
+  filesTooLarge:
+    "Este archivo es demasiado grande. Aquí una imagen puede ocupar {megabytes} MB como máximo.",
+  filesNotPicture:
+    "Esto no es una imagen que la aplicación pueda leer. Admite imágenes JPEG, PNG y WebP: una en otro formato (HEIC, GIF, SVG, un PDF) hay que guardarla antes en uno de esos.",
+  filesKindNotTaken: "Este campo solo admite imágenes {kinds}.",
+  filesTooManyPixels:
+    "Esta imagen tiene demasiados píxeles: {megapixels} millones como máximo. Guarda una copia más pequeña y añade esa.",
+  filesAnimated: "Esta imagen está animada. Añade una imagen fija.",
+  filesEmpty: "Este archivo está vacío.",
+  filesFieldFull: "Este campo ya tiene todas las imágenes que admite ({max}). Quita una primero.",
+  filesProposalFull:
+    "Esta propuesta ya tiene todas las imágenes que una propuesta puede tener: {maxFiles} archivos, o {maxMegabytes} MB en total. Quita una primero.",
+  filesSlow:
+    "La imagen no llegó a tiempo. Inténtalo de nuevo, con una conexión más estable si puedes.",
+  filesRateLimited:
+    "Se enviaron demasiadas imágenes en poco tiempo. Espera {minutes} minutos e inténtalo de nuevo.",
+  filesBusy: "El sitio está ocupado con otras imágenes. Inténtalo de nuevo en un momento.",
+  filesUnavailable:
+    "Este sitio no puede recibir imágenes en este momento. Escribe a {email}, por favor.",
+  filesDescriptionRefused:
+    "Escribe qué muestra la imagen en una sola línea de hasta {characters} caracteres.",
   issue_generic: "Revisa este valor.",
   issue_choose_country: "Elige un país de la lista o deja el campo vacío.",
   issue_choose_language:

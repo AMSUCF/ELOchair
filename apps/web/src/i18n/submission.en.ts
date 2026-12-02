@@ -257,6 +257,61 @@ export const submissionEn = {
   issue_out_of_range_max: "Enter a number that is {max} or less.",
   issue_not_integer: "Enter a whole number.",
   issue_too_many_files: "At most {max} here ({count} now). Remove one.",
+
+  // Pictures on a proposal's form (spec 05, §1.5).
+  filesLimitOne: "One picture ({kinds}), of up to {megabytes} MB.",
+  filesLimitMany: "Up to {max} pictures ({kinds}), of up to {megabytes} MB each.",
+  filesKinds2: "{a} or {b}",
+  filesKinds3: "{a}, {b} or {c}",
+  filesGuideAll:
+    "Hidden details such as where a picture was taken are removed when you add it; what the picture shows is yours to check, and the people on this proposal, the chairs and the reviewers will see it.",
+  filesGuideNotReviewers:
+    "Hidden details such as where a picture was taken are removed when you add it; what the picture shows is yours to check, and the people on this proposal and the chairs will see it, but not the reviewers, who are not told who the authors are.",
+  filesGuideAnonymized:
+    "Hidden details such as where a picture was taken are removed when you add it; what the picture shows is yours to check, and the people on this proposal, the chairs and the reviewers will see it: reviewers are not told who the authors are, so show nothing that names you.",
+  filesNone: "No picture added yet.",
+  filesCount: "{count} of {max} added.",
+  filesFull: "This field has all the pictures it takes. Remove one to add another.",
+  filesFullOne: "This field takes one picture. Remove it to add another.",
+  filesChoose: "Choose a picture",
+  filesDescribe: "What the picture shows",
+  filesDescribeHelp:
+    "One line. It is read aloud in place of the picture to people who cannot see it.",
+  filesAdd: "Add this picture",
+  filesSending: "Sending the picture…",
+  filesAdded: "Picture added.",
+  filesRemove: "Remove",
+  filesRemoveConfirm: "Remove this picture from the proposal?",
+  filesRemoved: "Picture removed.",
+  filesRequiredKept:
+    "A submitted proposal has to keep a picture here. To change it, return the proposal to a draft, change the picture, and submit again.",
+  filesStale:
+    "This proposal was changed elsewhere, so nothing was done to its pictures. Load the latest version at the top of the page, then try again.",
+  filesDetails: "{kind}, {width} × {height} pixels, {size}",
+  filesSizeMB: "{size} MB",
+  filesSizeKB: "{size} KB",
+  filesSave: "Save this picture",
+  filesNeedFile: "Choose a picture first.",
+  filesNeedDescription: "Say what the picture shows.",
+  filesTooLargeSize: "This file is {size} MB. A picture here can be {megabytes} MB at most.",
+  filesTooLarge: "This file is too large. A picture here can be {megabytes} MB at most.",
+  filesNotPicture:
+    "This is not a picture the app can read. It takes JPEG, PNG and WebP pictures: one in another format (HEIC, GIF, SVG, a PDF) has to be saved as one of those first.",
+  filesKindNotTaken: "This field takes {kinds} pictures only.",
+  filesTooManyPixels:
+    "This picture has too many pixels: {megapixels} million at most. Save a smaller copy and add that.",
+  filesAnimated: "This picture is animated. Add a still picture.",
+  filesEmpty: "This file is empty.",
+  filesFieldFull: "This field already has all the pictures it takes ({max}). Remove one first.",
+  filesProposalFull:
+    "This proposal holds as many pictures as a proposal can: {maxFiles} files, or {maxMegabytes} MB in all. Remove one first.",
+  filesSlow: "The picture did not arrive in time. Try again, on a steadier connection if you can.",
+  filesRateLimited:
+    "Too many pictures were sent in a short time. Wait {minutes} minutes and try again.",
+  filesBusy: "The site is busy with other pictures. Try again in a moment.",
+  filesUnavailable: "This site cannot take pictures at the moment. Please write to {email}.",
+  filesDescriptionRefused:
+    "Write what the picture shows as one line of up to {characters} characters.",
   issue_generic: "Check this value.",
   issue_choose_country: "Choose a country from the list, or leave the field empty.",
   issue_choose_language:

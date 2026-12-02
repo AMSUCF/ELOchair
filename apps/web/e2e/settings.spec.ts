@@ -8,6 +8,7 @@ import {
   type Response,
   test,
 } from "@playwright/test";
+import { notAPicture, pngOf, scriptedSvg } from "./pictures";
 
 /*
  * Conference settings (spec 02, §1.9), as a chair uses them on a phone. The tests share one
@@ -1095,6 +1096,331 @@ test.describe("conference settings", () => {
     await expect(chair.locator(".test-badge")).toHaveCount(0);
     await expect(chair.getByRole("checkbox")).toHaveCount(0);
     await expectAccessibleInBothThemes(chair);
+  });
+
+  /*
+   * Pictures on a proposal (spec 05, §1.5). Here because this file has a chair signed in, and
+   * nobody signs in for it: the chair views as a test author, who adds pictures to a proposal
+   * whatever the call's dates say, and then as a test reviewer. It is tried in a conference of
+   * its own ("files-room"), the made-up call with two made-up formats whose forms ask for
+   * pictures: no real conference's configuration does. "Pictures of the work" says nothing
+   * about anonymity, so reviewers under anonymized review are shown none of them; "A diagram
+   * of the space" is a field the chairs said they may see. The room is left as it was found.
+   */
+  test("a test author adds pictures to a proposal, is refused what is no picture, and loses nothing typed; a chair sees them on the proposal's page, and a reviewer under anonymized review only what the chairs allowed", async () => {
+    test.setTimeout(180_000);
+    const ROOM = "files-room";
+    const TITLE = "A room that listens";
+    const PLAN = "A plan of the room: a table by the door and a lamp in the middle.";
+    const STILL = "The table lit from above, gold on blue.";
+    const origin = new URL(test.info().project.use.baseURL ?? "").origin;
+    const post = (path: string) => chair.request.post(path, { headers: { origin }, data: {} });
+    // A second attempt begins as the first one may have ended: as the chair, with no test data.
+    await post("/api/me/acting/end");
+    await post(`/api/conferences/${ROOM}/test-people/reset`);
+
+    await chair.goto(`/en/c/${ROOM}/test-users`);
+    await chair.getByRole("button", { name: "View as Test author 1" }).click();
+    await expect(chair).toHaveURL(new RegExp(`/en/c/${ROOM}/submit$`));
+    await chair
+      .getByRole("list", { name: "Format" })
+      .getByRole("button", { name: /^Installation \(anonymized review\) · / })
+      .click();
+    await chair.getByRole("radio", { name: "In person" }).check();
+    await chair.getByRole("button", { name: /^Start: / }).click();
+    await expect(chair).toHaveURL(/\/en\/s\/[0-9a-f-]+$/);
+    const proposal = new URL(chair.url()).pathname;
+    const api = `/api${proposal.replace("/en/s/", "/submissions/")}`;
+
+    // The two fields say what is asked, the limits in words, and in one sentence what happens
+    // to a picture and who will see it: differently for each, as the review will treat them.
+    const images = chair.getByRole("group", { name: "Pictures of the work" });
+    const diagram = chair.getByRole("group", { name: "A diagram of the space *" });
+    await expect(
+      images.getByText("Up to 3 pictures (JPEG, PNG or WebP), of up to 10 MB each."),
+    ).toBeVisible();
+    await expect(diagram.getByText("One picture (PNG or JPEG), of up to 1 MB.")).toBeVisible();
+    await expect(
+      images.getByText(
+        /^Hidden details such as where a picture was taken are removed when you add it; .* the people on this proposal and the chairs will see it, but not the reviewers/,
+      ),
+    ).toBeVisible();
+    await expect(
+      diagram.getByText(
+        /the chairs and the reviewers will see it: reviewers are not told who the authors are/,
+      ),
+    ).toBeVisible();
+    await expect(images.getByText("No picture added yet.")).toBeVisible();
+    const choose = images.getByLabel("Choose a picture");
+    const says = images.getByLabel("What the picture shows");
+    const add = images.getByRole("button", { name: "Add this picture" });
+    await expect(choose).toHaveAttribute("accept", "image/jpeg,image/png,image/webp");
+    await expect(diagram.getByLabel("Choose a picture")).toHaveAttribute(
+      "accept",
+      "image/png,image/jpeg",
+    );
+    for (const control of [choose, says, add]) await expectTouchTarget(control);
+    await expectAccessibleInBothThemes(chair);
+    for (const width of [360, 390]) {
+      await chair.setViewportSize({ width, height: 844 });
+      await expectNoHorizontalScroll(chair);
+    }
+
+    // Something is typed into the rest of the form first, and not saved.
+    await chair.getByLabel("Title").fill(TITLE);
+    await chair.getByLabel("Technical notes").fill("One socket, low light.");
+    await expect(chair.getByText("You have unsaved changes.")).toBeVisible();
+
+    // What the page can tell before anything is sent: no picture, nothing said of it.
+    const uploads: string[] = [];
+    chair.on("request", (r) => {
+      if (r.method() === "POST" && /\/fields\/[a-z_]+\/files/.test(r.url())) uploads.push(r.url());
+    });
+    await add.click();
+    await expect(images.getByText("Choose a picture first.")).toBeVisible();
+    await expect(choose).toBeFocused();
+    await expect(choose).toHaveAttribute("aria-invalid", "true");
+    await choose.setInputFiles({
+      name: "IMG_0001.PNG",
+      mimeType: "image/png",
+      buffer: pngOf(64, 40, [34, 48, 120]),
+    });
+    await add.click();
+    await expect(images.getByText("Say what the picture shows.")).toBeVisible();
+    await expect(says).toBeFocused();
+    expect(uploads).toEqual([]);
+    // Enter in the description adds nothing and saves nothing: the button alone adds.
+    await says.fill(STILL);
+    await says.press("Enter");
+    await expect(images.getByText("Picture added.")).toHaveCount(0);
+    await expect(chair.getByText("Saved.", { exact: true })).toHaveCount(0);
+    expect(uploads).toEqual([]);
+    // By the keyboard: on to the button, and Enter.
+    await says.press("Tab");
+    await expect(add).toBeFocused();
+    await chair.keyboard.press("Enter");
+    const status = images.getByRole("status");
+    await expect(status).toHaveText("Picture added.");
+    await expect(status).toBeFocused();
+    expect(uploads).toHaveLength(1);
+    // The description is not in the address, which is logged on the way: it went in a header.
+    expect(uploads[0]).toMatch(/\/fields\/images\/files\?version=\d+$/);
+    // The picture is on the form: itself, what it is said to show, its size, a way to remove it.
+    const first = images.getByRole("listitem");
+    await expect(first).toHaveCount(1);
+    const shown = first.getByRole("img", { name: STILL });
+    await expect(shown).toBeVisible();
+    await expect.poll(() => shown.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(64);
+    await expect(first).toContainText(STILL);
+    await expect(first).toContainText(/PNG, 64 × 40 pixels, \d+ KB/);
+    await expectTouchTarget(first.getByRole("button", { name: `Remove: ${STILL}` }));
+    await expect(images.getByText("1 of 3 added.")).toBeVisible();
+    // The two controls are empty again, and what was typed in the rest of the form is there.
+    await expect(says).toHaveValue("");
+    await expect(choose).toHaveValue("");
+    await expect(chair.getByLabel("Title")).toHaveValue(TITLE);
+    await expect(chair.getByLabel("Technical notes")).toHaveValue("One socket, low light.");
+    await expect(chair.getByText("You have unsaved changes.")).toBeVisible();
+
+    // A letter under a picture's name, and an SVG: refused in words, under the control, which
+    // takes the focus and is described by them. Nothing else on the form changes.
+    for (const [name, mimeType, buffer] of [
+      ["holiday.jpg", "image/jpeg", notAPicture()],
+      ["drawing.png", "image/png", scriptedSvg()],
+    ] as const) {
+      await choose.setInputFiles({ name, mimeType, buffer });
+      await says.fill("A photograph from the opening.");
+      await add.click();
+      const refusal = images.getByText(/^This is not a picture the app can read\./);
+      await expect(refusal).toBeVisible();
+      await expect(choose).toBeFocused();
+      await expect(choose).toHaveAttribute("aria-invalid", "true");
+      expect(await choose.getAttribute("aria-describedby")).toBe(await refusal.getAttribute("id"));
+      await expect(first).toHaveCount(1);
+      await expect(chair.getByLabel("Title")).toHaveValue(TITLE);
+      await expect(says).toHaveValue("A photograph from the opening.");
+    }
+    await expectAccessibleInBothThemes(chair);
+    await expectNoHorizontalScroll(chair);
+    await says.fill("");
+    // A file over the field's size is said before it is sent, with both numbers.
+    const sentBefore = uploads.length;
+    await diagram.getByLabel("Choose a picture").setInputFiles({
+      name: "plan.png",
+      mimeType: "image/png",
+      buffer: Buffer.concat([pngOf(8, 8, [0, 0, 0]), Buffer.alloc(1_300_000)]),
+    });
+    await diagram.getByLabel("What the picture shows").fill(PLAN);
+    await diagram.getByRole("button", { name: "Add this picture" }).click();
+    await expect(
+      diagram.getByText("This file is 1.2 MB. A picture here can be 1 MB at most."),
+    ).toBeVisible();
+    expect(uploads).toHaveLength(sentBefore);
+
+    // The rest of the form is saved after a picture was added: the page is not out of date.
+    await chair.getByLabel("Description of the work").fill(`An installation: ${words(20)}.`);
+    await chair.getByRole("button", { name: "Save draft" }).click();
+    await expect(chair.getByText("Saved.", { exact: true })).toBeVisible();
+    await expect(first).toHaveCount(1);
+    // Submitting without the diagram is refused at the diagram, which is required.
+    for (const box of await chair.getByRole("checkbox", { name: /^I accept:/ }).all()) {
+      await box.check();
+    }
+    await chair.getByRole("button", { name: "Submit proposal" }).click();
+    const problems = chair.locator(".error-summary");
+    await expect(problems).toBeFocused();
+    await problems.getByRole("link", { name: "This is required." }).click();
+    await expect(diagram).toBeFocused();
+    // The diagram: once it is there the field has what it takes, and offers no further one.
+    await diagram.getByLabel("Choose a picture").setInputFiles({
+      name: "plan.png",
+      mimeType: "image/png",
+      buffer: pngOf(90, 60, [200, 190, 150]),
+    });
+    await diagram.getByRole("button", { name: "Add this picture" }).click();
+    await expect(diagram.getByRole("status")).toHaveText("Picture added.");
+    await expect(diagram.getByRole("img", { name: PLAN })).toBeVisible();
+    await expect(
+      diagram.getByText("This field takes one picture. Remove it to add another."),
+    ).toBeVisible();
+    await expect(diagram.getByLabel("Choose a picture")).toHaveCount(0);
+    // A second picture of the work, and one taken off again: asked first, then said.
+    await choose.setInputFiles({
+      name: "b.png",
+      mimeType: "image/png",
+      buffer: pngOf(30, 30, [120, 30, 30]),
+    });
+    await says.fill("To be removed.");
+    await add.click();
+    await expect(first).toHaveCount(2);
+    chair.once("dialog", (dialog) => {
+      expect(dialog.message()).toBe("Remove this picture from the proposal?");
+      void dialog.accept();
+    });
+    await images.getByRole("button", { name: "Remove: To be removed." }).click();
+    await expect(status).toHaveText("Picture removed.");
+    await expect(status).toBeFocused();
+    await expect(first).toHaveCount(1);
+    await expectAccessibleInBothThemes(chair);
+    for (const width of [360, 390]) {
+      await chair.setViewportSize({ width, height: 844 });
+      await expectNoHorizontalScroll(chair);
+    }
+    // In Spanish the field says the same, in Spanish.
+    await chair.goto(proposal.replace("/en/", "/es/"));
+    const imagenes = chair.getByRole("group", { name: "Imágenes de la obra" });
+    await expect(imagenes.getByText(/^Hasta 3 imágenes \(JPEG, PNG o WebP\)/)).toBeVisible();
+    await expect(imagenes.getByRole("img", { name: STILL })).toBeVisible();
+    await expect(imagenes.getByRole("button", { name: "Añadir esta imagen" })).toBeVisible();
+    await expectNoHorizontalScroll(chair);
+    await chair.goto(proposal);
+
+    // Sent in. A submitted proposal keeps the picture it needs, and says how to change it.
+    await expect(chair.getByRole("checkbox", { name: /^I accept:/ }).first()).toBeVisible();
+    for (const box of await chair.getByRole("checkbox", { name: /^I accept:/ }).all()) {
+      await box.check();
+    }
+    await chair.getByRole("button", { name: "Submit proposal" }).click();
+    await expect(chair.getByText("Submitted. A receipt is on its way")).toBeVisible();
+    chair.once("dialog", (dialog) => void dialog.accept());
+    await diagram.getByRole("button", { name: `Remove: ${PLAN}` }).click();
+    await expect(diagram.getByRole("status")).toHaveText(
+      /^A submitted proposal has to keep a picture here\./,
+    );
+    await expect(diagram.getByRole("img", { name: PLAN })).toBeVisible();
+    const mine = (await (await chair.request.get(api)).json()) as {
+      files: { id: string; fieldKey: string }[];
+    };
+    const fileOf = (key: string) => mine.files.find((f) => f.fieldKey === key)?.id ?? "";
+    expect(mine.files.map((f) => f.fieldKey).sort()).toEqual(["diagram", "images"]);
+
+    // The chair, on the proposal's page: the pictures inside the page, under their fields,
+    // each with what it is said to show, and a way to save one.
+    await chair.getByRole("button", { name: "Return to yourself" }).click();
+    await expect(chair).toHaveURL(new RegExp(`/en/c/${ROOM}/test-users$`));
+    await chair.goto(proposal);
+    await expect(chair.getByRole("heading", { level: 1, name: TITLE })).toBeVisible();
+    for (const [heading, alt, width] of [
+      ["Pictures of the work", STILL, 64],
+      ["A diagram of the space", PLAN, 90],
+    ] as const) {
+      await expect(chair.getByRole("heading", { level: 2, name: heading })).toBeVisible();
+      const picture = chair.getByRole("img", { name: alt });
+      await picture.scrollIntoViewIfNeeded();
+      await expect
+        .poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth))
+        .toBe(width);
+      const save = chair.getByRole("link", { name: `Save this picture: ${alt}` });
+      await expectTouchTarget(save);
+      await expect(save).toHaveAttribute("download", "");
+    }
+    await expectAccessibleInBothThemes(chair);
+    await expectNoHorizontalScroll(chair);
+    // What comes from the address a picture is read from is a picture to show or to save,
+    // and never a page: by what the answer says of itself.
+    const sent = await chair.request.get(`${api}/files/${fileOf("images")}`);
+    expect(sent.status()).toBe(200);
+    expect(sent.headers()).toMatchObject({
+      "content-type": "image/png",
+      "x-content-type-options": "nosniff",
+      "cache-control": "private, no-store",
+      "cross-origin-resource-policy": "same-origin",
+    });
+    expect(sent.headers()["content-disposition"]).toMatch(
+      /^attachment; filename="picture-[0-9a-f]{8}\.png"$/,
+    );
+    expect(sent.headers()["content-security-policy"]).toContain("default-src 'none'; sandbox");
+
+    // The chair assigns a test reviewer and views as them. The committee's review is
+    // anonymized: the diagram, which the chairs said may be shown, is on the page; of the
+    // pictures of the work there is nothing, not a heading, a picture or a number, and the
+    // files themselves are refused to them.
+    const reviewers = chair.getByRole("region", { name: "Reviewers" });
+    await reviewers
+      .getByRole("button", {
+        name: "Assign Test reviewer 1 (Scientific committee) to this proposal",
+      })
+      .click();
+    await expect(reviewers.getByRole("status").first()).toHaveText(
+      "Test reviewer 1 (Scientific committee) is now a reviewer of this proposal.",
+    );
+    await chair.goto(`/en/c/${ROOM}/test-users`);
+    await chair
+      .getByRole("button", { name: "View as Test reviewer 1 (Scientific committee)" })
+      .click();
+    await expect(chair).toHaveURL(/\/en\/reviews$/);
+    await chair.goto(proposal);
+    await expect(chair.getByRole("heading", { level: 1, name: TITLE })).toBeVisible();
+    await expect(
+      chair.getByText("The review is anonymized: the authors' names are not shown."),
+    ).toBeVisible();
+    await expect(
+      chair.getByRole("heading", { level: 2, name: "A diagram of the space" }),
+    ).toBeVisible();
+    await expect(chair.getByRole("img", { name: PLAN })).toBeVisible();
+    await expect(
+      chair.getByRole("heading", { level: 2, name: "Pictures of the work" }),
+    ).toHaveCount(0);
+    await expect(chair.getByText(STILL)).toHaveCount(0);
+    await expect(chair.locator("main img")).toHaveCount(1);
+    const theirs = await (await chair.request.get(api)).text();
+    expect(theirs).toContain(fileOf("diagram"));
+    for (const hidden of [fileOf("images"), STILL, '"images"', "fileCounts"]) {
+      expect(theirs).not.toContain(hidden);
+    }
+    expect((await chair.request.get(`${api}/files/${fileOf("diagram")}`)).status()).toBe(200);
+    const refused = await chair.request.get(`${api}/files/${fileOf("images")}`);
+    expect(refused.status()).toBe(404);
+    expect(refused.headers()["content-type"]).toContain("application/json");
+    await expectAccessibleInBothThemes(chair);
+    await expectNoHorizontalScroll(chair);
+
+    // Back to the chair, and the room as it was: the reset takes the proposal, and its
+    // pictures are then nobody's to read.
+    await chair.getByRole("button", { name: "Return to yourself" }).click();
+    await expect(chair).toHaveURL(new RegExp(`/en/c/${ROOM}/test-users$`));
+    expect((await post(`/api/conferences/${ROOM}/test-people/reset`)).ok()).toBe(true);
+    expect((await chair.request.get(`${api}/files/${fileOf("diagram")}`)).status()).toBe(404);
   });
 
   /*

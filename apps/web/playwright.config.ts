@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 
 /** Override with E2E_PORT when several checkouts run the tests at once (the next port is used too). */
@@ -47,6 +49,9 @@ export default defineConfig({
       PUBLIC_PORT: String(PORT),
       INTERNAL_PORT: String(PORT + 1),
       WEB_DIST: "dist",
+      // Where the test server keeps the pictures the tests add (spec 05, §1.5): a directory
+      // of this run's own, outside the checkout.
+      FILES_DIR: join(tmpdir(), `elochair-e2e-files-${PORT}`),
     },
   },
 });
