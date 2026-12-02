@@ -1,5 +1,6 @@
 export * from "./access";
 export * from "./actions";
+export * from "./addressCheck";
 export * from "./assignments";
 export * from "./decisions";
 export * from "./derived";

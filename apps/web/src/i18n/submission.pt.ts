@@ -15,8 +15,17 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   startLanguage: "Idioma do resumo",
   startMode: "Como pretende participar?",
   startOwnRole: "O seu papel nesta proposta",
+  startPeopleRange:
+    "Este formato admite de {min} a {max} pessoas. As restantes acrescentam-se na página seguinte.",
+  startPeopleUpTo:
+    "Este formato admite até {max} pessoas. As restantes acrescentam-se na página seguinte.",
+  startPeopleExactly:
+    "Este formato é para {max} pessoas. As restantes acrescentam-se na página seguinte.",
   startCounts:
     "Os papéis de autoria principal e de apresentação contam para o limite de {max} por pessoa.",
+  capRolesNamed: "Estes papéis contam para o limite de {max} por pessoa: {roles}.",
+  capFormatNot:
+    "As propostas deste formato não contam para o limite de {max} papéis de autoria principal ou de apresentação por pessoa.",
   startButton: "Começar: {format}",
   startClosed: "Esta chamada não está aberta a submissões.",
 
@@ -58,7 +67,28 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   editNone: "Nenhum",
   editPeople: "Pessoas",
   editOwnerNote: "quem a criou",
-  editInvite: "Convidar alguém",
+  peopleNeedsMore:
+    "Esta proposta tem {count} das {min} pessoas de que precisa. Acrescente mais {missing} antes de a submeter.",
+  peopleOfMax: "Esta proposta tem {count} das {max} pessoas que pode ter.",
+  peopleFull: "Esta proposta já tem as {max} pessoas que pode ter.",
+  peopleOnlyOne: "Este formato é para uma só pessoa.",
+  editAddPerson: "Acrescentar uma pessoa",
+  editAddPersonHow:
+    "Escreva o endereço de email da pessoa. Ela recebe um convite por email, e passa a figurar na proposta quando confirmar.",
+  editAddClose: "Fechar",
+  editCheckAddress: "Verificar este endereço",
+  addressChecking: "A verificar o endereço…",
+  addressCheck_account:
+    "Este endereço já tem uma conta no ELOchair. A pessoa receberá o convite por email e vê-lo-á quando entrar.",
+  addressCheck_no_account:
+    "Nenhuma conta usa ainda este endereço. A pessoa receberá um convite por email, e criará a sua conta ao aceitá-lo.",
+  addressCheck_test_person:
+    "É um dos utilizadores de teste deste congresso. Não é enviado nenhum email: o convite fica guardado na página «Utilizadores de teste».",
+  addressCheckInvalid: "Escreva primeiro um endereço de email completo, como nome@example.org.",
+  addressCheckLimited:
+    "Demasiadas verificações por agora. Tente novamente dentro de alguns minutos; pode enviar o convite sem verificar.",
+  editRoleNotOffered:
+    "{name} tem o papel «{role}», que este formato não oferece. Escolha um dos papéis da lista.",
   editEmail: "Email",
   editName: "Nome (opcional)",
   editAffiliation: "Instituição (opcional)",
@@ -156,6 +186,10 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   issue_no_lead: "Alguém tem de ter a autoria principal.",
   issue_multiple_leads: "Só uma pessoa pode ter a autoria principal.",
   issue_lead_unconfirmed: "A pessoa com a autoria principal tem de ter confirmado.",
+  issue_no_lead_as: "Alguém tem de ter o papel «{role}».",
+  issue_multiple_leads_as: "Só uma pessoa pode ter o papel «{role}».",
+  issue_lead_unconfirmed_as: "A pessoa com o papel «{role}» tem de ter confirmado.",
+  issue_role_not_offered: "Este formato não oferece esse papel. Escolha um da lista.",
   issue_contributor_name_missing:
     "Cada pessoa precisa de um nome. Quem ainda não o acrescentou tem de o fazer em A sua conta.",
   issue_unknown_language: "Escolha um dos idiomas do congresso.",
@@ -309,9 +343,10 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   issueLabel_wrong_kind: "Uma resposta do tipo errado",
   issueLabel_unknown_option: "Opção desconhecida",
   issueLabel_team_size: "Número de pessoas errado",
-  issueLabel_no_lead: "Sem autoria principal",
-  issueLabel_multiple_leads: "Mais de uma autoria principal",
-  issueLabel_lead_unconfirmed: "Autoria principal por confirmar",
+  issueLabel_no_lead: "Ninguém no papel principal",
+  issueLabel_multiple_leads: "Mais de uma pessoa no papel principal",
+  issueLabel_lead_unconfirmed: "Papel principal por confirmar",
+  issueLabel_role_not_offered: "Um papel que o formato não oferece",
   issueLabel_contributor_name_missing: "Falta o nome de alguém",
   issueLabel_unknown_language: "Idioma desconhecido",
   issueLabel_too_long: "Demasiado longo",

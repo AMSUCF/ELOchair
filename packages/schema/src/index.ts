@@ -15,6 +15,7 @@ export * from "./messages";
 export * from "./notifications";
 export * from "./phases";
 export * from "./reviewForm";
+export * from "./roles";
 export * from "./selfid";
 export * from "./settings";
 export * from "./testPeople";

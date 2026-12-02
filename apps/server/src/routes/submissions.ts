@@ -1,11 +1,21 @@
-import { projectCheck, projectSubmission, submissionIssues } from "@elochair/policy";
 import {
+  mayCheckAddress,
+  projectAddressCheck,
+  projectCheck,
+  projectSubmission,
+  submissionAccess,
+  submissionIssues,
+  timingAllows,
+} from "@elochair/policy";
+import {
+  AddressCheckInput,
   ContributorChangeInput,
   findType,
   formatDeadline,
   InviteInput,
   isCallOpen,
   isTestAddress,
+  offersRole,
   type Submission,
   SubmitInput,
   sizeIssues,
@@ -35,9 +45,11 @@ import {
   normalizeEmail,
   whichOf,
 } from "../repo";
+import { addressFacts } from "../services/addressCheck";
 import { everHadReviewer } from "../services/assignments";
 import {
   mailContext,
+  mailRoleName,
   mutateSubmission,
   personLang,
   requireVersion,
@@ -483,6 +495,11 @@ export const submissionRoutes = new Hono<AppEnv>()
       async ({ tx, rec, conference, now, mail }) => {
         requireVersion(rec, input.version);
         const email = normalizeEmail(input.email);
+        // The role is one the proposal's format offers (spec 05, §1.1).
+        const type = findType(conference.config, rec.submission.typeKey);
+        if (!offersRole(type, input.role)) {
+          unprocessable([{ path: "role", code: "role_not_offered" }]);
+        }
 
         // Test people and everyone else are kept apart (spec 04). A test proposal's people
         // are test people of its conference, and the page says so. A real proposal cannot take
@@ -522,7 +539,6 @@ export const submissionRoutes = new Hono<AppEnv>()
         if (existing?.status === "declined")
           unprocessable([{ path: "email", code: "declined_cannot_reinvite" }]);
         if (existing) unprocessable([{ path: "email", code: "already_contributor" }]);
-        const type = findType(conference.config, rec.submission.typeKey);
         const liveCount = rec.contributions.filter((x) => x.status !== "declined").length;
         if (type && liveCount + 1 > type.team.max) {
           unprocessable([
@@ -590,6 +606,7 @@ export const submissionRoutes = new Hono<AppEnv>()
             conference: ctx.conference,
             format: ctx.format,
             role: input.role,
+            roleName: mailRoleName(conference, rec, input.role, input.lang),
             link: `${origin}/${input.lang}/invitation#token=${token}`,
           }),
         );
@@ -612,6 +629,60 @@ export const submissionRoutes = new Hono<AppEnv>()
     return c.json(await projected(c, id), 201);
   })
 
+  .post("/:id/address-check", async (c) => {
+    // "Add a person" asks whether an account uses an address (spec 05, §1.3). The answer is
+    // one word out of a short list (projectAddressCheck), never anything of the person. Who
+    // may ask is whoever may add people to this proposal, in person, at the moment they may:
+    // the policy says who (mayCheckAddress), and the call says when, as for the invitation.
+    // It changes nothing, so it takes no lock and is audited only where it is refused over
+    // its limit, without the address.
+    const viewer = c.get("viewer");
+    if (viewer.kind === "agent") throw new Refusal(403, "agents_read_only");
+    const asker = person(c);
+    const deps = c.get("deps");
+    const input = AddressCheckInput.parse(await json(c));
+    const id = idParam(c.req.param("id"));
+    const loaded = await loadSubmission(deps.db, id, "any");
+    if (!loaded || submissionAccess(asker, loaded.rec) === "none") {
+      throw new Refusal(404, "not_found");
+    }
+    const { conference, rec } = loaded;
+    if (!mayCheckAddress(asker, rec)) throw new Refusal(403, "forbidden");
+    const test = rec.submission.test === true;
+    const inTime = timingAllows("manage_contributors", {
+      test,
+      callOpen: isCallOpen(conference.config, conference.phase, deps.now()),
+      phase: conference.phase,
+    });
+    if (!inTime) throw new Refusal(409, "call_closed");
+    const outcome = deps.limits.addressChecksPerPerson.attempt(asker.personId);
+    if (outcome !== "allowed") {
+      if (outcome === "refused_first") {
+        await audit(deps.db, asker, {
+          action: "address_check.rate_limited",
+          conferenceId: conference.id,
+          targetType: "submission",
+          targetId: id,
+          details: { limit: "address_checks_per_person" },
+        });
+      }
+      throw new Refusal(429, "rate_limited");
+    }
+    const email = normalizeEmail(input.email);
+    // A test proposal asks one thing, whether the address is a test person of its conference:
+    // no real account is read for it at all.
+    const facts = test
+      ? {
+          person: null,
+          signedIn: false,
+          testPersonHere: await isTestPersonOf(deps.db, email, conference.id),
+        }
+      : await addressFacts(deps.db, email);
+    const answer = projectAddressCheck(asker, rec, email, facts);
+    if (!answer) throw new Refusal(403, "forbidden");
+    return c.json(answer);
+  })
+
   .patch("/:id/contributors/:personId", async (c) => {
     const viewer = writer(c);
     const input = ContributorChangeInput.parse(await json(c));
@@ -628,6 +699,16 @@ export const submissionRoutes = new Hono<AppEnv>()
           (x) => x.personId === target && x.status !== "declined",
         );
         if (!mine) throw new Refusal(404, "not_found");
+        // A role is changed to one the format offers (spec 05, §1.1). One that it does not
+        // offer, kept from before the format had its own roles or from another format, stays
+        // until it is changed: moving someone in the list does not touch it.
+        if (
+          input.role !== undefined &&
+          input.role !== mine.role &&
+          !offersRole(findType(conference.config, rec.submission.typeKey), input.role)
+        ) {
+          unprocessable([{ path: "role", code: "role_not_offered" }]);
+        }
         if (input.role === "lead" && mine.status !== "confirmed") {
           unprocessable([{ path: "role", code: "lead_unconfirmed" }]);
         }
@@ -792,6 +873,7 @@ export const submissionRoutes = new Hono<AppEnv>()
             conference: ctx.conference,
             format: ctx.format,
             role: mine.role,
+            roleName: mailRoleName(conference, rec, mine.role, lang),
             link: `${origin}/${lang}/invitation#token=${token}`,
           }),
         );

@@ -13,7 +13,13 @@ export const submissionEn = {
   startLanguage: "Language of your abstract",
   startMode: "How do you plan to take part?",
   startOwnRole: "Your role in this proposal",
+  startPeopleRange: "This format takes {min} to {max} people. You add the others on the next page.",
+  startPeopleUpTo: "This format takes up to {max} people. You add the others on the next page.",
+  startPeopleExactly: "This format takes {max} people. You add the others on the next page.",
   startCounts: "Lead and presenting roles count toward the limit of {max} per person.",
+  capRolesNamed: "These roles count toward the limit of {max} per person: {roles}.",
+  capFormatNot:
+    "Proposals in this format do not count toward the limit of {max} lead or presenting roles per person.",
   startButton: "Start: {format}",
   startClosed: "This call is not open for submissions.",
 
@@ -55,7 +61,28 @@ export const submissionEn = {
   editNone: "None",
   editPeople: "People",
   editOwnerNote: "owner",
-  editInvite: "Invite someone",
+  peopleNeedsMore:
+    "This proposal has {count} of the {min} people it needs. Add {missing} more before you submit.",
+  peopleOfMax: "This proposal has {count} of the {max} people it can have.",
+  peopleFull: "This proposal has all {max} people it can have.",
+  peopleOnlyOne: "This format is for one person.",
+  editAddPerson: "Add a person",
+  editAddPersonHow:
+    "Type their email address. They get an invitation by email, and are on the proposal once they confirm.",
+  editAddClose: "Close",
+  editCheckAddress: "Check this address",
+  addressChecking: "Checking the address…",
+  addressCheck_account:
+    "This address already has an ELOchair account. They will get the invitation by email and see it when they sign in.",
+  addressCheck_no_account:
+    "No account uses this address yet. They will be sent an invitation by email, and make their account when they accept.",
+  addressCheck_test_person:
+    "This is one of this conference's test users. No email is sent: the invitation is kept on the page “Test users”.",
+  addressCheckInvalid: "Type a whole email address first, such as name@example.org.",
+  addressCheckLimited:
+    "Too many checks for now. Try again in a few minutes; you can send the invitation without checking.",
+  editRoleNotOffered:
+    "{name} has the role “{role}”, which this format does not offer. Choose one of the roles in the list.",
   editEmail: "Email",
   editName: "Name (optional)",
   editAffiliation: "Affiliation (optional)",
@@ -149,6 +176,10 @@ export const submissionEn = {
   issue_no_lead: "Someone must be the lead author.",
   issue_multiple_leads: "Only one person can be the lead author.",
   issue_lead_unconfirmed: "The lead author must have confirmed.",
+  issue_no_lead_as: "Someone must have the role “{role}”.",
+  issue_multiple_leads_as: "Only one person can have the role “{role}”.",
+  issue_lead_unconfirmed_as: "The person with the role “{role}” must have confirmed.",
+  issue_role_not_offered: "This format does not offer that role. Choose one from the list.",
   issue_contributor_name_missing:
     "Every person needs a name. A co-author who has not added one must add it in Your account.",
   issue_unknown_language: "Choose one of the conference's languages.",
@@ -312,9 +343,10 @@ export const submissionEn = {
   issueLabel_wrong_kind: "An answer of the wrong kind",
   issueLabel_unknown_option: "Unknown option",
   issueLabel_team_size: "Wrong number of people",
-  issueLabel_no_lead: "No lead author",
-  issueLabel_multiple_leads: "More than one lead author",
-  issueLabel_lead_unconfirmed: "Lead author not confirmed",
+  issueLabel_no_lead: "No lead",
+  issueLabel_multiple_leads: "More than one lead",
+  issueLabel_lead_unconfirmed: "Lead not confirmed",
+  issueLabel_role_not_offered: "A role the format does not offer",
   issueLabel_contributor_name_missing: "Someone's name is missing",
   issueLabel_unknown_language: "Unknown language",
   issueLabel_too_long: "Too long",

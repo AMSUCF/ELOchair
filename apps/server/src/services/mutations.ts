@@ -7,10 +7,12 @@ import {
   timingAllows,
 } from "@elochair/policy";
 import {
+  type ContributionRole,
   findType,
   isCallOpen,
   localize,
   type Person,
+  roleLabel,
   type SubmissionIssue,
 } from "@elochair/schema";
 import { eq } from "drizzle-orm";
@@ -118,6 +120,22 @@ export function mailContext(
     format: type ? localize(type.name, lang, config.defaultLanguage) : rec.submission.typeKey,
     link: `${origin}/${lang}/s/${rec.submission.id}`,
   };
+}
+
+/**
+ * The format's own name for a role, for mail (spec 05, §1.1): in the language of the email, or
+ * else in the conference's main language, as the format's name is. Null where the format has no
+ * name of its own for the role; the email then uses its standard word.
+ */
+export function mailRoleName(
+  conference: ConferenceRow,
+  rec: SubmissionRecord,
+  role: ContributionRole,
+  lang: MailLang,
+): string | null {
+  const config = conference.config;
+  const label = roleLabel(findType(config, rec.submission.typeKey), role);
+  return label ? localize(label, lang, config.defaultLanguage) : null;
 }
 
 export function personLang(person: Person | undefined, conference: ConferenceRow): MailLang {

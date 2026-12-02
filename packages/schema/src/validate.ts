@@ -1,7 +1,8 @@
-import type { ConferenceConfig, CustomField } from "./config";
+import type { ConferenceConfig, CustomField, SubmissionType } from "./config";
 import type { Contribution, FieldValue, Submission } from "./domain";
 import { LIMITS } from "./limits";
 import { findType } from "./lookup";
+import { offersRole } from "./roles";
 import { countWords } from "./words";
 
 export type SubmissionIssue = {
@@ -23,6 +24,8 @@ export type SubmissionIssue = {
     | "no_lead"
     | "multiple_leads"
     | "lead_unconfirmed"
+    /** A role chosen for someone that the proposal's format does not offer (spec 05, §1.1). */
+    | "role_not_offered"
     | "contributor_name_missing"
     | "unknown_language"
     | "too_long"
@@ -177,16 +180,15 @@ export function validateSubmission(
   }
 
   const team = contributions.filter((c) => c.status !== "declined");
-  const n = team.length;
-  if (n < type.team.min || n > type.team.max) {
-    issues.push({
-      path: "contributions",
-      code: "team_size",
-      params: { count: n, min: type.team.min, max: type.team.max },
-    });
-  }
+  const size = teamSizeIssue(type, team.length);
+  if (size) issues.push(size);
+  // One lead, where the format has that role. A format whose own roles leave it out (a panel
+  // of an organizer and panelists) needs none; a lead such a proposal kept from before is held
+  // to the two rules below like any other.
   const leads = team.filter((c) => c.role === "lead");
-  if (leads.length === 0) issues.push({ path: "contributions", code: "no_lead" });
+  if (leads.length === 0 && offersRole(type, "lead")) {
+    issues.push({ path: "contributions", code: "no_lead" });
+  }
   if (leads.length > 1) issues.push({ path: "contributions", code: "multiple_leads" });
   if (leads.some((c) => c.status === "invited")) {
     issues.push({ path: "contributions", code: "lead_unconfirmed" });
@@ -195,6 +197,21 @@ export function validateSubmission(
     issues.push({ path: "contributions", code: "contributor_name_missing" });
   }
   return issues;
+}
+
+/**
+ * What keeps a proposal from being submitted for the number of people on it (everyone who has
+ * not declined): fewer than its format needs, or more than it takes. One definition, for the
+ * submit check above and for the proposal's page, which says it before anyone presses "Submit"
+ * (spec 05, §1.2).
+ */
+export function teamSizeIssue(
+  type: Pick<SubmissionType, "team">,
+  count: number,
+): SubmissionIssue | null {
+  const { min, max } = type.team;
+  if (count >= min && count <= max) return null;
+  return { path: "contributions", code: "team_size", params: { count, min, max } };
 }
 
 /**

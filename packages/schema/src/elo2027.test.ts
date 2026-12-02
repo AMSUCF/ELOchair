@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { elo2027 } from "./conferences";
 import { ConferenceConfig, type ConferenceConfigInput, effectiveBlindMode } from "./config";
 import { statedDeadline } from "./deadline";
+import { invitableRoles, rolesOffered, startingRole } from "./roles";
 import { validateSubmission } from "./validate";
 
 /*
@@ -225,6 +226,118 @@ describe("the ELO 2027 call's formats", () => {
       check(`${f.key}.description`, f.description);
     }
     expect(missing).toEqual([]);
+  });
+});
+
+/*
+ * What each format calls the people on a proposal (spec 05, §1.1): the owner's words of
+ * 2026-12-02, in English and Spanish, the order they are offered in, and the first being what
+ * whoever starts a proposal is. The call itself names no roles.
+ */
+describe("the people of an ELO 2027 proposal", () => {
+  const named = (key: string, lang: "en" | "es") =>
+    (type(key).roles ?? []).map((r) => [r.key, r.label[lang]]);
+
+  it("every format names its own roles, each in en, es and pt", () => {
+    for (const t of config.submissionTypes) {
+      expect(t.roles?.length, t.key).toBeGreaterThan(0);
+      for (const r of t.roles ?? []) {
+        for (const lang of ["en", "es", "pt"]) {
+          expect(r.label[lang]?.trim(), `${t.key}.${r.key}.${lang}`).toBeTruthy();
+        }
+      }
+    }
+  });
+
+  it("a paper and a lightning talk have a lead author, co-authors and presenters", () => {
+    for (const key of ["talk", "lightning"]) {
+      expect(named(key, "en")).toEqual([
+        ["lead", "Lead author"],
+        ["coauthor", "Co-author"],
+        ["presenter", "Presenter"],
+      ]);
+      expect(named(key, "es")).toEqual([
+        ["lead", "Autor o autora principal"],
+        ["coauthor", "Coautor o coautora"],
+        ["presenter", "Ponente"],
+      ]);
+    }
+  });
+
+  it("a panel has whoever organizes or moderates it, and its panelists: no lead", () => {
+    expect(named("panel", "en")).toEqual([
+      ["moderator", "Organizer or moderator"],
+      ["panelist", "Panelist"],
+    ]);
+    expect(named("panel", "es")).toEqual([
+      ["moderator", "Organización o moderación"],
+      ["panelist", "Panelista"],
+    ]);
+    expect(startingRole(type("panel"))).toBe("moderator");
+    // So a panel of an organizer and two panelists is complete, and so is one that kept the
+    // lead it was started with before the format named its roles.
+    const full = submission("panel", { fields: { paper_abstracts: words(450) } });
+    const people = (...roles: ("lead" | "moderator" | "panelist")[]) =>
+      roles.map((role) => ({ role }));
+    expect(codes(config, full, people("moderator", "panelist", "panelist"))).toEqual([]);
+    expect(codes(config, full, people("lead", "panelist", "panelist"))).toEqual([]);
+  });
+
+  it("an artist talk has its artist and co-presenters; a workshop its facilitators", () => {
+    expect(named("artist_talk", "en")).toEqual([
+      ["lead", "Artist"],
+      ["presenter", "Co-presenter"],
+    ]);
+    expect(named("artist_talk", "es")).toEqual([
+      ["lead", "Artista"],
+      ["presenter", "Copresentador o copresentadora"],
+    ]);
+    expect(named("workshop", "en")).toEqual([
+      ["lead", "Lead facilitator"],
+      ["presenter", "Co-facilitator"],
+    ]);
+    expect(named("workshop", "es")).toEqual([
+      ["lead", "Facilitador o facilitadora principal"],
+      ["presenter", "Cofacilitador o cofacilitadora"],
+    ]);
+  });
+
+  it("a reading or performance has a lead artist, performers and collaborators", () => {
+    expect(named("performance", "en")).toEqual([
+      ["lead", "Lead artist"],
+      ["presenter", "Performer"],
+      ["coauthor", "Collaborator"],
+    ]);
+    expect(named("performance", "es")).toEqual([
+      ["lead", "Artista principal"],
+      ["presenter", "Intérprete"],
+      ["coauthor", "Colaborador o colaboradora"],
+    ]);
+  });
+
+  it("a work for the exhibition has a lead artist and artists", () => {
+    expect(named("exhibition", "en")).toEqual([
+      ["lead", "Lead artist"],
+      ["coauthor", "Artist"],
+    ]);
+    expect(named("exhibition", "es")).toEqual([
+      ["lead", "Artista principal"],
+      ["coauthor", "Artista"],
+    ]);
+  });
+
+  it("every format but the panel starts its owner as the lead, and can take a second person", () => {
+    for (const t of config.submissionTypes) {
+      expect(startingRole(t), t.key).toBe(t.key === "panel" ? "moderator" : "lead");
+      expect(t.team.max, t.key).toBeGreaterThan(1);
+      expect(invitableRoles(t).length, t.key).toBeGreaterThan(0);
+    }
+  });
+
+  it("the roles the cap counts are still the lead's and the presenter's, whatever they are called", () => {
+    expect(config.rules.presenterCap?.countedRoles).toEqual(["lead", "presenter"]);
+    // An exhibition's artists beside the lead are co-authors, which the cap does not count.
+    expect(rolesOffered(type("exhibition"))).toEqual(["lead", "coauthor"]);
   });
 });
 

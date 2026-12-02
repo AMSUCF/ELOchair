@@ -77,6 +77,15 @@ export {
   scaleChoices,
 } from "./reviewForm";
 export {
+  addedRole,
+  CONTRIBUTION_ROLES,
+  invitableRoles,
+  offersRole,
+  roleLabel,
+  rolesOffered,
+  startingRole,
+} from "./roles";
+export {
   type IdentityHint,
   normalizeWords,
   type SelfIdKind,
@@ -102,5 +111,10 @@ export {
   testAuthorKey,
 } from "./testPeople";
 export { localize, localizeWithLang } from "./text";
-export { type SubmissionIssue, sizeIssues, validateSubmission } from "./validate";
+export {
+  type SubmissionIssue,
+  sizeIssues,
+  teamSizeIssue,
+  validateSubmission,
+} from "./validate";
 export { countWords } from "./words";

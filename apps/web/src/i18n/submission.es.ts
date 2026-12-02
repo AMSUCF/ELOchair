@@ -15,8 +15,17 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   startLanguage: "Idioma del resumen",
   startMode: "¿Cómo piensas participar?",
   startOwnRole: "Tu rol en esta propuesta",
+  startPeopleRange:
+    "Este formato admite de {min} a {max} personas. A las demás las añades en la página siguiente.",
+  startPeopleUpTo:
+    "Este formato admite hasta {max} personas. A las demás las añades en la página siguiente.",
+  startPeopleExactly:
+    "Este formato es para {max} personas. A las demás las añades en la página siguiente.",
   startCounts:
     "Los roles de autoría principal y de presentación cuentan para el límite de {max} por persona.",
+  capRolesNamed: "Estos roles cuentan para el límite de {max} por persona: {roles}.",
+  capFormatNot:
+    "Las propuestas de este formato no cuentan para el límite de {max} roles de autoría principal o de presentación por persona.",
   startButton: "Empezar: {format}",
   startClosed: "Esta convocatoria no está abierta a envíos.",
 
@@ -58,7 +67,28 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   editNone: "Ninguno",
   editPeople: "Personas",
   editOwnerNote: "quien la creó",
-  editInvite: "Invitar a alguien",
+  peopleNeedsMore:
+    "Esta propuesta tiene {count} de las {min} personas que necesita. Añade {missing} más antes de enviarla.",
+  peopleOfMax: "Esta propuesta tiene {count} de las {max} personas que puede tener.",
+  peopleFull: "Esta propuesta ya tiene las {max} personas que puede tener.",
+  peopleOnlyOne: "Este formato es para una sola persona.",
+  editAddPerson: "Añadir a una persona",
+  editAddPersonHow:
+    "Escribe su dirección de correo. Recibe una invitación por correo, y figura en la propuesta cuando confirma.",
+  editAddClose: "Cerrar",
+  editCheckAddress: "Comprobar esta dirección",
+  addressChecking: "Comprobando la dirección…",
+  addressCheck_account:
+    "Esta dirección ya tiene una cuenta en ELOchair. Recibirá la invitación por correo y la verá al entrar.",
+  addressCheck_no_account:
+    "Ninguna cuenta usa todavía esta dirección. Recibirá una invitación por correo, y creará su cuenta al aceptarla.",
+  addressCheck_test_person:
+    "Es uno de los usuarios de prueba de este congreso. No se envía ningún correo: la invitación se guarda en la página «Usuarios de prueba».",
+  addressCheckInvalid: "Escribe primero una dirección de correo completa, como nombre@example.org.",
+  addressCheckLimited:
+    "Demasiadas comprobaciones por ahora. Inténtalo dentro de unos minutos; puedes enviar la invitación sin comprobar.",
+  editRoleNotOffered:
+    "{name} tiene el rol «{role}», que este formato no ofrece. Elige uno de los roles de la lista.",
   editEmail: "Correo electrónico",
   editName: "Nombre (opcional)",
   editAffiliation: "Institución (opcional)",
@@ -155,6 +185,10 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   issue_no_lead: "Alguien debe tener la autoría principal.",
   issue_multiple_leads: "Solo una persona puede tener la autoría principal.",
   issue_lead_unconfirmed: "La persona con la autoría principal debe haber confirmado.",
+  issue_no_lead_as: "Alguien debe tener el rol «{role}».",
+  issue_multiple_leads_as: "Solo una persona puede tener el rol «{role}».",
+  issue_lead_unconfirmed_as: "La persona con el rol «{role}» debe haber confirmado.",
+  issue_role_not_offered: "Este formato no ofrece ese rol. Elige uno de la lista.",
   issue_contributor_name_missing:
     "Cada persona necesita un nombre. Quien aún no lo haya añadido debe hacerlo en Tu cuenta.",
   issue_unknown_language: "Elige uno de los idiomas del congreso.",
@@ -308,9 +342,10 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   issueLabel_wrong_kind: "Una respuesta de tipo incorrecto",
   issueLabel_unknown_option: "Opción desconocida",
   issueLabel_team_size: "Número de personas incorrecto",
-  issueLabel_no_lead: "Sin autoría principal",
-  issueLabel_multiple_leads: "Más de una autoría principal",
-  issueLabel_lead_unconfirmed: "Autoría principal sin confirmar",
+  issueLabel_no_lead: "Nadie en el rol principal",
+  issueLabel_multiple_leads: "Más de una persona en el rol principal",
+  issueLabel_lead_unconfirmed: "Rol principal sin confirmar",
+  issueLabel_role_not_offered: "Un rol que el formato no ofrece",
   issueLabel_contributor_name_missing: "Falta el nombre de alguien",
   issueLabel_unknown_language: "Idioma desconocido",
   issueLabel_too_long: "Demasiado largo",

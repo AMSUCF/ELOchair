@@ -1,5 +1,5 @@
 import type { ConferenceConfig, SubmissionType } from "@elochair/schema";
-import { localize } from "@elochair/schema/pure";
+import { localize, offersRole, rolesOffered, startingRole } from "@elochair/schema/pure";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { api, type ConferenceDetail, type Me, type MySubmission, type Role } from "../api";
@@ -7,12 +7,12 @@ import { hasMinimum } from "../format";
 import { startingFormat } from "../formats";
 import { ErrorSummary } from "../forms";
 import { LANG_NAMES, useT } from "../i18n";
-import { modeKey, roleKey } from "../labels";
+import { modeKey } from "../labels";
+import { capSentence, roleName, startPeopleSentence } from "../roles";
 import { nobodySignedIn, SignInForm, useHere } from "../signIn";
 import { Localized, PageHeading } from "../ui";
 import { useApi } from "../useApi";
 
-const ROLES: Role[] = ["lead", "presenter", "coauthor", "panelist", "moderator"];
 const MODES = ["in_person", "online", "undecided"] as const;
 
 export function StartPage() {
@@ -116,15 +116,20 @@ function StartForm({ config: c, slug }: { config: ConferenceConfig; slug: string
   const [changing, setChanging] = useState(false);
   const [language, setLanguage] = useState(c.languages.includes(lang) ? lang : c.defaultLanguage);
   const [mode, setMode] = useState<(typeof MODES)[number] | "">("");
-  const [ownRole, setOwnRole] = useState<Role>("lead");
+  /** The role the person chose; none yet means the format's first (spec 05, §1.1). */
+  const [chosenRole, setChosenRole] = useState<Role | null>(null);
   const [busy, setBusy] = useState(false);
   const [issues, setIssues] = useState<{ path: string; code: string }[]>([]);
   const [error, setError] = useState("");
   const [closed, setClosed] = useState(false);
   const hybrid = c.modality === "hybrid";
-  const cap = c.rules.presenterCap;
   const type = types.find((x) => x.key === typeKey);
   const choosing = !type || changing;
+  // The roles are the format's own. A role chosen for one format that another does not offer
+  // gives way to that format's first.
+  const ownRole = chosenRole && offersRole(type, chosenRole) ? chosenRole : startingRole(type);
+  const people = type ? startPeopleSentence(t, type) : null;
+  const capNote = capSentence(t, lang, c, type);
 
   // Choosing a format, and asking for another, each put something else in the place of what
   // was pressed: the focus goes there, to the format that is now chosen, or to it in the list.
@@ -256,6 +261,8 @@ function StartForm({ config: c, slug }: { config: ConferenceConfig; slug: string
           <p>
             <Localized text={type.description} fallback={c.defaultLanguage} />
           </p>
+          {/* A format for several people says so here, and where the others are added. */}
+          {people && <p id="start-people">{people}</p>}
           {types.length > 1 && (
             <p>
               <button
@@ -301,18 +308,18 @@ function StartForm({ config: c, slug }: { config: ConferenceConfig; slug: string
         <select
           id="field-ownRole"
           value={ownRole}
-          onChange={(e) => setOwnRole(e.target.value as Role)}
-          aria-describedby="role-help"
+          onChange={(e) => setChosenRole(e.target.value as Role)}
+          aria-describedby={capNote ? "role-help" : undefined}
         >
-          {ROLES.map((r) => (
+          {rolesOffered(type).map((r) => (
             <option key={r} value={r}>
-              {t(roleKey(r))}
+              {roleName(t, lang, c.defaultLanguage, type, r)}
             </option>
           ))}
         </select>
-        {cap && (
+        {capNote && (
           <p id="role-help" className="meta">
-            {t("startCounts", { max: cap.max })}
+            {capNote}
           </p>
         )}
         <button type="submit" disabled={busy}>
