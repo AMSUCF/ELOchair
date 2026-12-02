@@ -1,6 +1,7 @@
 import {
   assignedCount,
   invitedPools,
+  type ListRowResult,
   type PeopleRecord,
   type PersonViewer,
   projectRoleInvitation,
@@ -19,9 +20,11 @@ import {
   type RoleInvitation,
   type RoleInvitationAnswerInput,
   type RoleInvitationInput,
+  type RoleInvitationListInput,
+  RoleInvitationListRow,
   roleInvitationState,
 } from "@elochair/schema";
-import { and, count, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, count, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import { audit } from "../audit";
 import type { Deps } from "../context";
 import type { Db } from "../db/client";
@@ -96,6 +99,9 @@ export function toRoleInvitation(r: InvitationRow): RoleInvitation {
     pools: r.pools,
     invitedEmail: r.invitedEmail,
     invitedName: r.invitedName,
+    invitedAffiliation: r.invitedAffiliation,
+    invitedCountry: r.invitedCountry,
+    invitedLanguages: r.invitedLanguages,
     lang: r.lang as RoleInvitation["lang"],
     sentAt: r.lastSentAt.toISOString(),
     expiresAt: r.expiresAt.toISOString(),
@@ -105,11 +111,32 @@ export function toRoleInvitation(r: InvitationRow): RoleInvitation {
   };
 }
 
+/** How many invitation emails a person has sent in the last 24 hours, at all conferences. */
+async function sentByInviter(db: Db, inviterId: string, now: Date): Promise<number> {
+  const [row] = await db
+    .select({ n: count() })
+    .from(roleInvitationSends)
+    .where(
+      and(
+        eq(roleInvitationSends.inviterPersonId, inviterId),
+        gt(roleInvitationSends.sentAt, new Date(now.getTime() - DAY)),
+      ),
+    );
+  return row?.n ?? 0;
+}
+
 /**
- * Everything packages/policy needs for the People page. Person records are loaded for the
- * people who hold a role and for nobody else: an invitee's profile is not even read.
+ * Everything packages/policy needs for the People page, for the chair who is looking. Person
+ * records are loaded for the people who hold a role and for nobody else: an invitee's profile
+ * is not even read. An accepted invitation is loaded too, whatever else its row says: what the
+ * chairs typed on it about a reviewer is read from it (chairsTyped).
  */
-export async function loadPeopleRecord(db: Db, conference: ConferenceRow): Promise<PeopleRecord> {
+export async function loadPeopleRecord(
+  db: Db,
+  conference: ConferenceRow,
+  viewer: PersonViewer,
+  now: Date,
+): Promise<PeopleRecord> {
   const rows = await db
     .select()
     .from(conferenceRoles)
@@ -132,8 +159,7 @@ export async function loadPeopleRecord(db: Db, conference: ConferenceRow): Promi
     .where(
       and(
         eq(roleInvitations.conferenceId, conference.id),
-        isNull(roleInvitations.cancelledAt),
-        or(isNull(roleInvitations.answer), ne(roleInvitations.answer, "accepted")),
+        or(isNull(roleInvitations.cancelledAt), eq(roleInvitations.answer, "accepted")),
       ),
     );
   return {
@@ -151,6 +177,7 @@ export async function loadPeopleRecord(db: Db, conference: ConferenceRow): Promi
     })),
     people: new Map(holders.map((p) => [p.id, toPerson(p)])),
     invitations: invitations.map(toRoleInvitation),
+    sentByViewer: await sentByInviter(db, viewer.personId, now),
     submissions: await loadSubmissionRecords(db, conference),
     // Which reviews were sent, and nothing of what they say: the page counts them.
     sentReviews: (await loadSentReviews(db, conference.id)).map((r) => ({
@@ -347,54 +374,288 @@ export async function inviteToRole(
         },
       });
     }
-    // Never write what the chair typed into anyone's profile: it stays on the invitation.
-    const invitee = await findOrCreatePerson(tx, email);
-    const token = newToken("role_");
-    const [row] = await tx
-      .insert(roleInvitations)
-      .values({
-        conferenceId: conference.id,
-        personId: invitee.id,
-        role: input.role,
-        pools: input.pools,
-        invitedEmail: email,
-        invitedName: input.name ?? null,
-        lang: input.lang,
-        tokenHash: hashToken(token),
-        invitedByPersonId: viewer.personId,
-        createdAt: now,
-        lastSentAt: now,
-        expiresAt: new Date(now.getTime() + LINK_LIFE),
-      })
-      .returning({ id: roleInvitations.id });
-    if (!row) throw new Error("insert failed");
-    await enqueueMail(
-      tx,
-      "role_invitation",
-      invitationMail(
-        conference,
-        { role: input.role, pools: input.pools, lang: input.lang, invitedEmail: email },
-        token,
-        origin,
-      ),
+    return sendInvitation(tx, viewer, conference, {
+      email,
+      role: input.role,
+      pools: input.pools,
+      lang: input.lang,
+      typed: { name: input.name ?? null, affiliation: null, country: null, languages: [] },
       now,
+      origin,
+    });
+  });
+}
+
+/**
+ * One invitation, written and mailed: its row, its email with a new link, its row in the ledger
+ * of the day's emails and its row in the audit log. It is the one way an invitation to a role
+ * comes to be, for a single address and for each row of a list alike (spec 05, §1.7), so the
+ * two cannot differ. The caller has checked, under the locks, that it may be sent.
+ *
+ * What the chair typed about the person stays on the invitation: it is never written to
+ * anyone's profile, and nothing of it is in the email or in the audit row.
+ */
+async function sendInvitation(
+  tx: Db,
+  viewer: PersonViewer,
+  conference: ConferenceRow,
+  v: {
+    email: string;
+    role: InvitableRole;
+    pools: string[];
+    lang: RoleInvitation["lang"];
+    typed: {
+      name: string | null;
+      affiliation: string | null;
+      country: string | null;
+      languages: string[];
+    };
+    now: Date;
+    origin: string;
+    /** Said in the audit row of an invitation that was one row of a pasted list. */
+    list?: true;
+  },
+): Promise<{ id: string }> {
+  const invitee = await findOrCreatePerson(tx, v.email);
+  const token = newToken("role_");
+  const [row] = await tx
+    .insert(roleInvitations)
+    .values({
+      conferenceId: conference.id,
+      personId: invitee.id,
+      role: v.role,
+      pools: v.pools,
+      invitedEmail: v.email,
+      invitedName: v.typed.name,
+      invitedAffiliation: v.typed.affiliation,
+      invitedCountry: v.typed.country,
+      invitedLanguages: v.typed.languages,
+      lang: v.lang,
+      tokenHash: hashToken(token),
+      invitedByPersonId: viewer.personId,
+      createdAt: v.now,
+      lastSentAt: v.now,
+      expiresAt: new Date(v.now.getTime() + LINK_LIFE),
+    })
+    .returning({ id: roleInvitations.id });
+  if (!row) throw new Error("insert failed");
+  await enqueueMail(
+    tx,
+    "role_invitation",
+    invitationMail(
+      conference,
+      { role: v.role, pools: v.pools, lang: v.lang, invitedEmail: v.email },
+      token,
+      v.origin,
+    ),
+    v.now,
+  );
+  await tx.insert(roleInvitationSends).values({
+    inviterPersonId: viewer.personId,
+    recipientPersonId: invitee.id,
+    conferenceId: conference.id,
+    invitationId: row.id,
+    kind: "invite",
+    sentAt: v.now,
+  });
+  await audit(tx, viewer, {
+    action: "role_invitation.sent",
+    conferenceId: conference.id,
+    targetType: "role_invitation",
+    targetId: row.id,
+    details: {
+      personId: invitee.id,
+      role: v.role,
+      pools: v.pools,
+      ...(v.list ? { via: "list" } : {}),
+    },
+  });
+  return { id: row.id };
+}
+
+/**
+ * A chair invites a list of people as reviewers of one review pool, in one step (spec 05,
+ * §1.7). Each invitation that goes out is the invitation of a single address in every respect
+ * (sendInvitation): its link, its email, its place in the day's limits, its audit row.
+ *
+ * The page showed the chair what it understood, and is not trusted: every row is read and
+ * checked again here, and each gets its own answer, in the order of the request.
+ *
+ * ONE TRANSACTION FOR THE WHOLE LIST. Either every invitation it answers `sent` for is written
+ * and queued, or none is: a request that fails halfway has sent nothing. And a list cannot be
+ * sent twice, by a second press or by a request that is made again:
+ * - the transaction holds the sender's lock on the day's invitations, so a second request by
+ *   the same chair waits until the first has committed;
+ * - it holds the lock of every address in the list, and reads under them who is invited. The
+ *   second request therefore finds each invitation the first one sent, and answers
+ *   `already_invited` for that row, with no email. Another chair's request for one of the
+ *   same addresses waits and finds the same.
+ * The locks are the ones a single invitation takes, in the one order (services/roles.ts): the
+ * roles lock, the conference's row, the sender's lock, then the addresses' locks. A list takes
+ * the locks of many addresses, always in the order of the addresses themselves, so that two
+ * lists that share addresses cannot wait for each other.
+ *
+ * Over a limit a row is not sent and not kept (`over_limit`): the page gives those rows back
+ * as text. The chair's limit is audited once for the list, with how many rows it held back,
+ * and an address's limit once for each address, as a single invitation's refusal is.
+ */
+export async function inviteListToRole(
+  deps: Deps,
+  viewer: PersonViewer,
+  k: ConferenceRow,
+  input: RoleInvitationListInput,
+): Promise<{ results: ListRowResult[]; sentByViewer: number }> {
+  const now = deps.now();
+  const origin = new URL(deps.env.APP_ORIGIN).origin;
+  const results: (ListRowResult | null)[] = [];
+  /** The rows that could be sent, in the order of the list. */
+  const rows: { at: number; email: string; row: RoleInvitationListRow }[] = [];
+  const seen = new Set<string>();
+  for (const [at, raw] of input.rows.entries()) {
+    const parsed = RoleInvitationListRow.safeParse(raw);
+    if (!parsed.success) {
+      const paths = [...new Set(parsed.error.issues.map((i) => String(i.path[0] ?? "")))].sort();
+      results.push({ outcome: "refused", reason: "invalid", paths });
+      continue;
+    }
+    const email = normalizeEmail(parsed.data.email);
+    // A test person holds no role (spec 04): they exist to be acted as, in their conference.
+    if (isTestAddress(email)) {
+      results.push({ outcome: "refused", reason: "cannot_be_invited" });
+    } else if (seen.has(email)) {
+      results.push({ outcome: "refused", reason: "twice" });
+    } else {
+      seen.add(email);
+      results.push(null);
+      rows.push({ at, email, row: parsed.data });
+    }
+  }
+  return change(deps, viewer, async (tx) => {
+    await stillChair(tx, viewer, k.id);
+    // The configuration as it is when this commits says which pools there are.
+    const conference = await shareConference(tx, k.id);
+    if (!conference) throw new Refusal(404, "not_found");
+    if (unknownPools(conference, [input.pool]).length) {
+      const issues: PeopleIssue[] = [{ path: "pool", code: "unknown_pool" }];
+      throw new Refusal(422, "invalid", { issues });
+    }
+    await advisoryLock(tx, `role_invitations:inviter:${viewer.personId}`);
+    const emails = rows.map((r) => r.email).sort();
+    for (const email of emails) await advisoryLock(tx, `role_invitations:recipient:${email}`);
+
+    // Read once, under the locks, for every address of the list: who it is, whether it reviews
+    // here, whether an invitation to review is waiting, and how many emails it was sent today.
+    const known = emails.length
+      ? await tx
+          .select({ id: people.id, email: people.email })
+          .from(people)
+          .where(inArray(people.email, emails))
+      : [];
+    const idOf = new Map(known.map((p) => [p.email, p.id]));
+    const ids = known.map((p) => p.id);
+    const holding = new Set(
+      ids.length
+        ? (
+            await tx
+              .select({ personId: conferenceRoles.personId })
+              .from(conferenceRoles)
+              .where(
+                and(
+                  eq(conferenceRoles.conferenceId, conference.id),
+                  inArray(conferenceRoles.personId, ids),
+                  inArray(conferenceRoles.role, ROLE_ROWS.reviewer),
+                ),
+              )
+          ).map((g) => g.personId)
+        : [],
     );
-    await tx.insert(roleInvitationSends).values({
-      inviterPersonId: viewer.personId,
-      recipientPersonId: invitee.id,
-      conferenceId: conference.id,
-      invitationId: row.id,
-      kind: "invite",
-      sentAt: now,
-    });
-    await audit(tx, viewer, {
-      action: "role_invitation.sent",
-      conferenceId: conference.id,
-      targetType: "role_invitation",
-      targetId: row.id,
-      details: { personId: invitee.id, role: input.role, pools: input.pools },
-    });
-    return { id: row.id };
+    const waiting = new Set(
+      emails.length
+        ? (
+            await tx
+              .select({ email: roleInvitations.invitedEmail })
+              .from(roleInvitations)
+              .where(
+                and(
+                  eq(roleInvitations.conferenceId, conference.id),
+                  inArray(roleInvitations.invitedEmail, emails),
+                  eq(roleInvitations.role, "reviewer"),
+                  isNull(roleInvitations.answeredAt),
+                  isNull(roleInvitations.cancelledAt),
+                  gt(roleInvitations.expiresAt, now),
+                ),
+              )
+          ).map((w) => w.email)
+        : [],
+    );
+    const since = new Date(now.getTime() - DAY);
+    const sentTo = new Map(
+      ids.length
+        ? (
+            await tx
+              .select({ personId: roleInvitationSends.recipientPersonId, n: count() })
+              .from(roleInvitationSends)
+              .where(
+                and(
+                  inArray(roleInvitationSends.recipientPersonId, ids),
+                  gt(roleInvitationSends.sentAt, since),
+                ),
+              )
+              .groupBy(roleInvitationSends.recipientPersonId)
+          ).map((r) => [r.personId, r.n])
+        : [],
+    );
+    let sentByViewer = await sentByInviter(tx, viewer.personId, now);
+
+    let heldBack = 0;
+    for (const { at, email, row } of rows) {
+      const personId = idOf.get(email);
+      // In the order a single invitation is refused in (refuseSecond, then the limits).
+      if (personId && holding.has(personId)) {
+        results[at] = { outcome: "already_has_role" };
+      } else if (waiting.has(email)) {
+        results[at] = { outcome: "already_invited" };
+      } else if (personId && (sentTo.get(personId) ?? 0) >= ROLE_INVITATIONS.perRecipientPerDay) {
+        results[at] = { outcome: "over_limit" };
+        await audit(tx, viewer, {
+          action: "role_invitation.rate_limited",
+          conferenceId: conference.id,
+          details: { limit: "per_recipient", kind: "list", personId },
+        });
+      } else if (sentByViewer >= ROLE_INVITATIONS.perInviterPerDay) {
+        results[at] = { outcome: "over_limit" };
+        heldBack += 1;
+      } else {
+        await sendInvitation(tx, viewer, conference, {
+          email,
+          role: "reviewer",
+          pools: [input.pool],
+          lang: row.lang,
+          typed: {
+            name: row.name ?? null,
+            affiliation: row.affiliation ?? null,
+            country: row.country ?? null,
+            languages: row.languages,
+          },
+          now,
+          origin,
+          list: true,
+        });
+        sentByViewer += 1;
+        results[at] = { outcome: "sent" };
+      }
+    }
+    if (heldBack > 0) {
+      await audit(tx, viewer, {
+        action: "role_invitation.rate_limited",
+        conferenceId: conference.id,
+        details: { limit: "per_inviter", kind: "list", rows: heldBack },
+      });
+    }
+    return {
+      results: results.map((r) => r ?? { outcome: "refused", reason: "invalid", paths: [] }),
+      sentByViewer,
+    };
   });
 }
 

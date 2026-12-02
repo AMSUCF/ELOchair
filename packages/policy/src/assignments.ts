@@ -9,7 +9,15 @@ import {
   type Submission,
 } from "@elochair/schema";
 import { isConflicted, type SubmissionContext, submissionAccess } from "./access";
-import { assignedCount, byName, canManagePeople, type RoleHolder } from "./people";
+import {
+  assignedCount,
+  byName,
+  canManagePeople,
+  chairsTyped,
+  type RoleHolder,
+  reviewerDetails,
+  type TypedOnInvitation,
+} from "./people";
 import { type ChairReview, chairReview, type ReviewDecline } from "./reviews";
 import type { PersonViewer, Viewer } from "./viewer";
 
@@ -94,6 +102,12 @@ export type ReviewersRecord = {
   reviewerProfiles: { personId: string; languages: string[]; maxLoad: number }[];
   /** Person records of the reviewers, and of anyone else who has an assignment. */
   people: Map<string, Person>;
+  /**
+   * The invitations to review that were accepted at the conference, read for one thing: the
+   * languages the chairs typed about a reviewer (spec 05, §1.7; chairsTyped). Left out, nobody
+   * typed anything.
+   */
+  invitations?: readonly TypedOnInvitation[];
   /** The conference's submissions, each with its assignments. */
   submissions: SubmissionContext[];
   /**
@@ -171,6 +185,13 @@ export function couldReview(
 export type ReviewerCandidate = RoleHolder & {
   /** The languages they said they review in; empty when they were given the role on the server. */
   languages: string[];
+  /**
+   * The languages they work in: their profile's, or else what the chairs typed when they
+   * invited them (reviewerDetails), which `worksInTyped` then says. A chair who assigns reads
+   * them beside the languages the reviewer said they review in.
+   */
+  worksIn: string[];
+  worksInTyped: boolean;
   /** Proposals assigned to them, among those the person looking manages (assignedCount). */
   assigned: number;
   /** The most they said they would take; null when they were given the role on the server. */
@@ -246,9 +267,15 @@ export function reviewerCandidate(
   const profile = rec.reviewerProfiles.find((p) => p.personId === personId);
   const assigned = assignedCount(viewer, personId, rec.submissions);
   const maxLoad = profile?.maxLoad ?? null;
+  const details = reviewerDetails(
+    rec.people.get(personId),
+    chairsTyped(rec.invitations ?? [], rec.conferenceId, personId),
+  );
   return {
     ...holder(rec, personId),
     languages: [...(profile?.languages ?? [])],
+    worksIn: details.worksIn,
+    worksInTyped: details.typed.includes("worksIn"),
     assigned,
     maxLoad,
     full: maxLoad !== null && assigned >= maxLoad,

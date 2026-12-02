@@ -588,6 +588,14 @@ export const roleInvitations = pgTable(
     /** What the chair typed: shown instead of the profile until the invitation is accepted. */
     invitedEmail: text("invited_email").notNull(),
     invitedName: text("invited_name"),
+    /**
+     * What else the chairs typed about the person, from a pasted list of reviewers (spec 05,
+     * §1.7): for the chairs' own list, like the name. A country is its two-letter code; the
+     * languages are codes. Never mailed, never written to a profile, never shown to the person.
+     */
+    invitedAffiliation: text("invited_affiliation"),
+    invitedCountry: text("invited_country"),
+    invitedLanguages: text("invited_languages").array().notNull().default(sql`'{}'::text[]`),
     /** The language of the email, chosen by the chair. */
     lang: text("lang").notNull(),
     tokenHash: text("token_hash").notNull().unique(),

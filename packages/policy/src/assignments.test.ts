@@ -431,6 +431,9 @@ describe("who is offered as a reviewer of a proposal", () => {
         displayName: "MARK-NAME-80",
         email: "mark-email-80@example.org",
         languages: ["es", "pt"],
+        // The languages they work in, from their profile: nothing the chairs typed.
+        worksIn: ["es"],
+        worksInTyped: false,
         assigned: 2,
         maxLoad: 5,
         full: false,
@@ -441,6 +444,8 @@ describe("who is offered as a reviewer of a proposal", () => {
         displayName: "MARK-NAME-81",
         email: "mark-email-81@example.org",
         languages: [],
+        worksIn: ["es"],
+        worksInTyped: false,
         assigned: 1,
         maxLoad: null,
         full: false,
