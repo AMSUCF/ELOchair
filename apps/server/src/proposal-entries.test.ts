@@ -10,6 +10,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import type { Hono } from "hono";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { runCli } from "./cli";
 import type { AppEnv } from "./context";
 import { openDatabase } from "./db/client";
 import {
@@ -689,6 +690,94 @@ describe("saving an entry", () => {
       displayName: "Cora, Corrected",
       savedBy: ids.co,
     });
+  });
+});
+
+/**
+ * A missing bio and a long one are notes, and keep nothing from being submitted (spec 05,
+ * §1.4). So nothing the chairs change about bios can leave submitted work invalid, and both
+ * ways of changing a configuration take it: the settings save and the import, which make one
+ * check of submitted work between them (submittedWorkGains). That check reads what a proposal
+ * holds about its people, never a profile.
+ */
+describe("the chairs change the rule for bios", () => {
+  it("a lower limit is taken by the settings save and by the import alike: submitted work stays valid, and the page notes the bios that are now over it", async () => {
+    const slug = "entries-limit";
+    const config = theCall(slug);
+    const k = await saveConference(t.db, config, "cfp_open");
+    await grantRole(t.db, { conferenceId: k.id, personId: ids.chair, role: "chair" });
+    const made = await call(t.public, "POST", `/api/conferences/${slug}/submissions`, {
+      cookie: cookies.owner,
+      body: { typeKey: "talk", language: "en", participationMode: "in_person" },
+    });
+    expect(made.status).toBe(201);
+    let s = made.json as Sub;
+    const bio = await save({ cookie: cookies.owner }, s, ids.owner, {
+      name: "Olga Owner",
+      bio: words(40, "word"),
+    });
+    expect(bio.status).toBe(200);
+    s = await submit(cookies.owner, await filled(cookies.owner, bio.json));
+    const noted = async () =>
+      (await call(t.public, "GET", `/api/submissions/${s.id}/check`, { cookie: cookies.owner }))
+        .json as { issues: unknown[]; longBios: number[]; missingBios: number[] };
+    expect(await noted()).toMatchObject({ issues: [], longBios: [], missingBios: [] });
+
+    // The settings save: 25 words at most from now on. Nothing blocks it.
+    const settings = await call(t.public, "GET", `/api/conferences/${slug}/settings`, {
+      cookie: cookies.chair,
+    });
+    const lower = structuredClone(settings.json.config);
+    lower.rules.bio = { requested: true, maxWords: 25 };
+    const preview = await call(t.public, "POST", `/api/conferences/${slug}/config/preview`, {
+      cookie: cookies.chair,
+      ifMatch: settings.json.token,
+      body: lower,
+    });
+    expect(preview.json).toMatchObject({ blocked: null, issues: [], canSave: true });
+    const saved = await call(t.public, "PUT", `/api/conferences/${slug}/config`, {
+      cookie: cookies.chair,
+      ifMatch: settings.json.token,
+      body: lower,
+    });
+    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+    // The proposal is as valid as it was; its page notes the bio that is now too long, and a
+    // save of that bio as it is, beside a new link, still goes through.
+    expect(await noted()).toMatchObject({ issues: [], longBios: [0] });
+    const beside = await save({ cookie: cookies.owner }, s, ids.owner, {
+      name: "Olga Owner",
+      bio: words(40, "word"),
+      link: "https://olga.example/",
+    });
+    expect(beside.status).toBe(200);
+    expect(
+      (await save({ cookie: cookies.owner }, beside.json, ids.owner, { bio: words(26, "w") }))
+        .status,
+    ).toBe(422);
+
+    // The import: lower still, and no longer asked for. Taken as well, by the same check.
+    const dir = mkdtempSync(join(tmpdir(), "elochair-entries-"));
+    const file = join(dir, "lower.json");
+    const lowest = structuredClone(lower);
+    lowest.rules.bio = { requested: false, maxWords: 10 };
+    writeFileSync(file, JSON.stringify(lowest));
+    const said: string[] = [];
+    const done = await runCli(["import-config", file], {
+      db: t.db,
+      env: { NODE_ENV: "development" },
+      migrate: async () => {},
+      user: "tester",
+      now: () => NOW,
+      out: {
+        log: (...a: unknown[]) => said.push(a.join(" ")),
+        error: (...a: unknown[]) => said.push(a.join(" ")),
+        table: () => {},
+      },
+    });
+    expect(done, said.join("\n")).toBe(0);
+    expect(said.join("\n")).not.toContain("was not imported");
+    expect(await noted()).toMatchObject({ issues: [], longBios: [0], missingBios: [] });
+    expect((await read(cookies.owner, s.id)).status).toBe("submitted");
   });
 });
 
