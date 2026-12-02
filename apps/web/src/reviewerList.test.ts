@@ -308,18 +308,18 @@ describe("rows copied from a spreadsheet", () => {
 
   it("ignores empty lines, spaces at either end, a byte-order mark and the line ends of any system", () => {
     const text =
-      "﻿Name\tEmail\r\n\r\n   \r\nAna Pérez  \t  ANA@Example.ORG \r\n\t\t\r\nJoão Silva\tjoao@example.org\r\n\r\n";
+      "\uFEFFName\tEmail\r\n\r\n   \r\nAna Pérez  \t  ANA@Example.ORG \r\n\t\t\r\nJoão\u00A0Silva\tjoao@example.org\r\n\r\n";
     expect(people(text)).toEqual([
       { ...nobody("ana@example.org"), name: "Ana Pérez" },
       { ...nobody("joao@example.org"), name: "João Silva" },
     ]);
     expect(read(text).rows.map((r) => r.line)).toEqual([4, 6]);
-    expect(people("ana@example.org\rjoao@example.org kim@example.org")).toHaveLength(3);
+    expect(people("ana@example.org\rjoao@example.org\u2028kim@example.org")).toHaveLength(3);
   });
 
   it("removes what cannot be seen from what was pasted", () => {
     // A zero-width space and a direction mark, as a web page may leave them in a name.
-    const [row] = read("Ana​ Pérez‮\tana@example.org").rows;
+    const [row] = read("Ana\u200B Pérez\u202E\tana@example.org").rows;
     expect(row?.name).toBe("Ana Pérez");
     expect(RoleInvitationListRow.safeParse(sentRow(row as ListRow, "en")).success).toBe(true);
   });
@@ -919,8 +919,8 @@ describe("whatever is pasted", () => {
       ">",
       "<script>alert(1)</script>",
       '=HYPERLINK("https://example.org")',
-      "​",
-      "‮evil",
+      "\u200B",
+      "\u202Eevil",
       "\uD800",
       "\u0000",
       "x".repeat(400),

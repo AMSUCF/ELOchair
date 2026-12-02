@@ -225,6 +225,10 @@ export type PeopleInvitation = {
   pools: string[];
   email: string;
   name: string | null;
+  /** From a pasted list (spec 05, §1.7): an affiliation, a country's code, languages' codes. */
+  affiliation: string | null;
+  country: string | null;
+  languages: string[];
   lang: "en" | "es" | "pt";
   state: "waiting" | "expired" | "declined";
   sentAt: string;
@@ -237,6 +241,15 @@ export type People = {
   view: "people";
   chairs: (RoleHolder & { you: boolean })[];
   reviewers: (RoleHolder & {
+    /**
+     * Their affiliation, their country (its code) and the languages they work in: the
+     * profile's, or else what the chairs typed when they invited them. `typed` names the
+     * details that are the chairs' words and not the person's own.
+     */
+    affiliation: string | null;
+    country: string | null;
+    worksIn: string[];
+    typed: ("displayName" | "affiliation" | "country" | "worksIn")[];
     pools: string[];
     /** Among the proposals the chair looking manages: their own and conflicted ones left out. */
     assigned: number;
@@ -247,6 +260,22 @@ export type People = {
   })[];
   trackChairs: (RoleHolder & { tracks: string[] })[];
   invitations: PeopleInvitation[];
+  /** How many invitation emails the chair looking can still send today. */
+  invitationsLeft: number;
+};
+
+/** What became of one row of a pasted list of reviewers (spec 05, §1.7). */
+export type ListRowResult =
+  | { outcome: "sent" | "already_has_role" | "already_invited" | "over_limit" }
+  | { outcome: "refused"; reason: "cannot_be_invited" | "twice" }
+  | { outcome: "refused"; reason: "invalid"; paths: string[] };
+
+/** The server's answer to a list: one result for each row, in the order they were sent. */
+export type InvitedList = {
+  view: "invited_list";
+  results: ListRowResult[];
+  sent: number;
+  invitationsLeft: number;
 };
 
 /** What the page of an invitation to a role shows whoever holds its link. */
@@ -268,6 +297,9 @@ export type RoleInvitation = {
  */
 export type ReviewerCandidate = RoleHolder & {
   languages: string[];
+  /** The languages they work in: their profile's, or what the chairs typed (then marked). */
+  worksIn: string[];
+  worksInTyped: boolean;
   assigned: number;
   maxLoad: number | null;
   /** They have as many proposals as they said they would take: offered all the same, last. */

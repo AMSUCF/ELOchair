@@ -84,3 +84,45 @@
 .invited-to {
   margin-bottom: 16px;
 }
+
+/*
+ * A pasted list of reviewers (spec 05, §1.7): the text, what was understood of it, and what
+ * was sent. Rows are cards, as everywhere on this page: nothing here is wider than a phone.
+ */
+.paste-list > * {
+  margin: 0;
+}
+
+.paste-list > .paste-part {
+  margin-top: 8px;
+}
+
+/* A pasted row is as wide as it is: the box scrolls, the page does not. */
+.paste-list textarea {
+  font-family: var(--font-mono);
+  font-size: 0.875rem;
+}
+
+/* A column and what it was taken for: the words above, the choice under them. */
+.paste-column {
+  display: grid;
+  gap: 4px;
+}
+
+.paste-column label {
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.paste-column select,
+.paste-list > select {
+  width: 100%;
+  max-width: 28rem;
+}
+
+/* Addresses the server answered about, one to a line. */
+.plain-list {
+  margin: 0;
+  padding-left: 20px;
+  overflow-wrap: anywhere;
+}

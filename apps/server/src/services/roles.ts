@@ -16,8 +16,8 @@ import { Refusal } from "../routes/common";
  * the changes already under way, which commit as a chair's, and every change that comes after it
  * finds the role gone and is refused.
  *
- * Which changes: saving the configuration, moving the phase, on the People page inviting,
- * sending again, cancelling and removing, on a proposal's page assigning a reviewer and
+ * Which changes: saving the configuration, moving the phase, on the People page inviting
+ * (one address, or a list), sending again, cancelling and removing, on a proposal's page assigning a reviewer and
  * releasing one (services/assignments.ts), and recording a decision, taking one back and
  * sending the decisions (services/decisions.ts). A new route that writes because its caller is
  * a chair does the same. Reads are checked once, when they are asked for; a CSV export is a
@@ -38,7 +38,11 @@ import { Refusal } from "../routes/common";
  *      assignments under it, and keeps those whose review was sent);
  *   3. the conference's row: shared by a write (shareConference), for update by a configuration
  *      save or a phase move (lockConference, movePhase);
- *   4. the locks that count a day's invitations: the sender's, then the address's.
+ *   4. the locks that count a day's invitations: the sender's, then the address's. A list of
+ *      reviewers (services/people.ts, inviteListToRole) takes the sender's and then the lock
+ *      of every address in it, in the order of the addresses themselves: two lists that share
+ *      addresses ask for them in one order, and a single invitation holds one address's lock
+ *      and asks for no other, so none of them waits for another in a ring.
  * No transaction holds the rows of two invitations or of two conferences, and two alone hold
  * the rows of more than one submission: sending the decisions (services/decisions.ts), which
  * gives every proposal with a decision waiting its new status at once; and the reset of a

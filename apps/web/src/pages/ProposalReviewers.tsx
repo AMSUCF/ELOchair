@@ -13,6 +13,7 @@ import {
 import { Ask, type Asking, StatusLine, useSaid } from "../asking";
 import { formatDateTime, viewerTimeZone } from "../format";
 import { LANG_NAMES, type Lang, useT } from "../i18n";
+import { languageName } from "../names";
 import { useHashTarget } from "../ui";
 
 /*
@@ -486,6 +487,20 @@ export function ProposalReviewersSection({
                       : t("reviewersLoadOf", { n: c.assigned, max: c.maxLoad })}
                     {languages && ` · ${t("reviewersLanguages", { languages })}`}
                   </p>
+                  {/* Their profile's languages, or what the chairs typed when inviting them. */}
+                  {c.worksIn.length > 0 && (
+                    <p className="meta">
+                      {t("peopleWorksIn", {
+                        value: c.worksIn.map((code) => languageName(code, lang)).join(", "),
+                      })}
+                      {c.worksInTyped && (
+                        <>
+                          {" "}
+                          <span className="badge">{t("peopleTypedMark")}</span>
+                        </>
+                      )}
+                    </p>
+                  )}
                   {c.full && <p>{t("reviewersFull")}</p>}
                   {asking?.key === key ? (
                     <Ask

@@ -12,7 +12,7 @@ export const peopleEs: Record<keyof typeof peopleEn, string> = {
   peopleYou: "Tú",
   peopleInviteTitle: "Invitar a alguien",
   peopleInviteIntro:
-    "La persona recibe un correo con un enlace. Nada cambia hasta que abre el enlace y acepta: entonces la dirección que escribiste recibe el rol, sea quien sea quien abrió el enlace. El enlace funciona durante {days} días. Se invita una dirección cada vez.",
+    "La persona recibe un correo con un enlace. Nada cambia hasta que abre el enlace y acepta: entonces la dirección que escribiste recibe el rol, sea quien sea quien abrió el enlace. El enlace funciona durante {days} días. Invita aquí una dirección, o pega una lista de personas para revisar.",
   peopleInviteEmail: "Dirección de correo",
   peopleInviteName: "Nombre (opcional)",
   peopleInviteNameHint:
@@ -41,6 +41,131 @@ export const peopleEs: Record<keyof typeof peopleEn, string> = {
   peopleAlreadyHasRole: "Esta dirección ya tiene ese rol en este congreso.",
   peopleInviteLimited:
     "No se envió: hoy han salido demasiadas invitaciones. Puedes enviar {perInviter} al día, y a una misma dirección se le pueden enviar {perRecipient} al día. Inténtalo mañana.",
+  /* Quienes revisan, incorporados como lista (spec 05, §1.7). */
+  peopleListOpen: "Pegar una lista",
+  peopleListHow:
+    "Pega filas copiadas de una hoja de cálculo, o pon una persona en cada línea: una dirección de correo y, si los tienes, un nombre, una afiliación, un país y los idiomas en que trabaja. No se envía nada, y nada sale de esta página, hasta que hayas comprobado lo que se entendió y lo confirmes.",
+  peopleListText: "La lista",
+  peopleListExample:
+    "Por ejemplo: Ana Pérez <ana@example.org>, Universidad del Norte, Colombia, español; inglés",
+  peopleListRead: "Leer la lista",
+  peopleListClose: "Cerrar",
+  peopleListEmpty: "Pega o escribe primero una lista.",
+  peopleListTooMany:
+    "Esta lista tiene {rows} filas. Una lista puede tener {max} como máximo: pégala por partes.",
+  peopleListUnderstoodTitle: "Lo que se entendió",
+  peopleListSummary:
+    "Filas leídas: {rows}. Personas que se pueden invitar: {usable}. Filas que no se pueden usar: {unusable}.",
+  peopleListHeadings:
+    "La primera fila se leyó como encabezados. Dice qué es cada columna, y no se invita.",
+  peopleListUnclear:
+    "Filas con un país o un idioma que no se entendió: {n}. Cada una lo dice más abajo. Lo que no se entiende se deja fuera, nunca se adivina.",
+  peopleListColumnsTitle: "Columnas",
+  peopleListColumnsHint:
+    "Cada columna se usa como dice aquí. Cambia una si se tomó por lo que no es.",
+  peopleListColumn: "Columna {n}: {sample}",
+  peopleListColumnEmpty: "Columna {n}",
+  peopleListRole_email: "Dirección de correo",
+  peopleListRole_name: "Nombre",
+  peopleListRole_givenName: "Nombre de pila",
+  peopleListRole_familyName: "Apellidos",
+  peopleListRole_affiliation: "Afiliación",
+  peopleListRole_country: "País",
+  peopleListRole_languages: "Idiomas",
+  peopleListRole_none: "No se usa",
+  peopleListPool: "Comité",
+  peopleListPoolHint: "Se invita a toda la lista a revisar para este comité.",
+  peopleListPoolRequired: "Elige un comité.",
+  peopleListLang: "Idioma de los correos",
+  peopleListOwnLang:
+    "Escribir a cada persona en su propio idioma, cuando la lista dice que trabaja en inglés, español o portugués",
+  peopleListOwnLangHint:
+    "Se usa el primero de los tres que nombra una fila. Las demás personas reciben el idioma elegido arriba.",
+  peopleListRowsTitle: "Personas a las que se invitará: {n}",
+  peopleListRowsNone: "No se puede invitar a nadie de esta lista.",
+  peopleListCountry: "País: {country}",
+  peopleListLanguages: "Idiomas: {languages}",
+  peopleListMailIn: "Correo en: {language}",
+  peopleListCountryUnknown:
+    "No se entendió el país: «{typed}». Se deja fuera a menos que lo corrijas.",
+  peopleListLanguagesUnknown: "No se entendió como idioma, y se deja fuera: {typed}.",
+  peopleListEdit: "Editar",
+  peopleListEditFor: "Editar la fila de {who}",
+  peopleListRemove: "Quitar",
+  peopleListRemoveFor: "Quitar la fila de {who}",
+  peopleListRemoved: "La fila de {who} se quitó de la lista.",
+  peopleListEdited: "La fila de {who} se cambió.",
+  peopleListMore: "Mostrar {n} más",
+  peopleListEditEmail: "Dirección de correo",
+  peopleListEditName: "Nombre",
+  peopleListEditAffiliation: "Afiliación",
+  peopleListEditCountry: "País",
+  peopleListEditLanguages: "Idiomas",
+  peopleListEditLanguagesHint: "Sus nombres o códigos, separados por comas.",
+  peopleListEditDone: "Listo",
+  peopleListEditCancel: "Cancelar",
+  peopleListLine: "Línea {line}",
+  peopleListNoAddress: "sin dirección",
+  peopleListUnusableTitle: "Filas que no se pueden usar: {n}",
+  peopleListUnusableHint: "Estas no se envían. Corrige una fila para usarla, o déjala.",
+  peopleListWhy_no_address: "Esta fila no tiene dirección de correo.",
+  peopleListWhy_bad_address:
+    "Esta no es una dirección de correo a la que la aplicación pueda escribir.",
+  peopleListWhy_several_addresses: "Esta fila tiene más de una dirección de correo. Deja solo una.",
+  peopleListWhy_twice:
+    "Esta dirección está dos veces en la lista. Se usa la primera fila que la tiene.",
+  peopleListWhy_already_reviewer: "Esta dirección ya revisa para este congreso.",
+  peopleListWhy_already_invited:
+    "Ya hay una invitación para revisar pendiente para esta dirección.",
+  peopleListWhy_test_address:
+    "Es la dirección de una persona de prueba. No se puede invitar a nadie en ella.",
+  peopleListWhy_too_long:
+    "El nombre o la afiliación son demasiado largos: {name} y {affiliation} caracteres como máximo.",
+  peopleListLeft: "Hoy puedes enviar {left} invitaciones más, de {perInviter} al día.",
+  peopleListOver:
+    "Esta lista tiene {n} personas. Las primeras {now} se enviarán ahora. Las otras {over} superan el límite de hoy: no se envían ni se guardan. Recibes esas filas como texto, para pegarlas de nuevo mañana.",
+  peopleListNoneToday:
+    "Hoy has enviado {perInviter} invitaciones, así que ahora no se puede enviar nada de esta lista. No se guarda nada. Aquí tienes sus filas como texto, con tus correcciones: pégalas de nuevo mañana.",
+  peopleListSendOne: "Enviar 1 invitación",
+  peopleListSendMany: "Enviar {n} invitaciones",
+  peopleListStartOver: "Empezar de nuevo desde el texto",
+  peopleListStartOverHint:
+    "«Empezar de nuevo desde el texto» vuelve a lo que pegaste. Las correcciones hechas aquí a las filas no se conservan.",
+  peopleListAskOne: "¿Enviar 1 invitación ahora?",
+  peopleListAskMany: "¿Enviar {n} invitaciones ahora?",
+  peopleListAskDoes:
+    "Cada persona recibe un correo con un enlace, que la invita a revisar para {committee}. Nada cambia hasta que abre el enlace y acepta. Lo que escribiste sobre ella es solo para quienes presiden: no está en el correo, y no se le muestra.",
+  peopleListAskLang: "Los correos están en {language}.",
+  peopleListAskOwnLang:
+    "Cada correo está en el idioma de la persona cuando la lista lo da, y en {language} en los demás casos.",
+  peopleListAskOver:
+    "Por encima del límite de hoy, y sin enviar: {over}. Recibes esas filas como texto, para pegarlas de nuevo mañana.",
+  peopleListYesOne: "Sí, enviarla",
+  peopleListYesMany: "Sí, enviar {n}",
+  peopleListSent: "Invitaciones enviadas: {sent}.",
+  peopleListSentNote:
+    "Los correos salen en los próximos minutos. Cada invitación está en la lista de invitaciones, más abajo.",
+  peopleListResult_already_has_role: "Ya revisa aquí, y no se le invitó de nuevo:",
+  peopleListResult_already_invited: "Ya tenía una invitación, y no se le escribió de nuevo:",
+  peopleListResult_refused: "El servidor no lo aceptó, y no se envió:",
+  peopleListBackTitle: "Sin enviar por el límite de hoy: {n}",
+  peopleListBackHint:
+    "No se enviaron y no se guardan en ninguna parte. Copia este texto, y pégalo aquí de nuevo mañana.",
+  peopleListBackLabel: "Filas para pegar de nuevo",
+  peopleListCopy: "Copiar el texto",
+  peopleListCopied: "Copiado.",
+  peopleListSelected: "El texto está seleccionado. Cópialo.",
+  peopleListAnother: "Pegar otra lista",
+  peopleListFailed:
+    "El servidor no lo confirmó. La lista de invitaciones, más abajo, muestra lo que se envió, si se envió algo. Las filas que se enviaron dicen ahora que hay una invitación pendiente.",
+  peopleListPoolGone: "Ese comité ya no forma parte del congreso. Elige otro.",
+  /* Lo que se muestra a la presidencia de quien revisa, y lo que ella misma escribió. */
+  peopleAffiliation: "Afiliación: {value}",
+  peopleCountry: "País: {value}",
+  peopleWorksIn: "Trabaja en: {value}",
+  peopleTypedMark: "Escrito por la presidencia",
+  peopleTypedHint:
+    "«Escrito por la presidencia» marca lo que alguien de la presidencia escribió al invitar a la persona. Se muestra hasta que su propio perfil diga otra cosa, y solo a quienes presiden.",
   peopleChairsTitle: "Presidencia",
   peopleChairsIntro:
     "Quienes presiden dirigen el congreso: ven todas las propuestas, cambian la configuración y gestionan esta página. No puedes quitarte tu propio rol, para que el congreso siempre tenga quien lo presida.",
