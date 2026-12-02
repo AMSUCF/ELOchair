@@ -184,6 +184,8 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   editRead: "Leer",
   editErrors: "Corrige lo siguiente antes de enviar:",
   editReadOnly: "Solo quien creó la propuesta puede editarla.",
+  editReadOnlyCoauthor:
+    "Solo quien creó la propuesta puede editarla. En Personas puedes corregir lo que imprimirá sobre ti.",
   editInviteeIntro: "Te han invitado a participar en esta propuesta.",
   reviewIntro: "Estás leyendo esta propuesta como una de las personas que la revisan.",
   reviewNamesHidden: "La revisión es anónima: no se muestran los nombres de quienes la presentan.",

@@ -177,6 +177,8 @@ export const submissionEn = {
   editRead: "Read",
   editErrors: "Please fix the following before submitting:",
   editReadOnly: "Only the owner can edit this proposal.",
+  editReadOnlyCoauthor:
+    "Only the owner can edit this proposal. Under People, you can correct what it will print about you.",
   editInviteeIntro: "You have been invited to take part in this proposal.",
   reviewIntro: "You are reading this proposal as one of its reviewers.",
   reviewNamesHidden: "The review is anonymized: the authors' names are not shown.",

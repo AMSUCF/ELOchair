@@ -1837,7 +1837,9 @@ function ReadOnly({
             )}
           </p>
           <p className="notice">
-            {sub.view === "invitee" ? t("editInviteeIntro") : t("editReadOnly")}
+            {sub.view === "invitee"
+              ? t("editInviteeIntro")
+              : t(entriesOpen ? "editReadOnlyCoauthor" : "editReadOnly")}
           </p>
           {/* For a co-author who confirmed, once the chairs have sent the decision. */}
           {sub.view === "submitter" && (

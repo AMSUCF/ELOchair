@@ -1,6 +1,6 @@
 # Spec 05: People and materials
 
-Status: step 1 is built (roles that match the format, people on a proposal, the email check). Steps 2 to 5 are rules only: each is built in a pull request of its own.
+Status: steps 1 and 2 are built (step 1: roles that match the format, people on a proposal, the email check; step 2: the people of a proposal and their bios, kept by the submitter). Steps 3 to 5 are rules only: each is built in a pull request of its own.
 
 **Builds on:** [spec 02](02-submission-mvp.md), [spec 03](03-review.md) and [spec 04](04-test-people.md). It follows the house rules in [AGENTS.md](../../AGENTS.md) throughout.
 
@@ -79,18 +79,88 @@ And his decisions (2026-12-02):
 - **Test people** (spec 04). A test proposal takes its conference's test people only, so there the check says whether the address is one of them, and reads no real account. A real proposal is told that a test person's address cannot be invited, for the whole test domain alike.
 - The answer is a status line that is on the page before anything is asked, so that it is announced; it is words, not colour.
 
-### 1.4 The people of a proposal and their bios, kept by the submitter (step 2)
+### 1.4 The people of a proposal and their bios, kept by the submitter (step 2, built)
 
-- **For each person on a proposal, the proposal itself holds** a name as it should appear, an affiliation, a bio and a link (a portfolio or a website: one https address). These are what the program will use.
-- **The person who submits keeps all of them**, their own among them, on the proposal's page.
-- **An invited person who has confirmed can correct their own entry**, and nobody else's. The last save stands, and the page says who made it.
-- **Where an entry starts.** The owner's from their profile. An invited person's from what the owner typed when inviting, and nothing from that person's profile: an invitation still shows the owner nothing of an account beyond §1.3.
-- **The bio's length follows the conference's rule** (`rules.bio`): a bio over it is refused on saving, and where bios are asked for, a missing one is said on the page as it is today.
-- **Who sees them follows the rules for the proposal's people**: its people and its chairs; reviewers as their committee's review allows, so never under anonymized review; the public once the proposal is published. Agents of tier M never (they are text).
-- **Names and affiliations go on being looked for in anonymized text**, read from the entries.
-- **The profile stays the account's own**: the name in the header and on the chairs' pages, and what a person's entry may be started from. It is no longer what a proposal shows.
-- **Moving over.** Each entry there is starts as what the proposal shows on that day (the profile for someone who confirmed, what was typed for someone invited), so nothing changes for anyone on the day.
-- When someone declines or leaves, their bio and link go; what the owner typed of their name stays for the chairs, as today.
+- **For each person on a proposal, the proposal itself holds an entry**: the name as it should appear, an affiliation, one bio and one link (a portfolio or a website). It is what the program will print, and what every view of the proposal shows of that person.
+- **The person who submits keeps all of them**, their own among them, on the proposal's page. Someone who is still invited has an entry too, and the owner keeps it like the others.
+- **An invited person who has confirmed can correct their own entry**, and nobody else's, on the same page. Someone who is only invited saves nothing: they have agreed to nothing yet.
+- **The last save stands**, and the card says who made it and when ("Last saved by … on …"). *A default, the owner's to change: question 3.*
+- **One bio for each person on a proposal**, in whatever language they write it; not one for each language. *A default, the owner's to change: question 4.*
+- **A missing bio is a note on the page, as before, and keeps nothing from being submitted.** *A default, the owner's to change: question 5.*
+
+**Where an entry starts**
+
+- **The owner's, from their own profile**, when the proposal is started: the name, the affiliation and one bio. The bio is the profile's in the proposal's language, or else in the conference's main language, or else the first there is by its language's code. No link: a profile has none.
+- **An invited person's, from what the owner typed when inviting** (the name and the affiliation), and nothing from that person's profile: an invitation still shows the owner nothing of an account beyond §1.3.
+- **Confirming moves nothing of a profile into a proposal**, with one exception. Where the owner typed no name, the entry takes the name the person confirms under: their profile's, which confirming asks for where the profile has none. Without that a proposal would hold a person nobody can name, and a submitted proposal would stop being valid at the moment an invitation is confirmed.
+  - What the owner did type stands until the owner or that person changes it. The invitation's page says what the proposal lists the person as, and that they can correct it once they have confirmed; the name it asks for is their account's.
+- **A profile that is saved afterwards changes no entry.** The two are apart from the moment an entry is made.
+- One statement says all of this (`giveEntries` in `apps/server/src/services/entries.ts`): whoever is on a proposal without an entry gets one, from the profile if they are confirmed and from what was typed if they are invited. It runs when a proposal is started (for its owner), when someone is invited, and at every start of the server ("Moving over", in §2).
+
+**Saving an entry**
+
+- **A change to the proposal like any other**: by its owner or by that person, in person, in the call's window (which does not bind a test proposal: spec 04), on the proposal's version (409 `stale` on an older one), audited, and submitted work stays valid. Agents never write.
+- **Who may save which entry is decided in `packages/policy`** (`canEditEntry`): the owner for anyone on the proposal, someone confirmed for themself, while the proposal is a draft or submitted. Nobody else: not someone who is only invited, not a chair, not a reviewer.
+- **The whole entry is sent every time.** A value sent as nothing is a value taken away. The name is never empty; everything else can be.
+- **A save that changes nothing writes nothing**: the entry stands as it is, with whoever saved it last.
+- **The audit row** (`contributor.entry_saved`) names whose entry it was and which of the four values changed. Never a word of them.
+- **The bio's length follows the conference's rule** (`rules.bio`). A bio over it is refused when it is saved, at the bio, with both numbers. Words are counted as the app counts them everywhere (`countWords`), in the proposal's language, since a bio is in whatever language its person writes. Whatever the rule, at most 5,000 characters.
+  - A bio that is over the limit already (it came over from a long profile bio, or the chairs lowered the limit since) stays, and is noted on the page. It keeps nothing else of the entry from being saved, until it is written again.
+- **The link is one https address** (`entryLinkProblem` in `packages/schema`). Refused:
+  - what is not one whole address that begins with `https://`: a host without the scheme (`example.org/me`), another scheme (`http:`, `javascript:`, `mailto:`), two addresses, an address with a space, a backslash, a control character or an invisible character in it;
+  - a user name or a password in the address (`https://name@example.org`), which can make it read as another site's;
+  - a host that is no name on the web: one word (`https://localhost`), or numbers (`https://10.0.0.1`, `https://[::1]`);
+  - more than 500 characters.
+  - It is kept as it was typed, without the spaces around it, and a page makes it a link only if it still passes.
+- **Nothing the chairs change about bios can leave submitted work invalid**, since a bio keeps nothing from being submitted. The settings save and `import-config` both take a lower limit, or a conference that no longer asks: they make one check of submitted work between them (`submittedWorkGains`), which reads what a proposal holds about its people and never a profile.
+
+**Who sees an entry**
+
+Decided in `packages/policy` and nowhere else (`shownIdentity` in `derived.ts`, and the projections), following the rules for a proposal's people:
+
+- **The proposal's people** (its owner, whoever confirmed, whoever is invited) **and its chairs**: all of it, with who last saved it and when. An invited person is still shown nobody's address.
+- **Its reviewers, as their committee's review allows**, and only while they read the proposal at all (spec 03, §1.3):
+  - under anonymized review, nothing: no name, no affiliation, no bio and no link, of anyone, and no list of people. The scientific committee is double-blind;
+  - where names are shown, the name and the affiliation;
+  - where review is open, the bio and the link too;
+  - of people who have confirmed only, in both.
+- **The public, once the proposal is published**: of people who have confirmed only.
+- **An agent of tier M, never.** Of a proposal that is not published it is given ids and roles, as before, and no word of an entry. Of a published one it is given what the public is, less the bios and the links; the names and affiliations it was given there before, it still is. An agent of tier C is given what its owner is.
+- **Someone who declined or left has no entry**, and no view shows one for them: also where a row still holds one, which an older version of the app can leave (§2).
+- **The profile stays the account's own.** A profile's name, affiliation and bios are in no view of a proposal. What is still read from an account:
+  - the name in the header and on the chairs' pages about people (People, Assignments, a proposal's reviewers), and the test people's names on "Test users";
+  - where the owner's own entry starts;
+  - what only an account holds: the address mail is sent to, the languages it is written in, and, for the chairs of a proposal and in their exports, the address, the country, the pronouns and the ORCID iD of someone who has confirmed.
+- **Names and affiliations go on being looked for in anonymized text**, read from the entries (`identityHints`). The address and the ORCID iD looked for beside them are the account's.
+
+**Every place a proposal's people are shown, exported or mailed**
+
+- The owner's, a co-author's and an invitee's page of the proposal, and "My submissions".
+- The chair's page of the proposal, the chairs' list, and both CSV exports. The contributors' export has two more columns at its end, `bio` and `link`; `has_bio` stays.
+- The reviewer's page and list, as above.
+- What agents read: the same projections, through the list, the proposal and the four tools.
+- The invitation's page and its email: who invites is named as the proposal names its owner, and the page says what the proposal lists the invited person as. Nothing else of anyone's entry is on either.
+- The notices to the owner when someone confirms, declines or leaves: they name the person as the proposal did, or by the address where it had no name.
+
+**When someone declines or leaves**, their entry goes: their bio and their link, and whatever was corrected of their name. What the owner typed when inviting stays on their place in the proposal, for the chairs alone, as before. When the owner removes someone, or deletes the draft, the entry goes with them.
+
+**The page**
+
+- **One sentence at the top of the People section** says that this is what the program will print, and who can change it. It has its own wording for the owner, for a co-author, for someone invited and for a chair.
+- **Each person's card** shows the name, the affiliation, the bio with its length in words against the conference's limit, the link, and who last saved the entry. Where the conference asks for bios, a card without one says "No bio yet.", and the page says where to add it.
+- **"Add a person" stays as short as it was**: the address, a name, an affiliation, the role and the language of the email. The bio and the link are added on the card afterwards.
+- **"Edit name, bio and link"** puts the form in the card, in place of the text. The owner has it on every card, a co-author on their own.
+  - Opening it moves the focus to its first field. "Cancel", and a save that went through, put the focus back on the button.
+  - **Nothing submits the form.** Enter in a one-line field saves nothing, as in "Add a person" (§1.3); in the bio it is a new line. "Save" alone saves: pressed, or with Enter while it has the focus.
+  - With nothing to save, "Save" stays in its place, is marked as unavailable, and says that there are no changes to save.
+  - **A save is said once**, in the section's status line, which is on the page before it.
+  - **What is refused is said under the field it is refused at**, which takes the focus and is described by the message. The page says what it can tell before it sends anything: a missing name, a bio over the limit, a link that is not one https address.
+  - **Text typed while a save is on its way stays in the form**, which then stays open.
+  - **Unsaved text survives a reload** (`apps/web/src/unsaved.ts`, as for the proposal's own form): what was typed into an entry and not saved is kept in that browser under the person's own id, by the proposal and the person the entry is about, and is back in an open form with a notice and a way to discard it. Only what was typed is kept, never the saved entry. If someone has saved the entry since, the notice says so.
+- **A save made on an older version of the proposal.** For the owner it is the editor's usual choice (load the latest version, and keep or discard what is unsaved). For a co-author the page loads the proposal again by itself and says so; what they typed is still in the form.
+- Phone first, as everywhere: nothing scrolls sideways at 360 pixels (a long word or address in a card wraps), every control is at least 44 pixels tall, and axe passes in the light and the dark theme. English, Spanish and Portuguese.
+
+**The chairs' settings.** Both parts of `rules.bio` are on the settings screen, where the conference has the rule: "Ask for a bio of each person on a proposal", and "Most words in a bio". Giving a conference the rule, or taking it away, is done by importing a configuration.
 
 ### 1.5 Files on a form: a new kind of field (step 3)
 
@@ -128,7 +198,9 @@ For ELO 2027, as configuration once steps 2 and 3 exist, imported on the owner's
 - What a chair typed about someone is for the chairs' own list, as a typed name is today: never mailed, never written to anyone's profile, never shown to the invited person.
 - Each invitation is the invitation of spec 03, §1.2 in every other respect: its link, its limits, its audit row, and no agent.
 
-## 2. Contracts (step 1)
+## 2. Contracts
+
+### Step 1
 
 | Route | Who | Notes |
 | --- | --- | --- |
@@ -144,10 +216,38 @@ The configuration's `submissionTypes[].roles` is public, like the rest of a conf
 
 No migration. A version of the app from before this step reads a stored configuration that lists roles: it leaves the list out (a format's unknown key is left out on reading, not refused), offers all five roles under the catalogs' names, and asks every proposal for a lead again. Two things follow after such a rollback: a settings save by that version stores the configuration without the lists, which are then imported again; and a proposal submitted without a lead (a panel of an organizer and panelists) is shown to its chairs as having no lead, and its owner cannot change it until someone is the lead.
 
+### Step 2
+
+| Route | Who | Notes |
+| --- | --- | --- |
+| `PUT /api/submissions/:id/contributors/:personId/entry` | the owner, for anyone on the proposal; someone confirmed, for themself | `{ version, name, affiliation, bio, link }`, strict, all four every time (`null` takes a value away; `name` is never null) → the proposal as the caller is given it. 401 for the public; 403 `agents_read_only` for an agent; 404 for someone the proposal is not shown to, and where nobody of that id is on it (someone who declined is not); 403 `forbidden` for someone it is shown to who may not save that entry; 409 `call_closed`; 409 `stale` with the version; 400 `invalid` with the path of a value that is not of its kind (a name that is empty, of two lines or with hidden characters; a link that is not one https address; a bio of more than 5,000 characters; a key that is not one of the five); 422 `invalid` with `{ path: "bio", code: "too_many_words", params: { count, max } }` |
+| `GET /api/submissions/:id`, the lists, `GET /api/me/submissions` | as before | a person's `displayName` and `affiliation` are the entry's. The owner's, a co-author's, an invitee's and a chair's view also carry `bio`, `link`, `savedBy` (a person's id) and `savedAt`; a reviewer's `bio` and `link` in open review; the public's `bio` and `link`, which an agent of tier M is not given. The chair's view no longer carries `bios` |
+| `GET /api/submissions/:id/check` | as before | `missingBios` and `longBios` are read from the entries, and are the positions of everyone on the proposal, invited or confirmed |
+| `POST /api/invitations/info` | anyone with the emailed link | `ownerName` and `invitedName` are the entries' names |
+| `GET /api/conferences/:slug/contributors.csv` | as before | two more columns at the end: `bio`, `link` |
+
+**The table.** `contribution_entries`: `submission_id` and `person_id` (the key, and a foreign key to that person's place on the proposal, which takes the row with it), `name`, `affiliation`, `bio`, `link`, `created_at`, `saved_at` and `saved_by_person_id` (null on an entry nobody has saved since it was made; the id becomes null if that person's record is ever deleted). A row is there while its person is on the proposal, invited or confirmed, and for nobody else. No existing table is changed.
+
+**Two migrations.**
+
+- `0013_contribution_entries` makes the table.
+- `0014_entries_moved_over` is **moving over**: everyone who is on a proposal that day gets an entry that says what the proposal showed of them, so that nothing changes for anyone on the day. Someone who has confirmed gets their profile's name and affiliation and one bio of their profile's (chosen as for an owner, above); someone who is invited gets what the owner typed, and nothing of their profile; someone who declined gets none. It is a custom migration: drizzle-kit makes the file, and the one statement in it is written by hand, as the audit log's trigger was. It is a copy of the statement the app runs for whoever has no entry (`giveEntries`), and a test holds the two to the same result.
+
+**A version of the app from before this step, on a database that has the table.** It reads and writes none of it, and keeps working:
+
+- Nothing it reads has changed: no column was added to a table it knows.
+- It puts someone on a proposal without an entry (nothing requires one). It removes someone, or deletes a draft, and their entry goes with their place (the foreign key). It deletes a person, and an entry they saved keeps its text and loses their id.
+- **What it shows** is what it always showed: someone confirmed by their profile, someone invited as the owner typed them. So whatever was written on a proposal since this step is not shown while that version runs: a name that was corrected, a bio, a link. None of it is lost: it is in the table, and is what the proposal shows again when this version is back.
+- **What it leaves** is put right at the next start of this version, before any request is served (`moveOverEntries`, as `markReviewBegun` is):
+  - someone it added has no entry, and gets one: what that version showed of them, which is what moving over means;
+  - someone who was invited here without a name and confirmed there has an entry without a name, and gets their own;
+  - someone who declined or left under it still has an entry, which goes. Until then no view shows it.
+- Rolling back needs no step in the database. (`reset-test-data` before a roll-back past spec 04 is as it was; it removes the entries of test proposals with the proposals.)
+
 ## 3. Steps
 
 1. **Built:** roles that match the format (§1.1), how many people a proposal takes and "Add a person" (§1.2), the email check (§1.3). ELO 2027's configuration in the repository has its roles; the live site gets them by an import the owner approves.
-2. The people of a proposal and their bios, kept by the submitter (§1.4). A migration: the entries.
+2. **Built:** the people of a proposal and their bios, kept by the submitter (§1.4). Two migrations: the entries, and moving over.
 3. Files on a form (§1.5). A migration, a volume, the proxy, the backups.
 4. The exhibition's form (§1.6): configuration only.
 5. Reviewers brought in as a list (§1.7).
@@ -156,9 +256,15 @@ No migration. A version of the app from before this step reads a stored configur
 
 1. **A panel without a lead.** ELO 2027's panel offers "Organizer or moderator" and "Panelist", so §1.1 asks a panel for no lead and for no organizer either: three panelists can submit. Should a panel need exactly one organizer?
 2. **The Spanish and Portuguese role names** (§1.1) were written with care and by a machine: "Autor o autora principal", "Coautor o coautora", "Ponente", "Organización o moderación", "Intérprete". A native reader should pass them before the import.
-3. **Whose text stands** (§1.4) when a co-author corrects their own bio and the submitter edits it again: the last save, as written here, or the person's own once they have written it?
+3. **Whose text stands** (§1.4) when a co-author corrects their own bio and the submitter edits it again: the last save, or the person's own once they have written it?
+   - **Built as: the last save**, and the card says who made it and when. A default taken so that step 2 could be built, and the owner's to change.
+   - To change it: `canEditEntry` in `packages/policy` is the one rule for who may save an entry, and the entry already records who saved it last (`saved_by_person_id`). "The person's own once they have written it" is one more line there (the owner may not save an entry its person saved last).
 4. **One bio or one for each language** (§1.4)? Profiles hold a bio in each language; a proposal is in one.
+   - **Built as: one bio for each person on a proposal**, in whatever language they write it. A default, and the owner's to change.
+   - To change it: the entry's `bio` is one column and one value in every view. A bio for each language would make it a text by language, as a profile's `bios` is, in the table, in `PersonEntry` (`packages/schema`), in the form and in the export.
 5. **Is a missing bio a note, as today, or does it keep a proposal from being submitted** (§1.4)?
+   - **Built as: a note.** A missing bio, and one that is over the limit, keep nothing from being submitted. A default, and the owner's to change.
+   - To change it: `validateSubmission` in `packages/schema` is the one definition of what keeps a proposal from being submitted; a missing bio would be one more issue there, read from the entry as a missing name is. It would then also be part of what must stay valid, so a settings save or an import that began to ask for bios would be refused while a submitted proposal lacked one.
 6. **The numbers for files** (§1.5): how many images, how large each. Proposed: 5 images of at most 10 MB, one diagram of at most 10 MB.
 7. **PDFs** (§1.5): is a PDF needed for the diagram, or are images enough? Images can be cleaned and shown; a PDF can only be offered to be saved, unchecked for what it holds.
 8. **Technical requirements** (§1.6): four short answers, as written here, or one text? Which of them are required?

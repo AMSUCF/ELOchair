@@ -109,25 +109,30 @@ describe("canActOnSubmission", () => {
 describe("canEditEntry", () => {
   const STATUSES = SubmissionStatus.options;
   type Row = { personId: string; status: Contribution["status"] };
+  type Someone = "owner" | "stranger" | number;
+  const someone: fc.Arbitrary<Someone> = fc.oneof(
+    fc.constant<Someone>("owner"),
+    fc.constant<Someone>("stranger"),
+    fc.nat(3),
+  );
   const world = fc.record({
-    status: fc.constantFrom(...STATUSES),
+    // A draft and a submitted proposal are the two that can be changed: half of the cases.
+    status: fc.oneof(
+      fc.constantFrom<Submission["status"]>("draft", "submitted"),
+      fc.constantFrom(...STATUSES),
+    ),
     /** The owner is always there, and confirmed; four more people, in any standing. */
     others: fc.array(fc.constantFrom<Contribution["status"]>("confirmed", "invited", "declined"), {
       minLength: 0,
       maxLength: 4,
     }),
     /** Who asks: the owner, one of the others by number, or somebody who is not on it. */
-    asks: fc.oneof(
-      fc.constant<"owner" | "stranger">("owner"),
-      fc.constant("stranger" as const),
-      fc.nat(3),
-    ),
-    /** Whose entry: the owner's, one of the others', or nobody's on the proposal. */
-    whose: fc.oneof(
-      fc.constant<"owner" | "stranger">("owner"),
-      fc.constant("stranger" as const),
-      fc.nat(3),
-    ),
+    asks: someone,
+    /**
+     * Whose entry: the asker's own (as often as anyone else's, since that is where the rule
+     * turns), the owner's, one of the others', or nobody's on the proposal.
+     */
+    whose: fc.oneof(fc.constant<"own">("own"), someone),
     as: fc.constantFrom<"person" | "M" | "C" | "public">(
       "person",
       "person",
@@ -139,7 +144,7 @@ describe("canEditEntry", () => {
     chairs: fc.boolean(),
     siteAdmin: fc.boolean(),
   });
-  const idOf = (who: "owner" | "stranger" | number) =>
+  const idOf = (who: Someone) =>
     who === "owner" ? "owner" : who === "stranger" ? "stranger" : `other${who}`;
 
   it("the owner saves the entry of anyone on the proposal, someone confirmed their own, and nobody else any: while it is a draft or submitted, in person", () => {
@@ -164,7 +169,7 @@ describe("canEditEntry", () => {
             : w.as === "person"
               ? asker
               : { kind: "agent", tokenId: "t", tier: w.as, conferenceId: "k", owner: asker };
-        const target = idOf(w.whose);
+        const target = idOf(w.whose === "own" ? w.asks : w.whose);
         const theirs = rows.find((r) => r.personId === target);
         const mine = rows.find((r) => r.personId === asker.personId);
         const open = w.status === "draft" || w.status === "submitted";
