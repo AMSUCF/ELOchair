@@ -50,6 +50,7 @@ export const settingsEn = {
   settingsLabel_dates_end: "Last day of the conference",
   settingsLabel_placeholder: "Say on the conference page that it is provisional",
   settingsLabel_rules_presenterCap_max: "Most lead and presenting roles per person",
+  settingsLabel_rules_bio_requested: "Ask for a bio of each person on a proposal",
   settingsLabel_rules_bio_maxWords: "Most words in a bio",
   settingsLabel_rules_reviewReminderDays: "Reminder to reviewers: days before reviews are due",
   settingsReminderDaysHint:

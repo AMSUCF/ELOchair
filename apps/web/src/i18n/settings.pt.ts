@@ -53,6 +53,7 @@ export const settingsPt: Record<keyof typeof settingsEn, string> = {
   settingsLabel_dates_end: "Último dia do congresso",
   settingsLabel_placeholder: "Indicar na página do congresso que é provisória",
   settingsLabel_rules_presenterCap_max: "Máximo de papéis principais e de apresentação por pessoa",
+  settingsLabel_rules_bio_requested: "Pedir uma biografia de cada pessoa de uma proposta",
   settingsLabel_rules_bio_maxWords: "Máximo de palavras de uma biografia",
   settingsLabel_rules_reviewReminderDays:
     "Lembrete a quem revê: dias antes da entrega das revisões",

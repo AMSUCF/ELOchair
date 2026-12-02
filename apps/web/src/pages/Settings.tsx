@@ -117,6 +117,7 @@ const LABELS: Record<SettingId, MessageKey> = {
   "deadlines.notification": "deadline_notification",
   "deadlines.finalMaterials": "deadline_finalMaterials",
   "rules.presenterCap.max": "settingsLabel_rules_presenterCap_max",
+  "rules.bio.requested": "settingsLabel_rules_bio_requested",
   "rules.bio.maxWords": "settingsLabel_rules_bio_maxWords",
   "rules.reviewReminderDays": "settingsLabel_rules_reviewReminderDays",
   "type.name": "settingsLabel_type_name",
