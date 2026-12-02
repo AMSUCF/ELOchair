@@ -178,7 +178,7 @@ export const peopleEs: Record<keyof typeof peopleEn, string> = {
   testStep1:
     "Sé un autor de prueba: pulsa «Ver como» junto a uno y envía una propuesta. Después vuelve a ser tú.",
   testStep2:
-    "Asigna a una persona revisora de prueba y sé esa persona: abre la propuesta desde «Envíos», con «Propuestas de prueba», asigna en su página a una persona revisora de prueba, y después pulsa aquí «Ver como» junto a ella y escribe la revisión.",
+    "Asigna a una persona revisora de prueba y sé esa persona: abre la propuesta desde «Envíos», en «Propuestas de prueba», asigna en su página a una persona revisora de prueba, y después pulsa aquí «Ver como» junto a ella y escribe la revisión.",
   testStep3:
     "Decide, envía y lee lo que se le comunica a quien la escribió: registra una decisión en la página de la propuesta, pulsa más abajo «Enviar las decisiones de prueba» y lee el correo en «Correo para las personas de prueba». Viendo como el autor de prueba, la página de la propuesta también muestra la decisión.",
   testAuthorsTitle: "Autores de prueba",
@@ -210,7 +210,10 @@ export const peopleEs: Record<keyof typeof peopleEn, string> = {
   testLabel: "Prueba",
   testProposalNote:
     "Esta es una propuesta de prueba, hecha por un usuario de prueba. No se cuenta en ningún sitio y solo admite personas revisoras de prueba. Su decisión es de prueba y se envía desde la página «Usuarios de prueba». «Borrar los datos de prueba» en esa página la elimina.",
-  submissionsTestFilter: "Propuestas de prueba",
-  submissionsTestNote:
-    "Se muestran solo las propuestas de prueba. No están en ninguna exportación.",
+  submissionsTestTitle: "Propuestas de prueba",
+  submissionsTestWhat:
+    "Las enviaron los usuarios de prueba de este congreso. No se cuentan en ningún sitio y no están en ninguna exportación. El borrador de un autor de prueba aparece aquí una vez enviado.",
+  submissionsTestReset:
+    "Para eliminarlas: «Borrar los datos de prueba», en la página «Usuarios de prueba»",
+  submissionsTestShowing: "Se muestran las {shown} más recientes de {total}.",
 };

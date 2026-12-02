@@ -265,7 +265,10 @@ export function TestUsersPage() {
       </section>
 
       <section className="phase" aria-labelledby="test-reset">
-        <h2 id="test-reset">{t("testResetTitle")}</h2>
+        {/* "Submissions" leads here from its test proposals ("#test-reset"). */}
+        <h2 id="test-reset" tabIndex={-1}>
+          {t("testResetTitle")}
+        </h2>
         <p>{t("testResetIntro")}</p>
         {asking ? (
           <div className="stack wide">

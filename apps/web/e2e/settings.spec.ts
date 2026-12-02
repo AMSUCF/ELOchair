@@ -671,23 +671,75 @@ test.describe("conference settings", () => {
     await expectAccessibleInBothThemes(chair);
     await expectNoHorizontalScroll(chair);
 
-    // "Submissions" does not list it, unless the chair asks for the test proposals: then
-    // only those, each labelled, and with no export.
+    // "Submissions" shows it without the chair pressing anything: in a group of its own above
+    // the filters and the list, under a heading, with a sentence that says what it is, and
+    // under its label. (Changed on purpose. The test proposals were behind a filter, a
+    // checkbox "Test proposals" that had to be found and ticked, and then took the list's
+    // place, without the exports. The page has no checkbox now.)
     await menu.getByRole("link", { name: "Submissions", exact: true }).click();
-    await expect(chair.getByText(/^Showing 0 of 0/)).toBeVisible();
-    await expect(chair.getByRole("link", { name: TITLE })).toHaveCount(0);
-    await expect(chair.getByRole("link", { name: "Download proposals (CSV)" })).toBeVisible();
-    await chair.getByLabel("Test proposals").check();
-    await chair.getByRole("button", { name: "Apply filters" }).click();
+    await expect(chair.getByRole("heading", { level: 1, name: "Submissions" })).toBeFocused();
+    const testGroup = chair.getByRole("region", { name: "Test proposals" });
     await expect(
-      chair.getByText("Showing test proposals only. They are in no export."),
+      testGroup.getByRole("heading", { level: 2, name: "Test proposals" }),
     ).toBeVisible();
-    await expect(chair.getByText(/^Showing 1 of 1/)).toBeVisible();
-    const card = chair.locator("ul.cards > li");
+    await expect(
+      testGroup.getByText(
+        "These were sent in by this conference's test users. They are counted nowhere and are in no export. A test author's draft appears here once it is sent in.",
+      ),
+    ).toBeVisible();
+    await expect(chair.getByRole("checkbox")).toHaveCount(0);
+    const card = testGroup.getByRole("listitem");
     await expect(card).toHaveCount(1);
+    await expect(card.getByRole("heading", { level: 3, name: TITLE })).toBeVisible();
     await expect(card.locator(".test-badge")).toHaveText("Test");
-    await expect(chair.getByRole("link", { name: /^Download/ })).toHaveCount(0);
+    await expect(card).toContainText("Individual talk · Submitted");
+    await expect(card).toContainText("Test author 1");
+    // Told apart by more than its colours: the heading, the label, and a dashed line around.
+    expect(await testGroup.evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe("dashed");
+    // The list is as it was, of real proposals only, of which this conference has none: its
+    // count, its two exports (which ask for no test proposal), and no card outside the group.
+    const filters = chair.getByRole("form", { name: "Filters" });
+    const showing = chair.getByText(/^Showing \d+ of \d+/);
+    await expect(showing).toHaveText("Showing 0 of 0");
+    await expect(chair.locator("ul.cards > li")).toHaveCount(1);
+    for (const name of ["Download proposals (CSV)", "Download people (CSV)"]) {
+      const file = chair.getByRole("link", { name });
+      await expect(file).toBeVisible();
+      expect(await file.getAttribute("href")).toMatch(/\.csv\?status=submitted$/);
+    }
+    expect(
+      (
+        (await (await chair.request.get(`/api/conferences/${ROOM}/overview`)).json()) as {
+          total: number;
+        }
+      ).total,
+    ).toBe(0);
+    // The group is above the filters, which are not about it: whatever they are set to, it
+    // shows every test proposal that was sent in.
+    expect((await testGroup.boundingBox())?.y ?? 9999).toBeLessThan(
+      (await filters.boundingBox())?.y ?? 0,
+    );
+    await filters.getByLabel("Status").selectOption({ label: "Withdrawn" });
+    await filters.getByRole("button", { name: "Apply filters" }).click();
+    await expect(chair.getByRole("link", { name: "Download proposals (CSV)" })).toHaveAttribute(
+      "href",
+      /\.csv\?status=withdrawn$/,
+    );
+    await expect(showing).toHaveText("Showing 0 of 0");
+    await expect(card).toHaveCount(1);
+    await expect(card).toContainText("Individual talk · Submitted");
+    // The way to where they are removed is a link, big enough for a finger.
+    const toReset = testGroup.getByRole("link", {
+      name: "To remove them: “Reset test data”, on the page “Test users”",
+    });
+    await expectTouchTarget(toReset);
+    await expect(toReset).toHaveAttribute("href", `/en/c/${ROOM}/test-users#test-reset`);
+    await expectTouchTarget(card.getByRole("link", { name: TITLE }));
     await expectAccessibleInBothThemes(chair);
+    for (const width of [360, 390]) {
+      await chair.setViewportSize({ width, height: 844 });
+      await expectNoHorizontalScroll(chair);
+    }
     // Its page, for a chair: labelled, and said to be a test proposal.
     await card.getByRole("link", { name: TITLE }).click();
     await expect(chair).toHaveURL(new RegExp(`${proposal}$`));
@@ -963,8 +1015,18 @@ test.describe("conference settings", () => {
     await expect(chair.locator("main")).not.toContainText("Test reviewer");
     await expect(chair.locator("main")).not.toContainText("@testpeople.invalid");
 
+    // "Submissions" still has the test proposal in its group, now that it is accepted: the
+    // list's filter, which begins at "Submitted", is not about the group. Its link leads to
+    // where test data is removed, and the part of the page it names takes the focus.
+    await chair.goto(`/en/c/${ROOM}/submissions`);
+    await expect(card).toHaveCount(1);
+    await expect(card).toContainText("Individual talk · Accepted");
+    await expect(chair.getByText(/^Showing \d+ of \d+/)).toHaveText("Showing 0 of 0");
+    await toReset.click();
+    await expect(chair).toHaveURL(new RegExp(`/en/c/${ROOM}/test-users#test-reset$`));
+    await expect(chair.getByRole("heading", { level: 2, name: "Reset test data" })).toBeFocused();
+
     // "Reset test data" asks first, in its place, and says what will go.
-    await chair.goto(`/en/c/${ROOM}/test-users`);
     const reset = chair.getByRole("button", { name: "Reset test data" });
     await expectTouchTarget(reset);
     await reset.click();
@@ -1004,6 +1066,109 @@ test.describe("conference settings", () => {
     ).toBe(404);
     await reset.click();
     await expect(chair.getByText("There is no test data to remove.")).toBeFocused();
+    // And "Submissions" has no group of test proposals any more, only its list.
+    await menu.getByRole("link", { name: "Submissions", exact: true }).click();
+    await expect(chair.getByText(/^Showing \d+ of \d+/)).toHaveText("Showing 0 of 0");
+    await expect(testGroup).toHaveCount(0);
+    await expect(chair.getByRole("heading", { name: "Test proposals" })).toHaveCount(0);
+    await expect(chair.locator(".test-badge")).toHaveCount(0);
+    await expect(chair.getByRole("checkbox")).toHaveCount(0);
+    await expectAccessibleInBothThemes(chair);
+  });
+
+  /*
+   * The group of test proposals again, where the flow above cannot take it without writing to
+   * a conference other tests read: in the ELO 2027 look, with more test proposals than it
+   * shows, and for someone the server does not answer as a chair. The answer to the page's
+   * own question (`test=true`) is made up here, in the page, and nothing reaches the server
+   * for it; the list below the group is the server's own.
+   */
+  test("the group of test proposals shows the newest hundred and says how many there are, in the ELO 2027 look too, and takes no real proposal for a test one", async () => {
+    const format = (await stored(chair, CALL)).config.submissionTypes[0];
+    if (!format) throw new Error("the open call has no format");
+    const row = (n: number, test: boolean) => ({
+      view: "chair",
+      id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+      title: `Made-up proposal ${n}`,
+      typeKey: format.key,
+      status: "submitted",
+      ...(test ? { test: true } : {}),
+      issueCodes: [],
+      selfIdWarningCount: 0,
+      contributors: [{ displayName: "Test author 1", invitedName: null, status: "confirmed" }],
+    });
+    const asksForTests = (url: URL) =>
+      url.pathname === `/api/conferences/${CALL}/submissions` &&
+      url.searchParams.get("test") === "true";
+    const testGroup = chair.getByRole("region", { name: "Test proposals" });
+    const card = testGroup.getByRole("listitem");
+    const showing = chair.getByText(/^Showing \d+ of \d+/);
+    /** What the page asked, each time: the cursor it sent, or "" for the first page. */
+    const asked: string[] = [];
+    let answer: (cursor: string) => { items: object[]; nextCursor: string | null } = () => ({
+      items: [],
+      nextCursor: null,
+    });
+    await chair.route(asksForTests, async (route) => {
+      const cursor = new URL(route.request().url()).searchParams.get("cursor") ?? "";
+      asked.push(cursor);
+      const { items, nextCursor } = answer(cursor);
+      await route.fulfill({ json: { items, total: 101, excludedCount: null, nextCursor } });
+    });
+    try {
+      // 101 test proposals, oldest first as the server lists them, in two answers: the page
+      // follows the first to its end, and shows the newest hundred, newest first.
+      answer = (cursor) =>
+        cursor
+          ? { items: Array.from({ length: 41 }, (_, i) => row(61 + i, true)), nextCursor: null }
+          : { items: Array.from({ length: 60 }, (_, i) => row(1 + i, true)), nextCursor: "more" };
+      await chair.goto(`/en/c/${CALL}/submissions`);
+      await expect(showing).toBeVisible();
+      expect(asked).toEqual(["", "more"]);
+      await expect(testGroup.getByText("Showing the newest 100 of 101.")).toBeVisible();
+      await expect(card).toHaveCount(100);
+      await expect(card.first()).toContainText("Made-up proposal 101");
+      await expect(card.last()).toContainText("Made-up proposal 2");
+      await expect(testGroup.locator(".test-badge")).toHaveCount(100);
+      // The list below is the server's, and holds none of them.
+      await expect(chair.locator("ul.cards").last()).not.toContainText("Made-up proposal");
+
+      // One test proposal, in the ELO 2027 look: light and dark, at both phone widths.
+      answer = () => ({ items: [row(1, true)], nextCursor: null });
+      await chair.reload();
+      await expect(card).toHaveCount(1);
+      await expect(testGroup.getByText(/^Showing the newest/)).toHaveCount(0);
+      await expect(chair.locator(".shell")).toHaveAttribute("data-dressed", "elo2027");
+      expect(await testGroup.evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe("dashed");
+      await expectTouchTarget(testGroup.getByRole("link", { name: /^To remove them: / }));
+      await expectAccessibleInBothThemes(chair);
+      for (const width of [360, 390]) {
+        await chair.setViewportSize({ width, height: 844 });
+        await expectNoHorizontalScroll(chair);
+      }
+
+      // An answer that holds a proposal with no test mark is the real list: what the server
+      // gives whoever it does not take for a chair of the conference, whatever they ask. No
+      // group then, and nothing is labelled a test.
+      answer = () => ({ items: [row(1, true), row(2, false)], nextCursor: null });
+      await chair.reload();
+      await expect(showing).toBeVisible();
+      await expect(testGroup).toHaveCount(0);
+      await expect(chair.locator(".test-badge")).toHaveCount(0);
+      await expect(chair.locator("main")).not.toContainText("Made-up proposal");
+
+      // The question could not be answered: the group says so, in place of saying nothing.
+      await chair.unroute(asksForTests);
+      await chair.route(asksForTests, (route) => route.fulfill({ status: 500, json: {} }));
+      await chair.reload();
+      await expect(showing).toBeVisible();
+      await expect(testGroup.getByRole("alert")).toHaveText(
+        "Something went wrong. Please try again.",
+      );
+      await expect(card).toHaveCount(0);
+    } finally {
+      await chair.unroute(asksForTests);
+    }
   });
 
   test("a chair changes a word limit and a deadline, reviews them and saves", async () => {
