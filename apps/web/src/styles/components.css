@@ -525,7 +525,14 @@ summary {
   padding-inline: 14px;
 }
 
+/*
+ * A role's name can be longer than a narrow card is wide (320 pixels, with the text at twice
+ * its size): the control is then as wide as the card and no wider, and the page does not
+ * scroll sideways. A button's words wrap; a select shows as much of its choice as fits.
+ */
 .entry-actions select {
+  min-width: 0;
+  max-width: 100%;
   padding-inline: 8px;
 }
 

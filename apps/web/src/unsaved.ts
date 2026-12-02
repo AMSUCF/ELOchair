@@ -367,6 +367,104 @@ export function openUnsaved(
 
 export type OpenUnsaved = ReturnType<typeof openUnsaved>;
 
+/**
+ * A form's kept text for as long as the form is on the page: whose the form is, the buffer
+ * their text is kept in (openUnsaved), and the writing of what is unsaved a moment after it
+ * was typed. The page wraps one in useUnsaved, and tells it whose the form is whenever that
+ * may have changed (`follow`).
+ *
+ * Whose a form is can change while it is on the page, with no page load in between. A person's
+ * card on a proposal becomes theirs to change when they confirm, there and then, and stops
+ * being anyone's when the proposal is withdrawn (spec 05, §1.4):
+ * - **From the moment it is someone's**, what they type is kept, under their id and the scope,
+ *   in a buffer that is opened then.
+ * - **From the moment it is nobody's, or someone else's, or another record's**, nothing more
+ *   is written for whoever it was: what was still waiting to be written is dropped, and their
+ *   buffer has ended. What it holds already stays where it is: whether that goes too is the
+ *   form's to say (a card whose right has ended removes it: clearUnsaved).
+ * - **While it is nobody's**, nothing is kept and nothing waits to be.
+ * - Told again that it is the same person's and the same record's, it goes on as it was: a
+ *   buffer that a sign-out ended stays ended.
+ *
+ * `signOutsOf` counts a person's sign-outs in this tab (useUnsaved): one since their buffer
+ * was opened ends it, also where the store could not be written to.
+ */
+export function keepUnsaved(options: {
+  store: () => Store | null;
+  delayMs: number;
+  signOutsOf: (personId: string) => number;
+}) {
+  let open: { personId: string; scope: string; buffer: OpenUnsaved; signOuts: number } | null =
+    null;
+  let pending: { version: number | null; values: UnsavedValues; bases?: UnsavedValues } | null =
+    null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Nothing more is written for whoever the form is for: not what waits, and nothing after. */
+  const end = () => {
+    open?.buffer.end();
+    pending = null;
+    clearTimeout(timer);
+  };
+  /** Writes what waits, now. */
+  const flush = () => {
+    clearTimeout(timer);
+    const next = pending;
+    pending = null;
+    if (!next || !open) return;
+    if (open.signOuts !== options.signOutsOf(open.personId)) end();
+    // The person's token in the store is read again in here, immediately before the write and
+    // after it.
+    else if (!open.buffer.write(next.version, next.values, next.bases)) end();
+  };
+  return {
+    /**
+     * Whose the form is now (null: nobody's), and which record's. Answers what an earlier
+     * visit left unsaved there, or null.
+     */
+    follow(personId: string | null, scope: string): Unsaved | null {
+      const asBefore = open ? open.personId === personId && open.scope === scope : !personId;
+      if (!asBefore) {
+        end();
+        open = personId
+          ? {
+              personId,
+              scope,
+              buffer: openUnsaved(options.store(), personId, scope),
+              signOuts: options.signOutsOf(personId),
+            }
+          : null;
+      }
+      return open?.buffer.found ?? null;
+    },
+    /**
+     * The changes as they are now (none removes the buffer), with the saved values they were
+     * made on where the record has no versions. Written once the typing pauses.
+     */
+    keep(values: UnsavedValues, version: number | null, bases?: UnsavedValues): void {
+      if (!open) return;
+      pending = { version, values, ...(bases ? { bases } : {}) };
+      clearTimeout(timer);
+      if (Object.keys(values).length === 0) flush();
+      else timer = setTimeout(flush, options.delayMs);
+    },
+    flush,
+    /** The record can no longer be edited: nothing more is written, and what was kept goes. */
+    drop(): void {
+      end();
+      if (open) clearUnsaved(options.store(), open.personId, open.scope);
+    },
+    /**
+     * Another tab changed the store under `key` (null: it emptied the store). If that ended
+     * this form's buffer (a sign-out of its person, or an emptied store), what waits here to
+     * be written is dropped at once.
+     */
+    changedElsewhere(key: string | null): void {
+      if (open?.buffer.changedElsewhere(key)) end();
+    },
+  };
+}
+
 /** What became of the changes in a buffer, set against what is saved now. */
 export type SortedUnsaved = {
   /** Made on the value that is still the saved one: these go back into the form. */

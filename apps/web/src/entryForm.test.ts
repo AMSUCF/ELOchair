@@ -668,8 +668,22 @@ describe("the first lines of a bio, for a card", () => {
     const fits = `${exact.slice(0, -4)} más ${"y más ".repeat(40)}`;
     expect(fits.charAt(BIO_PREVIEW.characters)).toBe(" ");
     expect(bioPreview(fits)).toBe(`${fits.slice(0, BIO_PREVIEW.characters)}…`);
-    // One long word with no place to cut is cut at the limit.
+  });
+
+  it("a word longer than the preview is cut at the limit, on purpose: it has to be cut somewhere, and “Show all” gives the rest", () => {
+    // Such a word wraps (overflow-wrap: anywhere, on the page and again on a person's card;
+    // the browser test of the cards holds it to that), so what is shown never widens the page.
+    const word = "pneumonoultramicroscopicsilicovolcanoconiosis";
+    expect(bioPreview(word.repeat(4))).toBe(`${word.repeat(4).slice(0, BIO_PREVIEW.characters)}…`);
     expect(bioPreview("a".repeat(400))).toBe(`${"a".repeat(BIO_PREVIEW.characters)}…`);
+    // A long word after shorter ones: the preview ends before it where that leaves enough,
+    // and inside it where it would leave next to nothing.
+    const after = `${"palabra ".repeat(8)}${word.repeat(4)}`;
+    expect(bioPreview(after)).toBe(`${"palabra ".repeat(8).trimEnd()}…`);
+    const early = `Una ${word.repeat(4)}`;
+    expect(bioPreview(early)).toBe(`${early.slice(0, BIO_PREVIEW.characters)}…`);
+    // The same word in a bio that fits is whole, like any other.
+    expect(bioPreview(word)).toBeNull();
   });
 
   it("a bio of many lines shows its first three", () => {

@@ -479,6 +479,22 @@ async function expectFitsBothWidths(page: Page) {
 }
 
 /**
+ * Nothing scrolls sideways at 320 pixels with the text at twice its size: what does not fit
+ * wraps, or is as wide as the page and no wider.
+ */
+async function expectFitsLargeText(page: Page) {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = "200%";
+  });
+  await expectNoHorizontalScroll(page);
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = "";
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+}
+
+/**
  * The start form for a chosen format (spec 05, §1.1 and §1.2): the roles are the format's own,
  * under its own names and in its order, with the first chosen; and a format for more than one
  * person says how many it takes, and that the others are added on the next page.
@@ -1538,6 +1554,11 @@ test("withdrawn work: a pending invitee can only decline by link, and a co-autho
     .getByLabel("Bio (optional)")
     .fill("TYPED before the proposal was withdrawn.");
   await expect.poll(() => keptEntries(page)).toHaveLength(1);
+  // More is typed, and is still waiting to be written when the proposal is withdrawn.
+  await page
+    .getByRole("form", { name: "Name, affiliation, bio and link: Pat Pending" })
+    .getByLabel("Bio (optional)")
+    .fill("TYPED before the proposal was withdrawn, and more.");
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Withdraw", exact: true }).click();
   await expect(page.locator(".badge.status-withdrawn")).toHaveText("Withdrawn");
@@ -1545,6 +1566,9 @@ test("withdrawn work: a pending invitee can only decline by link, and a co-autho
   await expect(page.locator(".entry-form")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Edit name, bio and link/ })).toHaveCount(0);
   await expect.poll(() => keptEntries(page)).toEqual([]);
+  // Longer than a write waits (400 ms): none comes after the right to change the card ended.
+  await page.waitForTimeout(700);
+  expect(await keptEntries(page)).toEqual([]);
   expect(await wholeStore(page)).not.toContain("TYPED before");
 
   // The pending invitee is told without the title; their link now offers only Decline.
@@ -1950,6 +1974,9 @@ test("the owner keeps each person's name, bio and link on the proposal, and a co
   await expect(page.getByRole("main")).not.toContainText("Typed Bio Person");
   await expectAccessibleInBothThemes(page);
   await expectFitsBothWidths(page);
+  // Nor at 320 pixels with the text at twice its size, in any of the three languages: a
+  // role's name that is wider than the card does not push the page sideways.
+  await expectFitsLargeText(page);
 
   // In Spanish and in Portuguese nothing of it is left in English.
   await page.goto(path.replace("/en/", "/es/"));
@@ -1961,6 +1988,7 @@ test("the owner keeps each person's name, bio and link on the proposal, and a co
   ).toBeVisible();
   await expect(personas.getByText("300 palabras, de 300 como máximo")).toBeVisible();
   await expect(personas.getByText(/^Guardado por última vez por Leo Longbio el /)).toBeVisible();
+  await expectFitsLargeText(page);
   await personas
     .getByRole("button", { name: "Editar nombre, biografía y enlace: Leo Longbio" })
     .click();
@@ -1990,6 +2018,7 @@ test("the owner keeps each person's name, bio and link on the proposal, and a co
   ).toBeVisible();
   await expect(pessoas.getByText("300 palavras, de 300 no máximo")).toBeVisible();
   await expect(pessoas.getByText(/^Guardado pela última vez por Leo Longbio em /)).toBeVisible();
+  await expectFitsLargeText(page);
   await pessoas
     .getByRole("button", { name: "Editar nome, biografia e ligação: Leo Longbio" })
     .click();
@@ -2043,13 +2072,6 @@ test("text typed into a person's card never replaces a newer save unasked, and g
   await invite(page, "e2e-bio-co@example.org", 2, { name: "Leo As Typed" });
   await invite(page, "e2e-bio-gone@example.org", 3, { name: "Gone Soon" });
   await invite(page, "e2e-bio-no@example.org", 4, { name: "Declines Later" });
-  // Leo confirms in the app. The proposal goes on naming him as its owner typed.
-  await co.goto(path);
-  await acceptAgreements(co);
-  await co.getByRole("button", { name: "Confirm my participation" }).click();
-  await expect(co.getByText("You are confirmed. The owner has been told.")).toBeVisible();
-  await page.reload();
-
   const people = page.getByRole("region", { name: "People" });
   const card = (name: string) =>
     people.locator(".people > li").filter({ has: page.locator("strong", { hasText: name }) });
@@ -2060,6 +2082,59 @@ test("text typed into a person's card never replaces a newer save unasked, and g
   const saved = (who: string) => `Saved what the program will print about ${who}.`;
   const NEWER =
     "These details were saved again after you typed what is in the form below. What you typed has replaced nothing. Choose one:";
+
+  // Leo confirms in the app. The proposal goes on naming him as its owner typed.
+  await co.goto(path);
+  await acceptAgreements(co);
+  await co.getByRole("button", { name: "Confirm my participation" }).click();
+  await expect(co.getByText("You are confirmed. The owner has been told.")).toBeVisible();
+  // His card became his to change there and then, with no page load in between. What he types
+  // into it at once is kept like any other text: it is in the browser a moment later, and a
+  // page load brings it back, typed on the entry as it was saved.
+  await co.getByRole("button", { name: "Edit name, bio and link: Leo As Typed" }).click();
+  const coBio = form(co, "Leo As Typed").getByLabel("Bio (optional)");
+  await coBio.fill("LEO typed right after confirming.");
+  await expect.poll(() => keptEntries(co)).toHaveLength(1);
+  const [atOnce] = await keptEntries(co);
+  expect(atOnce?.values).toEqual({ bio: "LEO typed right after confirming." });
+  await co.reload();
+  await expect(coBio).toHaveValue("LEO typed right after confirming.");
+  await expect(
+    co.getByText(
+      "What you typed here and did not save was restored from this device. Review it, then save.",
+    ),
+  ).toBeVisible();
+  await expect(co.locator(".entry-newer")).toHaveCount(0);
+  expect(await keptEntries(co)).toEqual([atOnce]);
+  // The rule for a newer save holds for it as for any kept text. The owner saves a bio for
+  // him meanwhile: one unbroken word, longer than a card shows of a bio.
+  const WORD = "pneumonoultramicroscopicsilicovolcanoconiosis".repeat(4);
+  await page.reload();
+  await expect(card("Leo As Typed").locator(".badge")).toHaveText("Confirmed");
+  await edit("Leo As Typed").click();
+  await form(page, "Leo As Typed").getByLabel("Bio (optional)").fill(WORD);
+  await form(page, "Leo As Typed").getByRole("button", { name: "Save" }).click();
+  await expect(people.getByText(saved("Leo As Typed"))).toBeVisible();
+  await co.reload();
+  const coAsks = co.locator(".entry-newer");
+  await expect(coAsks).toContainText(NEWER);
+  await expect(coBio).toHaveValue("LEO typed right after confirming.");
+  expect(await keptEntries(co)).toEqual([atOnce]);
+  // A word that long is cut where the card's first lines end, since it has to be cut
+  // somewhere, and it wraps: it widens neither the notice nor the card.
+  await expect(coAsks.locator(".entry-bio")).toHaveText(`${WORD.slice(0, 100)}…`);
+  await expectFitsBothWidths(co);
+  await coAsks.getByRole("button", { name: "Use what is saved" }).click();
+  await expect.poll(() => keptEntries(co)).toEqual([]);
+  await expect(co.locator(".people .entry-bio").last()).toHaveText(`${WORD.slice(0, 100)}…`);
+  await expectFitsBothWidths(co);
+  await expectFitsLargeText(co);
+  await co.getByRole("button", { name: "Show all: Leo As Typed" }).click();
+  await expect(co.locator(".people .entry-bio").last()).toHaveText(WORD);
+  await expectFitsBothWidths(co);
+  await expectFitsBothWidths(page);
+  await page.reload();
+
   /** Every save of an entry that leaves the owner's page, and what it was answered. */
   const answers: number[] = [];
   page.on("response", (r) => {

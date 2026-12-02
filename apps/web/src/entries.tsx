@@ -371,7 +371,10 @@ export function PersonEntry({
 
   // The right to change this card ended while the card was on the page (the proposal was
   // withdrawn or decided, the call closed): the form goes, with what it held, and what was
-  // kept of it in the browser is ended here, where a write may still be waiting.
+  // kept of it in the browser is removed. Nothing is written after: the hook above has been
+  // told the card is nobody's (its effect runs before this one), which drops what was waiting.
+  // When the right comes back (or comes for the first time: someone confirms in the app),
+  // the hook opens a buffer then, and what is typed from that moment is kept.
   const could = useRef(canEdit);
   useEffect(() => {
     if (canEdit) {
