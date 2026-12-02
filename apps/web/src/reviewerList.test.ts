@@ -949,7 +949,8 @@ describe("whatever is pasted", () => {
       fc.property(pasted, fc.constantFrom(...LANGS), (text, lang) => {
         const got: ReadList = readList(text);
         if (!got.ok) {
-          expect(got.problem).toBe("empty");
+          // (A row of many cells, each an address beside a name, is wider than a list may be.)
+          expect(["empty", "too_wide"]).toContain(got.problem);
           return;
         }
         const roles = recognizeColumns(got.grid, lang);
@@ -1011,6 +1012,32 @@ describe("a long list", () => {
     expect(took).toBeLessThan(1000);
   });
 
+  it("of anything at all is read in the time its length takes: nothing pasted by mistake holds the page", () => {
+    const pasted: [string, string][] = [
+      ["one word with no end", "a".repeat(300_000)],
+      ["one line of words", "word ".repeat(60_000)],
+      ["one line of names and commas", "Ana Perez, ".repeat(30_000)],
+      ["at signs and nothing else", "@".repeat(200_000)],
+      ["angle brackets that open and never close", "<a ".repeat(100_000)],
+      ["quotes that open and never close", '"a,'.repeat(100_000)],
+      ["brackets and no address", "(((".repeat(100_000)],
+      ["one address after a very long name", `${"x".repeat(200_000)} <ana@example.org>`],
+      ["a line of addresses with nothing between them", "a@example.org".repeat(20_000)],
+      ["thousands of people on one line", "Ana <ana@example.org>, ".repeat(15_000)],
+      ["thousands of lines of one address", "ana@example.org\n".repeat(20_000)],
+      ["tabs and nothing else", "\t".repeat(300_000)],
+    ];
+    for (const [what, text] of pasted) {
+      const started = performance.now();
+      const got = readList(text);
+      if (got.ok) {
+        const roles = recognizeColumns(got.grid, "en");
+        checkRows(listRows(got.grid, roles, "en"), { reviewers: new Set(), invited: new Set() });
+      }
+      expect(performance.now() - started, what).toBeLessThan(2000);
+    }
+  });
+
   it("of more rows than a list may have is not read, and says how many it has", () => {
     expect(readList(list(ROLE_INVITATIONS.listRows + 1))).toEqual({
       ok: false,
@@ -1018,6 +1045,13 @@ describe("a long list", () => {
       rows: 501,
     });
     expect(readList("x".repeat(400_001))).toMatchObject({ ok: false, problem: "too_many" });
+    // Nor is a row of hundreds of cells: that is no list of people.
+    expect(readList(Array.from({ length: 41 }, (_, i) => `cell ${i}`).join("\t"))).toEqual({
+      ok: false,
+      problem: "too_wide",
+      columns: 41,
+    });
+    expect(readList(Array.from({ length: 40 }, (_, i) => `cell ${i}`).join("\t")).ok).toBe(true);
     expect(readList("")).toEqual({ ok: false, problem: "empty" });
     expect(readList(" \n\t\n")).toEqual({ ok: false, problem: "empty" });
     expect(readList(",,,\n;;")).toEqual({ ok: false, problem: "empty" });

@@ -3186,6 +3186,10 @@ test.describe("conference settings", () => {
     // A row is corrected in place: the focus goes into its form, and back to its button.
     const edit = kim.getByRole("button", { name: `Edit the row for ${mail("kim")}` });
     await expectTouchTarget(edit);
+    // What is wrong with a row is said with the button that puts it right.
+    await expect(edit).toHaveAccessibleDescription(
+      "Country not understood: “Atlantis”. It is left out unless you correct it. Not understood as a language, and left out: “Klingon”.",
+    );
     await edit.click();
     await expect(usable.getByLabel("Email address")).toBeFocused();
     await expect(usable.getByLabel("Email address")).toHaveValue(mail("kim"));
@@ -3213,11 +3217,12 @@ test.describe("conference settings", () => {
       `The row for ${mail("leaves")} was removed from the list. Rows read: 7. People who can be invited: 4. Rows that cannot be used: 3.`,
     );
     // A row that could not be used is corrected, and can be.
-    await unusable
+    const noAddress = unusable
       .getByRole("listitem")
       .filter({ hasText: "No Address" })
-      .getByRole("button", { name: /^Edit the row for/ })
-      .click();
+      .getByRole("button", { name: /^Edit the row for/ });
+    await expect(noAddress).toHaveAccessibleDescription("Line 6. This row has no email address.");
+    await noAddress.click();
     await unusable.getByLabel("Email address").fill(mail("found"));
     await unusable.getByRole("button", { name: "Done" }).click();
     await expect(summary).toHaveText(
@@ -3422,6 +3427,60 @@ test.describe("conference settings", () => {
     await inviting.getByRole("button", { name: "Start again from the text" }).click();
     await expect(box).toBeFocused();
     await expect(box).toHaveValue(/^Person 0\t/);
+
+    // What the server may answer about a row that the page took for a good one, and no answer
+    // at all. These two answers are made up here, so that nothing is sent for them.
+    await box.fill(
+      [mail("answered-1"), mail("answered-2"), mail("answered-3"), mail("answered-4")].join("\n"),
+    );
+    await read.click();
+    const sendFour = inviting.getByRole("button", { name: "Send 4 invitations" });
+    await chair.route(`**${listUrl}`, (route) => route.fulfill({ status: 500, json: {} }));
+    await sendFour.click();
+    await inviting.getByRole("button", { name: "Yes, send 4" }).click();
+    // No answer the page can read: it says so, where the focus goes, and the list stays.
+    const unconfirmed = inviting.getByText(
+      "The server did not confirm this. The list of invitations below shows what was sent, if anything was. Rows that were sent now say that an invitation is waiting.",
+    );
+    await expect(unconfirmed).toBeFocused();
+    await expect(inviting.getByRole("heading", { name: /now\?$/ })).toHaveCount(0);
+    await expect(usable.getByRole("listitem")).toHaveCount(4);
+    await expectAccessibleInBothThemes(chair);
+    await chair.unroute(`**${listUrl}`);
+    await chair.route(`**${listUrl}`, (route) =>
+      route.fulfill({
+        json: {
+          view: "invited_list",
+          results: [
+            { outcome: "already_has_role" },
+            { outcome: "already_invited" },
+            { outcome: "refused", reason: "cannot_be_invited" },
+            { outcome: "over_limit" },
+          ],
+          sent: 0,
+          invitationsLeft: 9,
+        },
+      }),
+    );
+    await sendFour.click();
+    await inviting.getByRole("button", { name: "Yes, send 4" }).click();
+    await expect(inviting.getByText("Invitations sent: 0.")).toBeFocused();
+    const answers = inviting.locator(".plain-list");
+    await expect(
+      inviting.getByText("Already a reviewer here, and not invited again:"),
+    ).toBeVisible();
+    await expect(answers.nth(0)).toHaveText(mail("answered-1"));
+    await expect(inviting.getByText("Already invited, and not written to again:")).toBeVisible();
+    await expect(answers.nth(1)).toHaveText(mail("answered-2"));
+    await expect(inviting.getByText("Not taken by the server, and not sent:")).toBeVisible();
+    await expect(answers.nth(2)).toHaveText(
+      `${mail("answered-3")}: nobody can be invited at this address`,
+    );
+    await expect(inviting.getByLabel("Rows to paste again")).toHaveValue(
+      `Email,Name,Affiliation,Country,Languages\n${mail("answered-4")},,,,`,
+    );
+    await expectAccessibleInBothThemes(chair);
+    await chair.unroute(`**${listUrl}`);
 
     // Over the day's limit. The page is told that two invitations are left (the answer about
     // the People page is changed on its way); the server is the real one, and is sent two rows.

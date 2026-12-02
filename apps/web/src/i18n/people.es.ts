@@ -53,6 +53,8 @@ export const peopleEs: Record<keyof typeof peopleEn, string> = {
   peopleListEmpty: "Pega o escribe primero una lista.",
   peopleListTooMany:
     "Esta lista tiene {rows} filas. Una lista puede tener {max} como máximo: pégala por partes.",
+  peopleListTooWide:
+    "Esta lista tiene {columns} columnas. Una lista puede tener {max} como máximo: pega solo las columnas que hablan de las personas.",
   peopleListUnderstoodTitle: "Lo que se entendió",
   peopleListSummary:
     "Filas leídas: {rows}. Personas que se pueden invitar: {usable}. Filas que no se pueden usar: {unusable}.",
@@ -148,6 +150,9 @@ export const peopleEs: Record<keyof typeof peopleEn, string> = {
   peopleListResult_already_has_role: "Ya revisa aquí, y no se le invitó de nuevo:",
   peopleListResult_already_invited: "Ya tenía una invitación, y no se le escribió de nuevo:",
   peopleListResult_refused: "El servidor no lo aceptó, y no se envió:",
+  peopleListRefused_invalid: "el servidor no acepta esta fila tal como se envió",
+  peopleListRefused_cannot_be_invited: "no se puede invitar a nadie en esta dirección",
+  peopleListRefused_twice: "la dirección estaba dos veces en la lista",
   peopleListBackTitle: "Sin enviar por el límite de hoy: {n}",
   peopleListBackHint:
     "No se enviaron y no se guardan en ninguna parte. Copia este texto, y pégalo aquí de nuevo mañana.",

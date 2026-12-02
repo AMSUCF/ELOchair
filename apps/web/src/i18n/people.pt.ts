@@ -52,6 +52,8 @@ export const peoplePt: Record<keyof typeof peopleEn, string> = {
   peopleListEmpty: "Cole ou escreva primeiro uma lista.",
   peopleListTooMany:
     "Esta lista tem {rows} linhas. Uma lista pode ter no máximo {max}: cole-a por partes.",
+  peopleListTooWide:
+    "Esta lista tem {columns} colunas. Uma lista pode ter no máximo {max}: cole apenas as colunas que dizem respeito às pessoas.",
   peopleListUnderstoodTitle: "O que foi entendido",
   peopleListSummary:
     "Linhas lidas: {rows}. Pessoas que podem ser convidadas: {usable}. Linhas que não podem ser usadas: {unusable}.",
@@ -145,6 +147,9 @@ export const peoplePt: Record<keyof typeof peopleEn, string> = {
   peopleListResult_already_has_role: "Já revê aqui, e não foi convidado de novo:",
   peopleListResult_already_invited: "Já tinha um convite, e não lhe foi escrito de novo:",
   peopleListResult_refused: "O servidor não aceitou, e não foi enviado:",
+  peopleListRefused_invalid: "o servidor não aceita esta linha tal como foi enviada",
+  peopleListRefused_cannot_be_invited: "ninguém pode ser convidado neste endereço",
+  peopleListRefused_twice: "o endereço estava duas vezes na lista",
   peopleListBackTitle: "Não enviados por causa do limite de hoje: {n}",
   peopleListBackHint:
     "Não foram enviados e não ficam guardados em lado nenhum. Copie este texto, e cole-o aqui de novo amanhã.",

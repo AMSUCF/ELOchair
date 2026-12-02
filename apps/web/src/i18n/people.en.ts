@@ -52,6 +52,8 @@ export const peopleEn = {
   peopleListClose: "Close",
   peopleListEmpty: "Paste or type a list first.",
   peopleListTooMany: "This list has {rows} rows. A list can have at most {max}: paste it in parts.",
+  peopleListTooWide:
+    "This list has {columns} columns. A list can have at most {max}: paste only the columns that are about the people.",
   peopleListUnderstoodTitle: "What was understood",
   peopleListSummary:
     "Rows read: {rows}. People who can be invited: {usable}. Rows that cannot be used: {unusable}.",
@@ -143,6 +145,9 @@ export const peopleEn = {
   peopleListResult_already_has_role: "Already a reviewer here, and not invited again:",
   peopleListResult_already_invited: "Already invited, and not written to again:",
   peopleListResult_refused: "Not taken by the server, and not sent:",
+  peopleListRefused_invalid: "the server does not take this row as it was sent",
+  peopleListRefused_cannot_be_invited: "nobody can be invited at this address",
+  peopleListRefused_twice: "the address was in the list twice",
   peopleListBackTitle: "Not sent because of today's limit: {n}",
   peopleListBackHint:
     "These were not sent and are not kept anywhere. Copy this text, and paste it here again tomorrow.",

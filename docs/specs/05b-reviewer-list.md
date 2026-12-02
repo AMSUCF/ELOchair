@@ -52,7 +52,8 @@ Reading is done by pure functions (`apps/web/src/reviewerList.ts`), which no req
 - **A name** written "Family, Given" is turned round; "Smith, John, PhD" is "John Smith, PhD"; "Ana Pérez, PhD" stays as it is. In a list between commas, `Pérez, Ana <ana@example.org>` is one name, unless what stands before the comma is an institution, a country or a language. A name is kept as it was written, in any script.
 - **Countries and languages are matched against the lists the app already has** (`apps/web/src/names.ts`): their names in English, Spanish and Portuguese, without regard to capitals or accents, and their codes. A few other names people write are known too, each of which is one country or one language and no other ("USA", "UK", "EE. UU.", "the Netherlands", "Castellano", "Mandarin"). **What cannot be matched is shown as not understood, and is never guessed**: "Korea" is two countries, and is given back as typed. At most ten languages are kept for a person, as on a profile.
 - **What is pasted is text and nothing else.** A tag or a formula in a cell is shown as the characters it is, and sent as such if the chair leaves it in a name.
-- **The limits of a list:** 500 rows, and 400,000 characters. A longer one is not read; the page says how many rows it has and asks for it in parts.
+- **The limits of a list:** 500 rows, 40 columns, and 400,000 characters. A longer or a wider one is not read; the page says how many rows or columns it has, and asks for it in parts, or for the columns about the people only.
+- **Whatever is pasted is read in the time its length takes.** A text that is no list at all (an essay, a file of something else) is found to be none without holding the page.
 
 ### 1.3 What is sent
 
@@ -82,7 +83,7 @@ Reading is done by pure functions (`apps/web/src/reviewerList.ts`), which no req
 - **A second press, or the same request made again, sends nothing.** The transaction holds the sender's lock on the day's invitations, so a second request by the same chair waits until the first has committed. It holds the lock of every address in the list and reads under them who is invited, so the second request finds each invitation the first one sent and answers `already_invited` for it. Another chair's request for one of the same addresses waits, and finds the same.
 - **The locks are the ones a single invitation takes, in the one order** (spec 02, §1.9; `services/roles.ts`): the conference's roles lock, shared, with the chair read again under it; the conference's row, shared; the sender's lock; then the addresses' locks. A list takes the locks of many addresses, always in the order of the addresses themselves, so that two lists that share addresses never wait for each other.
 - **On the page**, "Yes, send" does nothing while a request is on its way. If no answer comes, the page reads the People page's lists again: whatever was sent after all is then set apart in the list as "an invitation is already waiting", so that it cannot be confirmed twice.
-- **The emails leave in turn.** A list puts up to 200 emails in the outbox at once, and the outbox delivers fifty at a pass, a pass every half minute: the last of them leaves about two minutes after the first. The result says so.
+- **The emails leave in turn.** A list puts up to 200 emails in the outbox at once, and the outbox delivers fifty at a pass, a pass every half minute (and one more whenever a request queues mail): the last of them leaves about two minutes after the first. The result says so. The outbox is one queue, oldest first, for every kind of email: a sign-in email asked for in those two minutes waits its turn behind the invitations. That is how the outbox has always worked, and sending the decisions does the same; this step leaves it as it is (see "What is not built").
 
 ### 1.6 What the chairs typed about someone (open question 11)
 
@@ -132,6 +133,7 @@ Each is the owner's to change.
 ## 4. What is not built
 
 - No file is uploaded: a list is pasted or typed.
+- The outbox gives no kind of email a turn before another: after a long list, a sign-in email can be up to about two minutes late (§1.5). Putting sign-in emails first in a delivery pass (`deliverPass` in `apps/server/src/mail.ts`) would end that, for the decisions' emails too; it changes how every email is sent, so it is left for a change of its own.
 - Nothing chooses, orders or filters reviewers by language or by country.
 - A list cannot be saved and come back to: closing the form, or leaving the page, drops it.
 - Shapes the page does not untangle, and shows for the chair to correct instead: an affiliation before the name in a list without headings; a name with a digit in it; two people on one line of a list that is not only addresses.

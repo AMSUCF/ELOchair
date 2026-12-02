@@ -35,14 +35,22 @@ const ADDRESS =
   /^(?:[A-Za-z0-9_'+-]+\.)*[A-Za-z0-9_'+-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$/;
 export const isAddress = (text: string): boolean => text.length <= 254 && ADDRESS.test(text);
 
-/** Whatever reads as an address to a person: something, an at sign, something. */
-const ADDRESS_LIKE = /[^\s<>()[\]{},;:"]+@[^\s<>()[\]{},;:"]+/g;
+/** What an address never holds, and so what stands around one: spaces, brackets, quotes, commas. */
+const AROUND_AN_ADDRESS = /[\s<>()[\]{},;:"]+/;
 
-/** The addresses written in a piece of text, each once, as they are written (without a final dot). */
+/**
+ * The addresses written in a piece of text, each once, as they are written (without a final
+ * dot): whatever reads as an address to a person, which is something, an at sign, something.
+ * The text is cut at what no address holds and each piece is looked at once, so that a long
+ * piece of anything else costs no more than its length.
+ */
 export function addressesIn(text: string): string[] {
   const found = new Map<string, string>();
-  for (const match of text.matchAll(ADDRESS_LIKE)) {
-    const address = match[0].replace(/\.+$/, "");
+  if (!text.includes("@")) return [];
+  for (const piece of text.split(AROUND_AN_ADDRESS)) {
+    const address = piece.replace(/\.+$/, "");
+    const at = address.indexOf("@");
+    if (at <= 0 || at === address.length - 1) continue;
     if (!found.has(address.toLowerCase())) found.set(address.toLowerCase(), address);
   }
   return [...found.values()];
@@ -383,10 +391,14 @@ function beside(cell: string): [string, string, string] | null {
  * the text is anything else.
  */
 function addressLines(text: string): RawRow[] | null {
+  // A name before an address is short: the pattern looks no further back than that, so that a
+  // long text that is no list of addresses is known for one at its first line.
   const unit =
-    /[\s,;]*(?:("[^"\n]*"|[^<>@,;\n"]*(?:,[^<>@,;\n"]*)?)\s*<\s*(?:mailto:)?([^<>\s@]+@[^<>\s@]+)\s*>|(?:mailto:)?([^<>\s@,;:"]+@[^<>\s@,;:"]+))[\s,;]*/iy;
+    /[\s,;]*(?:("[^"\n]{0,120}"|[^<>@,;\n"]{0,120}(?:,[^<>@,;\n"]{0,120})?)\s{0,8}<\s{0,8}(?:mailto:)?([^<>\s@]{1,254}@[^<>\s@]{1,254})\s{0,8}>|(?:mailto:)?([^<>\s@,;:"]{1,254}@[^<>\s@,;:"]{1,254}))[\s,;]*/iy;
   const rows: RawRow[] = [];
   let at = 0;
+  /** The line the next person begins on, counted as the text is gone through. */
+  let line = 1;
   while (at < text.length) {
     unit.lastIndex = at;
     const match = unit.exec(text);
@@ -398,8 +410,13 @@ function addressLines(text: string): RawRow[] | null {
     if (after === undefined ? name && !NAME_WORDS.test(name) : !familyFirst(before ?? "", after)) {
       return null;
     }
-    const line = 1 + (text.slice(0, match.index + match[0].search(/\S/)).match(/\n/g) ?? []).length;
-    rows.push({ line, cells: [name, address.replace(/\.+$/, "")] });
+    const begins = match[0].search(/\S/);
+    const lines = (part: string) => (part.match(/\n/g) ?? []).length;
+    rows.push({
+      line: line + lines(match[0].slice(0, begins)),
+      cells: [name, address.replace(/\.+$/, "")],
+    });
+    line += lines(match[0]);
     at = match.index + match[0].length;
   }
   return rows.length > 0 ? rows : null;
@@ -559,12 +576,18 @@ export type Grid = {
 
 export type ReadList =
   | { ok: true; grid: Grid }
-  /** Nothing to read, or more rows than a list may have (`rows` says how many). */
+  /** Nothing to read; more rows than a list may have; or more columns (each says how many). */
   | { ok: false; problem: "empty" }
-  | { ok: false; problem: "too_many"; rows: number };
+  | { ok: false; problem: "too_many"; rows: number }
+  | { ok: false; problem: "too_wide"; columns: number };
 
 /** The most characters a pasted list may have: far more than 500 rows of people need. */
 const MOST_CHARACTERS = 400_000;
+/**
+ * The most columns a list may have. What is known of a person is five things; a row with
+ * hundreds of cells is something else that was pasted by mistake, and is not laid out.
+ */
+export const MOST_COLUMNS = 40;
 
 /**
  * The pasted text as a grid.
@@ -650,7 +673,8 @@ export function readList(text: string): ReadList {
   // A column in which a cell holds an address beside other words ("Ana Pérez
   // <ana@example.org>", "ana@example.org (Ana Pérez)") becomes three columns, for every row:
   // what stands before the address, the address, and what stands after it.
-  let width = Math.max(headings?.length ?? 0, ...rows.map((r) => r.cells.length));
+  let width = rows.reduce((most, r) => Math.max(most, r.cells.length), headings?.length ?? 0);
+  if (width > MOST_COLUMNS) return { ok: false, problem: "too_wide", columns: width };
   for (let col = width - 1; col >= 0; col--) {
     if (!rows.some((r) => beside(r.cells[col] ?? "") !== null)) continue;
     const split = (cell: string): [string, string, string] =>

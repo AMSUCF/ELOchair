@@ -97,6 +97,11 @@
   margin-top: 8px;
 }
 
+/* The question before a list is sent: its lines as close as the rest of the form's. */
+.paste-list .confirm > * {
+  margin: 0;
+}
+
 /* A pasted row is as wide as it is: the box scrolls, the page does not. */
 .paste-list textarea {
   font-family: var(--font-mono);

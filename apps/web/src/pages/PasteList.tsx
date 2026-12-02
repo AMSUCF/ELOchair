@@ -13,6 +13,7 @@ import {
   type ListRow,
   listAsText,
   listRows,
+  MOST_COLUMNS,
   mailLanguage,
   type RowText,
   readList,
@@ -46,7 +47,12 @@ type Sent = {
   /** The rows that were not sent because of the day's limit, as text to paste again. */
   back: ListRow[];
   /** The rows the server did not send for another reason, by that reason. */
-  others: { outcome: Exclude<ListRowResult["outcome"], "sent" | "over_limit">; who: string }[];
+  others: {
+    outcome: Exclude<ListRowResult["outcome"], "sent" | "over_limit">;
+    who: string;
+    /** Why the server refused the row, where it did. */
+    reason?: "invalid" | "cannot_be_invited" | "twice";
+  }[];
 };
 
 const who = (row: ListRow, fallback: string) => row.email || row.name || fallback;
@@ -174,7 +180,9 @@ export function PasteList({
       setProblem(
         got.problem === "empty"
           ? t("peopleListEmpty")
-          : t("peopleListTooMany", { rows: got.rows, max: ROLE_INVITATIONS.listRows }),
+          : got.problem === "too_wide"
+            ? t("peopleListTooWide", { columns: got.columns, max: MOST_COLUMNS })
+            : t("peopleListTooMany", { rows: got.rows, max: ROLE_INVITATIONS.listRows }),
       );
       textRef.current?.focus();
       return;
@@ -249,10 +257,8 @@ export function PasteList({
     inFlight.current = false;
     setBusy(false);
     if (!res.ok || res.data.results.length !== sending.length) {
-      // Whatever happened, the People page reads its lists again: a row that was sent after
-      // all is then set apart here, as someone who has an invitation waiting.
+      // The question closes, and what went wrong is said where the focus goes.
       setAsking(false);
-      await onChanged();
       setNote(
         res.ok
           ? t("peopleListFailed")
@@ -265,6 +271,9 @@ export function PasteList({
                 : t("peopleListFailed"),
       );
       focusAfter.current = "people-list-note";
+      // Whatever happened, the People page reads its lists again: a row that was sent after
+      // all is then set apart here, as someone who has an invitation waiting.
+      await onChanged();
       return;
     }
     const results = res.data.results;
@@ -273,7 +282,11 @@ export function PasteList({
     sending.forEach((k, i) => {
       const r = results[i] as ListRowResult;
       if (r.outcome === "over_limit") back.push(k.row);
-      else if (r.outcome !== "sent") outcome.others.push({ outcome: r.outcome, who: k.row.email });
+      else if (r.outcome === "refused") {
+        outcome.others.push({ outcome: r.outcome, who: k.row.email, reason: r.reason });
+      } else if (r.outcome !== "sent") {
+        outcome.others.push({ outcome: r.outcome, who: k.row.email });
+      }
     });
     outcome.back = [...back, ...outcome.back];
     setSent(outcome);
@@ -281,8 +294,9 @@ export function PasteList({
     setGrid(null);
     setText("");
     setCopied("");
-    await onChanged();
+    // The line that says what was sent takes the focus as soon as it is on the page.
     focusAfter.current = "people-list-sent";
+    await onChanged();
   }
 
   async function copyBack() {
@@ -319,6 +333,14 @@ export function PasteList({
       );
     }
     const whyId = `people-list-row-${k.key}-why`;
+    const countryId = `people-list-row-${k.key}-country-unknown`;
+    const languagesId = `people-list-row-${k.key}-languages-unknown`;
+    /** What is said about the row is said with its "Edit", which is what puts it right. */
+    const about = [
+      row.countryUnknown && countryId,
+      row.languagesUnknown.length > 0 && languagesId,
+      why && whyId,
+    ].filter(Boolean);
     return (
       <li key={k.key}>
         <p className="who">{row.email || row.text.email || nobody}</p>
@@ -343,12 +365,12 @@ export function PasteList({
         )}
         {/* What was not understood is said at the row it is in, and never guessed. */}
         {row.countryUnknown && (
-          <p className="field-error">
+          <p className="field-error" id={countryId}>
             {t("peopleListCountryUnknown", { typed: row.countryUnknown })}
           </p>
         )}
         {row.languagesUnknown.length > 0 && (
-          <p className="field-error">
+          <p className="field-error" id={languagesId}>
             {t("peopleListLanguagesUnknown", {
               typed: row.languagesUnknown.map((x) => `“${x}”`).join(", "),
             })}
@@ -367,7 +389,7 @@ export function PasteList({
             className="secondary"
             id={`people-list-row-${k.key}-edit`}
             aria-label={t("peopleListEditFor", { who: name })}
-            aria-describedby={why ? whyId : undefined}
+            aria-describedby={about.length > 0 ? about.join(" ") : undefined}
             onClick={() => {
               setEditing(k.key);
               focusAfter.current = `people-list-row-${k.key}-email`;
@@ -404,7 +426,10 @@ export function PasteList({
                 <p>{t(`peopleListResult_${outcome}`)}</p>
                 <ul className="plain-list">
                   {them.map((o) => (
-                    <li key={o.who}>{o.who}</li>
+                    <li key={o.who}>
+                      {o.who}
+                      {o.reason && `: ${t(`peopleListRefused_${o.reason}`)}`}
+                    </li>
                   ))}
                 </ul>
               </div>
