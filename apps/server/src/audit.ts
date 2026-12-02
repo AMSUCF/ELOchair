@@ -21,13 +21,23 @@ export async function audit(db: Db, viewer: Viewer | "system", entry: AuditEntry
             actorPersonId: viewer.owner.personId,
             tokenId: viewer.tokenId,
           }
-        : { actorKind: "human" as const, actorPersonId: viewer.personId, tokenId: null };
+        : // A chair acting as a test person (spec 04): the actor is the chair, the real person,
+          // and the row says which test person they acted as.
+          {
+            actorKind: "human" as const,
+            actorPersonId: viewer.acting?.by ?? viewer.personId,
+            tokenId: null,
+          };
+  const actingAs =
+    viewer !== "system" && viewer.kind === "person" && viewer.acting
+      ? { actingAs: viewer.personId }
+      : {};
   await db.insert(auditLog).values({
     ...actor,
     conferenceId: entry.conferenceId ?? null,
     action: entry.action,
     targetType: entry.targetType ?? null,
     targetId: entry.targetId ?? null,
-    details: entry.details ?? {},
+    details: { ...(entry.details ?? {}), ...actingAs },
   });
 }

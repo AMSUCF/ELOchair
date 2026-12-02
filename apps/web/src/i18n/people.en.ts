@@ -167,4 +167,37 @@ export const peopleEn = {
   roleInvDeclined: "You declined. No role was given, and the chairs will see your answer.",
   roleInvInvalid:
     "This invitation link no longer works: it has expired, was already answered, or was cancelled. If you were sent a newer email, use the link in that one. Otherwise, ask the conference's chairs to invite you again.",
+  /* Test users (spec 04): the page, the banner while viewing as one, and the label. */
+  testUsersTitle: "Test users",
+  testUsersNoAccess: "Only the chairs of this conference can use its test users.",
+  testUsersIntro:
+    "Test users are people built into this conference that only its chairs can use. Press “View as” to see the conference as one of them does: you are that person on every page, until you press “Return to yourself” at the top.",
+  testUsersApart:
+    "What a test user makes is test data. It is kept apart from the conference's real proposals: it is counted nowhere, is in no export, and is shown to nobody but the chairs, under the label “Test”. No email about it leaves the system: mail to a test user is kept on this page. The call's dates and the conference's phase do not hold a test user back.",
+  testAuthorsTitle: "Test authors",
+  testAuthorsHint:
+    "To add one test author to the other's proposal, invite them by the address shown here. A test proposal takes test users only.",
+  testViewAs: "View as {name}",
+  testMailTitle: "Mail to test people",
+  testMailIntro: "What the test people were sent, newest first. None of it left the system.",
+  testMailNone: "No email has been kept yet.",
+  testMailTo: "To {name} · {when}",
+  testMailMore: "Show more",
+  testResetTitle: "Reset test data",
+  testResetIntro:
+    "This removes every test proposal of this conference, with all that belongs to it, and the mail kept for its test people. The test people stay, as they began. Nothing real is touched.",
+  testResetButton: "Reset test data",
+  testResetAsk: "Remove the test data of this conference?",
+  testResetWhat: "Test proposals: {proposals}. Kept emails: {mail}. They cannot be brought back.",
+  testResetYes: "Yes, remove it",
+  testResetDone: "Removed. Test proposals: {proposals}. Kept emails: {mail}.",
+  testResetNothing: "There is no test data to remove.",
+  actingAs: "Viewing as {name}",
+  actingReturn: "Return to yourself",
+  actingReturnFailed: "That did not work. Try again, or sign out.",
+  testLabel: "Test",
+  testProposalNote:
+    "This is a test proposal, made by a test user. It is counted nowhere, and “Reset test data” on the page “Test users” removes it.",
+  submissionsTestFilter: "Test proposals",
+  submissionsTestNote: "Showing test proposals only. They are in no export.",
 };

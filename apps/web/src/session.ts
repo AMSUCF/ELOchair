@@ -140,6 +140,12 @@ export type Menu = {
    * list of them.
    */
   manages: { count: number; open: string | null };
+  /**
+   * "View as" (spec 04): set while this session is a chair's viewing as a test person. The
+   * account above is then the test person's, and this is the conference they belong to, for
+   * the bar that is on every page while it lasts.
+   */
+  acting?: { slug: string; title: Record<string, string>; defaultLanguage: string } | null;
 };
 
 /**

@@ -32,6 +32,10 @@ export type SubmissionIssue = {
     | "agreements_required"
     | "already_contributor"
     | "declined_cannot_reinvite"
+    /** An address that nobody can be invited by (spec 04 says which, to its chairs). */
+    | "cannot_be_invited"
+    /** A test proposal takes its conference's test people only (spec 04). */
+    | "test_people_only"
     | "owner_cannot_be_removed"
     /** A custom-field key the submission type does not define. */
     | "unknown_field"

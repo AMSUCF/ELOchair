@@ -63,6 +63,11 @@ export const Submission = z.object({
   createdAt: z.iso.datetime({ offset: true }),
   updatedAt: z.iso.datetime({ offset: true }),
   submittedAt: z.iso.datetime({ offset: true }).nullable(),
+  /**
+   * A test proposal (spec 04): started by one of its conference's test authors, and a test
+   * proposal for good. Set at creation and never changed. Absent means no.
+   */
+  test: z.boolean().optional(),
 });
 export type Submission = z.infer<typeof Submission>;
 

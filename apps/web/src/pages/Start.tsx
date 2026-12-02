@@ -29,7 +29,10 @@ export function StartPage() {
   }
   const c = conf.data.config;
   // The server's clock decides; a phone with a wrong clock must not hide or show the form.
-  const open = conf.data.callOpen;
+  // A test person of this conference (spec 04) is not held back by the call: what they start
+  // is a test proposal, whatever the dates and the phase.
+  const testPerson = me.ok && me.data.kind === "person" && me.data.testOf === slug;
+  const open = conf.data.callOpen || testPerson;
   // The format "Start this proposal" named, if the call takes it here: said while the person
   // signs in, so that they see their choice was kept. The form begins with it afterwards.
   const chosen = c.submissionTypes.find((type) => type.key === params.get("format"));

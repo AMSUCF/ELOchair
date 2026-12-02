@@ -10,6 +10,7 @@ import {
   seedOpenCall,
   seedPhaseRoom,
   seedSandbox,
+  seedTestRoom,
 } from "./fixtures";
 import { deliverPending } from "./mail";
 import { createConferenceIfMissing, getConference, markReviewBegun } from "./repo";
@@ -35,6 +36,10 @@ if (env.SEED_ON_START) {
   // The sandbox stays in review, where its reviewers write. A phase is moved in this one.
   if (!(await getConference(database.db, "phase-room"))) {
     await seedPhaseRoom(database.db, { chairEmails: ["chair@example.org"] });
+  }
+  // Test users are tried in a conference of their own, which nothing else reads.
+  if (!(await getConference(database.db, "test-room"))) {
+    await seedTestRoom(database.db, { chairEmails: ["chair@example.org"] });
   }
   // A chair may also review: a small conference where the sandbox's chair does.
   if (!(await getConference(database.db, "chair-reviews"))) {

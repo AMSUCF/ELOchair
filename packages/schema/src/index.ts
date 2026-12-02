@@ -17,5 +17,6 @@ export * from "./phases";
 export * from "./reviewForm";
 export * from "./selfid";
 export * from "./settings";
+export * from "./testPeople";
 export * from "./validate";
 export * from "./words";

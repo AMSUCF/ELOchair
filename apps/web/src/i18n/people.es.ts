@@ -168,4 +168,39 @@ export const peopleEs: Record<keyof typeof peopleEn, string> = {
   roleInvDeclined: "Has rechazado. No se dio ningún rol, y la presidencia verá tu respuesta.",
   roleInvInvalid:
     "Este enlace de invitación ya no funciona: caducó, ya se respondió o se canceló. Si te enviaron un correo más reciente, usa el enlace de ese correo. Si no, pide a quienes presiden el congreso que te inviten de nuevo.",
+  testUsersTitle: "Usuarios de prueba",
+  testUsersNoAccess: "Solo quienes presiden este congreso pueden usar sus usuarios de prueba.",
+  testUsersIntro:
+    "Los usuarios de prueba son personas incluidas en este congreso que solo pueden usar quienes lo presiden. Pulsa «Ver como» para ver el congreso como lo ve una de ellas: eres esa persona en todas las páginas, hasta que pulses «Volver a ser tú» en la parte superior.",
+  testUsersApart:
+    "Lo que hace un usuario de prueba son datos de prueba. Se guardan aparte de las propuestas reales del congreso: no se cuentan en ningún sitio, no están en ninguna exportación y solo los ven quienes presiden, con la etiqueta «Prueba». Ningún correo sobre ellos sale del sistema: el correo para un usuario de prueba se guarda en esta página. Las fechas de la convocatoria y la fase del congreso no limitan a un usuario de prueba.",
+  testAuthorsTitle: "Autores de prueba",
+  testAuthorsHint:
+    "Para añadir un autor de prueba a la propuesta del otro, invítalo con la dirección que aparece aquí. Una propuesta de prueba solo admite usuarios de prueba.",
+  testViewAs: "Ver como {name}",
+  testMailTitle: "Correo para las personas de prueba",
+  testMailIntro:
+    "Lo que se envió a las personas de prueba, primero lo más reciente. Nada de ello salió del sistema.",
+  testMailNone: "Aún no se ha guardado ningún correo.",
+  testMailTo: "Para {name} · {when}",
+  testMailMore: "Mostrar más",
+  testResetTitle: "Borrar los datos de prueba",
+  testResetIntro:
+    "Esto elimina todas las propuestas de prueba de este congreso, con todo lo que les pertenece, y el correo guardado para sus personas de prueba. Las personas de prueba se quedan, como al principio. No se toca nada real.",
+  testResetButton: "Borrar los datos de prueba",
+  testResetAsk: "¿Eliminar los datos de prueba de este congreso?",
+  testResetWhat:
+    "Propuestas de prueba: {proposals}. Correos guardados: {mail}. No se pueden recuperar.",
+  testResetYes: "Sí, eliminarlos",
+  testResetDone: "Eliminados. Propuestas de prueba: {proposals}. Correos guardados: {mail}.",
+  testResetNothing: "No hay datos de prueba que eliminar.",
+  actingAs: "Viendo como {name}",
+  actingReturn: "Volver a ser tú",
+  actingReturnFailed: "No funcionó. Inténtalo de nuevo o cierra la sesión.",
+  testLabel: "Prueba",
+  testProposalNote:
+    "Esta es una propuesta de prueba, hecha por un usuario de prueba. No se cuenta en ningún sitio, y «Borrar los datos de prueba» en la página «Usuarios de prueba» la elimina.",
+  submissionsTestFilter: "Propuestas de prueba",
+  submissionsTestNote:
+    "Se muestran solo las propuestas de prueba. No están en ninguna exportación.",
 };

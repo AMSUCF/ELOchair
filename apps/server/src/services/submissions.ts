@@ -132,8 +132,18 @@ export async function querySubmissions(
   if (query.q && viewer.kind === "agent" && viewer.tier === "M") {
     throw new QueryNotAllowed("q_not_allowed");
   }
+  // The conference's real proposals, or its test proposals for one of its chairs who asks,
+  // in person: never both in one list, never a test proposal to an agent, and to anyone else
+  // the question changes nothing (not even a count: a track chair is told how many proposals
+  // they cannot manage, which must not count the test ones). Spec 04.
+  const which =
+    query.test === true && viewer.kind === "person" && isConferenceChair(viewer, conference.id)
+      ? "test"
+      : "real";
   // Sorted here by the same key cursors compare with (the database also sorts by microseconds).
-  const all = [...(records ?? (await loadSubmissionRecords(db, conference)))].sort(byPagingKey);
+  const all = [
+    ...(records ?? (await loadSubmissionRecords(db, conference, undefined, which))),
+  ].sort(byPagingKey);
   const keys = new Map(all.map((r) => [r.submission.id, pagingKey(r)]));
   const keyOf = (id: string) => keys.get(id) as PagingKey;
   const projected = all

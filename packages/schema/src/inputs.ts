@@ -373,6 +373,11 @@ export const SubmissionQuery = z
     hasSelfIdWarnings: flag.optional(),
     hasPendingInvitations: flag.optional(),
     incomplete: flag.optional(),
+    /**
+     * The conference's test proposals, and only those (spec 04). Without it a list holds none
+     * of them. It is heeded for a person; an agent is never given a test proposal.
+     */
+    test: flag.optional(),
     /** Title search; refused for viewers who cannot see titles. */
     q: z.string().trim().min(1).max(LIMITS.query).optional(),
     /** nextCursor from the previous page; empty means the first page. */

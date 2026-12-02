@@ -123,7 +123,10 @@ type SubmissionCore = Pick<
   | "createdAt"
   | "updatedAt"
   | "submittedAt"
->;
+> & {
+  /** A test proposal (spec 04): said to whoever is given it, so that every page labels it. */
+  test?: true;
+};
 
 export type SubmitterSubmission = SubmissionCore & {
   view: "submitter" | "invitee";
@@ -211,6 +214,7 @@ function core(s: Submission): SubmissionCore {
     createdAt: s.createdAt,
     updatedAt: s.updatedAt,
     submittedAt: s.submittedAt,
+    ...(s.test ? { test: true as const } : {}),
   };
 }
 
@@ -418,6 +422,12 @@ export type Menu = {
   submissions: boolean;
   reviews: boolean;
   manages: { count: number; open: string | null };
+  /**
+   * "View as" (spec 04): set when the session is a chair's acting as a test person. The
+   * account above is then the test person's, and this names the conference they are a test
+   * person of, for the banner that is on every page while it lasts. Null otherwise.
+   */
+  acting: { slug: string; title: ConferenceConfig["title"]; defaultLanguage: string } | null;
 };
 
 /** What projectMenu and projectManaged are handed of a conference: no more than they use. */
@@ -426,7 +436,12 @@ type ConferenceAtAGlance = { id: string; slug: string; phase: string };
 export function projectMenu(
   viewer: Viewer,
   own: Pick<Person, "id" | "displayName" | "email"> | null,
-  has: { submissions: boolean; conferences?: readonly ConferenceAtAGlance[] },
+  has: {
+    submissions: boolean;
+    conferences?: readonly ConferenceAtAGlance[];
+    /** The conference an acting session's test person belongs to, read by the caller. */
+    actingAt?: (ConferenceAtAGlance & { config: ConferenceConfig }) | null;
+  },
 ): Menu {
   if (viewer.kind !== "person" || own?.id !== viewer.personId) {
     return {
@@ -435,8 +450,10 @@ export function projectMenu(
       submissions: false,
       reviews: false,
       manages: { count: 0, open: null },
+      acting: null,
     };
   }
+  const at = viewer.acting && has.actingAt?.id === viewer.acting.conferenceId ? has.actingAt : null;
   const theirs = (has.conferences ?? []).filter((k) => managesConference(viewer, k));
   const current = theirs.filter((k) => k.phase !== "archived");
   return {
@@ -448,6 +465,13 @@ export function projectMenu(
       count: theirs.length,
       open: current.length === 1 && current[0] ? current[0].slug : null,
     },
+    acting: at
+      ? {
+          slug: at.slug,
+          title: { ...at.config.title },
+          defaultLanguage: at.config.defaultLanguage,
+        }
+      : null,
   };
 }
 

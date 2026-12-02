@@ -1,0 +1,251 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate, useParams } from "react-router";
+import { api, type ConferenceDetail, type Me } from "../api";
+import { formatDateTime } from "../format";
+import { useT } from "../i18n";
+import { ManageMenu } from "../manage";
+import { sessionChanged } from "../session";
+import { nobodySignedIn, SignInHere } from "../signIn";
+import { Localized, PageHeading } from "../ui";
+import { useApi } from "../useApi";
+
+type TestPerson = { id: string; key: string; name: string; email: string };
+type KeptMail = {
+  id: string;
+  to: string;
+  toName: string | null;
+  subject: string;
+  text: string;
+  at: string;
+};
+type Mail = { items: KeptMail[]; total: number; nextOffset: number | null };
+type TestPeople = { people: TestPerson[]; counts: { proposals: number; mail: number }; mail: Mail };
+
+/**
+ * "Test users" (spec 04): the conference's built-in test people, for its chairs. From here a
+ * chair views the conference as one of them ("View as"), reads the mail that was kept for
+ * them, and removes what they made ("Reset test data").
+ */
+export function TestUsersPage() {
+  const { slug = "" } = useParams();
+  const { lang, t } = useT();
+  const navigate = useNavigate();
+  const conf = useApi<ConferenceDetail>(`/api/conferences/${slug}`);
+  const me = useApi<Me>("/api/me");
+  const at = `/api/conferences/${slug}/test-people`;
+  const [page, setPage] = useState<Awaited<ReturnType<typeof api<TestPeople>>> | null>(null);
+  const [mail, setMail] = useState<Mail | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const statusRef = useRef<HTMLParagraphElement>(null);
+  const questionRef = useRef<HTMLHeadingElement>(null);
+  const resetRef = useRef<HTMLButtonElement>(null);
+  /** What takes the focus once the confirmation has opened or closed. */
+  const focusAfter = useRef<"question" | "status" | "button" | null>(null);
+
+  const load = useCallback(async () => {
+    const answer = await api<TestPeople>(at);
+    setPage(answer);
+    if (answer.ok) setMail(answer.data.mail);
+  }, [at]);
+  useEffect(() => {
+    setPage(null);
+    setMail(null);
+    load();
+  }, [load]);
+  useEffect(() => {
+    const to = focusAfter.current;
+    if (!to) return;
+    focusAfter.current = null;
+    ({ question: questionRef, status: statusRef, button: resetRef })[to].current?.focus();
+  });
+
+  // Nobody is signed in: the sign-in form, as on the conference's other management pages.
+  if (me && nobodySignedIn(me)) {
+    return <SignInHere title={t("testUsersTitle")} why={t("chairsNeedSignIn")} />;
+  }
+  if (!conf || !page || !me) return <p role="status">{t("loading")}</p>;
+  if (!conf.ok) return <PageHeading>{t("confNotFound")}</PageHeading>;
+  if (!page.ok) {
+    return (
+      <>
+        <PageHeading>{t("testUsersTitle")}</PageHeading>
+        <p role="alert">{t(page.status === 403 ? "testUsersNoAccess" : "errorGeneric")}</p>
+      </>
+    );
+  }
+  const config = conf.data.config;
+  const { people, counts } = page.data;
+
+  /** "View as": this session is that test person from now on, in every tab of the browser. */
+  async function viewAs(person: TestPerson) {
+    if (busy) return;
+    setBusy(true);
+    setMessage("");
+    const began = await api(`${at}/${person.id}/act`, { method: "POST", body: {} });
+    setBusy(false);
+    if (!began.ok) {
+      focusAfter.current = "status";
+      return setMessage(t("errorGeneric"));
+    }
+    // Who the browser is signed in as has changed: the frame and the other tabs are told.
+    sessionChanged(person.email);
+    // To where a test author begins: starting a proposal, which the call does not hold back.
+    navigate(`/${lang}/c/${slug}/submit`);
+  }
+
+  async function more() {
+    if (!mail || mail.nextOffset === null || busy) return;
+    setBusy(true);
+    const next = await api<Mail>(`${at}/mail?offset=${mail.nextOffset}`);
+    setBusy(false);
+    if (next.ok) setMail({ ...next.data, items: [...mail.items, ...next.data.items] });
+  }
+
+  async function reset() {
+    if (busy) return;
+    setBusy(true);
+    const gone = await api<{ proposals: number; mail: number }>(`${at}/reset`, {
+      method: "POST",
+      body: {},
+    });
+    setBusy(false);
+    focusAfter.current = "status";
+    setAsking(false);
+    setMessage(gone.ok ? t("testResetDone", gone.data) : t("errorGeneric"));
+    if (gone.ok) await load();
+  }
+
+  const nothing = counts.proposals === 0 && counts.mail === 0;
+  return (
+    <div className="test-users">
+      <PageHeading title={t("testUsersTitle")}>{t("testUsersTitle")}</PageHeading>
+      <p className="meta">
+        <Localized text={config.title} fallback={config.defaultLanguage} />
+      </p>
+      <ManageMenu slug={slug} me={me.ok ? me.data : null} />
+      <p>{t("testUsersIntro")}</p>
+      <p>{t("testUsersApart")}</p>
+
+      <section aria-labelledby="test-authors">
+        <h2 id="test-authors">{t("testAuthorsTitle")}</h2>
+        {/* biome-ignore lint/a11y/noRedundantRoles: Safari drops the role with the markers */}
+        <ul className="test-people" role="list">
+          {people.map((person) => (
+            <li key={person.id}>
+              <span className="test-person">
+                <strong>{person.name}</strong>
+                <span className="meta">{person.email}</span>
+              </span>
+              <button
+                type="button"
+                aria-disabled={busy ? "true" : undefined}
+                onClick={() => viewAs(person)}
+              >
+                {t("testViewAs", { name: person.name })}
+              </button>
+            </li>
+          ))}
+        </ul>
+        <p className="meta">{t("testAuthorsHint")}</p>
+      </section>
+
+      <section aria-labelledby="test-mail">
+        <h2 id="test-mail">{t("testMailTitle")}</h2>
+        <p className="meta">{t("testMailIntro")}</p>
+        {!mail || mail.items.length === 0 ? (
+          <p>{t("testMailNone")}</p>
+        ) : (
+          <>
+            {/* biome-ignore lint/a11y/noRedundantRoles: Safari drops the role with the markers */}
+            <ul className="test-mail" role="list">
+              {mail.items.map((m) => (
+                <li key={m.id}>
+                  <details>
+                    <summary>
+                      <strong>{m.subject}</strong>
+                      <span className="meta">
+                        {t("testMailTo", {
+                          name: m.toName ?? m.to,
+                          when: formatDateTime(m.at, lang, config.timezone),
+                        })}
+                      </span>
+                    </summary>
+                    {/* As it was written: its line breaks are kept. */}
+                    <p className="test-mail-text">{m.text}</p>
+                  </details>
+                </li>
+              ))}
+            </ul>
+            {mail.nextOffset !== null && (
+              <button
+                type="button"
+                className="secondary"
+                aria-disabled={busy ? "true" : undefined}
+                onClick={more}
+              >
+                {t("testMailMore")}
+              </button>
+            )}
+          </>
+        )}
+      </section>
+
+      <section className="phase" aria-labelledby="test-reset">
+        <h2 id="test-reset">{t("testResetTitle")}</h2>
+        <p>{t("testResetIntro")}</p>
+        {asking ? (
+          <div className="stack wide">
+            <h3 tabIndex={-1} ref={questionRef}>
+              {t("testResetAsk")}
+            </h3>
+            <p id="test-reset-what">{t("testResetWhat", counts)}</p>
+            <p className="actions">
+              <button
+                type="button"
+                aria-describedby="test-reset-what"
+                aria-disabled={busy ? "true" : undefined}
+                onClick={reset}
+              >
+                {t("testResetYes")}
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  focusAfter.current = "button";
+                  setAsking(false);
+                }}
+              >
+                {t("phaseCancel")}
+              </button>
+            </p>
+          </div>
+        ) : (
+          <p className="actions">
+            <button
+              type="button"
+              className="secondary"
+              ref={resetRef}
+              onClick={() => {
+                setMessage("");
+                if (nothing) {
+                  focusAfter.current = "status";
+                  return setMessage(t("testResetNothing"));
+                }
+                focusAfter.current = "question";
+                setAsking(true);
+              }}
+            >
+              {t("testResetButton")}
+            </button>
+          </p>
+        )}
+        <p className="status-line" role="status" tabIndex={-1} ref={statusRef}>
+          {message}
+        </p>
+      </section>
+    </div>
+  );
+}

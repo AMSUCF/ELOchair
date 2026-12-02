@@ -92,6 +92,10 @@ export type Me =
         role: "admin" | "chair" | "track_chair" | "reviewer";
         scope: string[];
       }[];
+      /** Test people (spec 04): the conference this person is a test person of, if any. */
+      testOf?: string | null;
+      /** Set when this is a chair's session viewing as a test person of that conference. */
+      acting?: { conference: string | null } | null;
     }
   | { kind: "agent"; tier: "M" | "C"; conference: string | null };
 
@@ -135,6 +139,8 @@ export type MySubmission = {
   fields: Record<string, string | string[] | boolean | number>;
   participationMode: "in_person" | "online" | "undecided" | null;
   status: SubmissionStatus;
+  /** A test proposal (spec 04): made by a test user, and labelled wherever it is shown. */
+  test?: true;
   createdAt: string;
   updatedAt: string;
   submittedAt: string | null;

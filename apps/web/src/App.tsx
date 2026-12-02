@@ -8,8 +8,10 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigate,
   useParams,
 } from "react-router";
+import { api } from "./api";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { detectLang, isLang, LANG_NAMES, LANGS, LangContext, translate, useT } from "./i18n";
 import { AssignmentsPage } from "./pages/Assignments";
@@ -30,10 +32,11 @@ import { SignInPage } from "./pages/SignIn";
 import { StartPage } from "./pages/Start";
 import { SubmissionPage } from "./pages/Submission";
 import { SubmissionsPage } from "./pages/Submissions";
+import { TestUsersPage } from "./pages/TestUsers";
 import { VerifyPage } from "./pages/Verify";
-import { FrameMenu, useMenu, useSessionElsewhere } from "./session";
+import { FrameMenu, type Menu, sessionChanged, useMenu, useSessionElsewhere } from "./session";
 import { PageRestart } from "./signIn";
-import { FOOTER_SLOT, FocusPending, PageHeading } from "./ui";
+import { FOOTER_SLOT, FocusPending, Localized, PageHeading } from "./ui";
 
 export function App() {
   return (
@@ -53,6 +56,7 @@ export function App() {
           <Route path="c/:slug/manage" element={<ManagePage />} />
           <Route path="c/:slug/submissions" element={<SubmissionsPage />} />
           <Route path="c/:slug/settings" element={<SettingsPage />} />
+          <Route path="c/:slug/test-users" element={<TestUsersPage />} />
           <Route path="c/:slug/people" element={<PeoplePage />} />
           <Route path="c/:slug/assignments" element={<AssignmentsPage />} />
           <Route path="c/:slug/decisions" element={<DecisionsPage />} />
@@ -193,6 +197,51 @@ export function RootError() {
   );
 }
 
+/**
+ * "View as" (spec 04): while a chair's session is a test person's, one line at the top of
+ * every page says who they are viewing as and at which conference, with the way back. It
+ * stays in view when the page scrolls. The line is there from the start, empty, so that a
+ * screen reader says its words when they arrive (role="status").
+ */
+function ActingBar({ acting, name }: { acting: Menu["acting"]; name: string }) {
+  const { lang, t } = useT();
+  const navigate = useNavigate();
+  const [failed, setFailed] = useState(false);
+  const busy = useRef(false);
+  async function returnToYourself() {
+    if (!acting || busy.current) return;
+    busy.current = true;
+    const ended = await api("/api/me/acting/end", { method: "POST", body: {} });
+    busy.current = false;
+    // 409: the acting had ended already (the chair's role was taken, or another tab returned).
+    if (!ended.ok && ended.status !== 409) return setFailed(true);
+    setFailed(false);
+    // Who the browser is signed in as has changed: the frame and the other tabs are told,
+    // and this tab goes back to where the test people are.
+    sessionChanged(null);
+    navigate(`/${lang}/c/${acting.slug}/test-users`);
+  }
+  return (
+    <div className="acting-bar" role="status">
+      {acting && (
+        <>
+          <span className="acting-who">
+            <strong>{t("actingAs", { name })}</strong>
+            <span className="acting-where">
+              {" · "}
+              <Localized text={acting.title} fallback={acting.defaultLanguage} />
+            </span>
+            {failed && <span className="acting-failed"> {t("actingReturnFailed")}</span>}
+          </span>
+          <button type="button" className="acting-return" onClick={returnToYourself}>
+            {t("actingReturn")}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 function Shell() {
   const { lang, t } = useT();
   const { slug } = useParams<{ slug?: string }>();
@@ -241,6 +290,7 @@ function Shell() {
         <a className="skip-link" href="#main">
           {t("skipToContent")}
         </a>
+        <ActingBar acting={menu?.acting ?? null} name={menu?.account?.name ?? ""} />
         <header className="site-header">
           <div className="nav-pill">
             <Link to={`/${lang}/`} className="brand">

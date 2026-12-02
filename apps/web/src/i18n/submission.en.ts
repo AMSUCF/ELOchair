@@ -157,6 +157,9 @@ export const submissionEn = {
   issue_agreements_required: "Please accept every agreement.",
   issue_already_contributor: "That person is already listed.",
   issue_declined_cannot_reinvite: "That person declined and cannot be invited again.",
+  issue_cannot_be_invited: "That address cannot be invited.",
+  issue_test_people_only:
+    "A test proposal takes test users only. Invite one by the address shown on the page “Test users”.",
   issue_owner_cannot_be_removed: "The owner cannot be removed.",
   issue_unknown_field: "This format has no such field.",
   issue_out_of_range: "Enter a number from {min} to {max}.",
@@ -319,6 +322,8 @@ export const submissionEn = {
   issueLabel_agreements_required: "Agreements not accepted",
   issueLabel_already_contributor: "Person listed twice",
   issueLabel_declined_cannot_reinvite: "Declined person invited again",
+  issueLabel_cannot_be_invited: "Address that cannot be invited",
+  issueLabel_test_people_only: "Someone who is not a test user",
   issueLabel_owner_cannot_be_removed: "Owner removed",
   issueLabel_unknown_field: "Unknown field",
   issueLabel_out_of_range: "A number out of range",

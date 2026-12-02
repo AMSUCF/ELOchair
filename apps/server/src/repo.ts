@@ -7,6 +7,7 @@ import {
   type Contribution,
   type Decision,
   isForwardPhaseMove,
+  isTestAddress,
   type Person,
   type Review,
   type RoleGrant,
@@ -322,7 +323,12 @@ export async function getPerson(db: Db, id: string): Promise<Person | null> {
 
 export async function findOrCreatePerson(db: Db, email: string): Promise<Person> {
   const e = normalizeEmail(email);
-  await db.insert(people).values({ email: e }).onConflictDoNothing({ target: people.email });
+  // Nobody becomes a person by typing a test person's address (spec 04): those are made by
+  // their conference alone (services/testPeople.ts). Every caller refuses such an address
+  // first, in its own words; this is the last line.
+  if (!isTestAddress(e)) {
+    await db.insert(people).values({ email: e }).onConflictDoNothing({ target: people.email });
+  }
   const [r] = await db.select().from(people).where(eq(people.email, e));
   if (!r) throw new Error("failed to create person");
   return toPerson(r);
@@ -338,6 +344,19 @@ export async function loadPersonViewer(db: Db, personId: string): Promise<Person
     role: g.role as RoleGrant["role"],
     scope: g.scope,
   }));
+  if (p.testOfConferenceId) {
+    // A test person (spec 04) exists only in its conference, and runs nothing there or
+    // anywhere: whatever a row says, it is no site admin, chair, admin or track chair.
+    return {
+      kind: "person",
+      personId,
+      siteAdmin: false,
+      grants: grants.filter(
+        (g) => g.conferenceId === p.testOfConferenceId && g.role === "reviewer",
+      ),
+      testOf: p.testOfConferenceId,
+    };
+  }
   return { kind: "person", personId, siteAdmin: p.siteAdmin, grants };
 }
 
@@ -452,21 +471,36 @@ export async function loadDecisions(
 }
 
 /**
+ * Which proposals a reader is given (spec 04): the conference's real ones, its test proposals,
+ * or either. Real is what every reader gets unless it asks: a test proposal is counted
+ * nowhere, listed nowhere and given to no report, export, guard or agent by default, and a
+ * reader that has a reason to see one says so where it reads.
+ */
+export type Which = "real" | "test" | "any";
+
+/**
  * Everything packages/policy needs to project every submission of a conference: each with its
- * assignments (loadAssignments) and the phase the conference row holds.
+ * assignments (loadAssignments) and the phase the conference row holds. Real proposals only,
+ * unless `which` says otherwise: also when one proposal is asked for by its id.
  */
 export async function loadSubmissionRecords(
   db: Db,
   conference: ConferenceRow,
   only?: { submissionId: string },
+  which: Which = "real",
 ): Promise<SubmissionRecord[]> {
+  const mark = which === "any" ? undefined : eq(submissions.test, which === "test");
   const subs = await db
     .select()
     .from(submissions)
     .where(
       only
-        ? and(eq(submissions.conferenceId, conference.id), eq(submissions.id, only.submissionId))
-        : eq(submissions.conferenceId, conference.id),
+        ? and(
+            eq(submissions.conferenceId, conference.id),
+            eq(submissions.id, only.submissionId),
+            mark,
+          )
+        : and(eq(submissions.conferenceId, conference.id), mark),
     )
     .orderBy(submissions.createdAt, submissions.id);
   if (subs.length === 0) return [];
@@ -524,6 +558,7 @@ export async function loadSubmissionRecords(
       createdAt: iso(s.createdAt),
       updatedAt: iso(s.updatedAt),
       submittedAt: isoOrNull(s.submittedAt),
+      ...(s.test ? { test: true } : {}),
     };
     const subConflicts: Conflict[] = confls
       .filter(
@@ -551,10 +586,17 @@ export async function loadSubmissionRecords(
   });
 }
 
-/** One submission with everything the policy needs, or null if it does not exist. */
+/** The proposals that stand beside one: test ones beside a test proposal, real beside a real. */
+export const whichOf = (rec: SubmissionRecord): Which => (rec.submission.test ? "test" : "real");
+
+/**
+ * One submission with everything the policy needs, or null if it does not exist. A test
+ * proposal does not exist for a reader that did not ask for one (`which`, spec 04).
+ */
 export async function loadSubmission(
   db: Db,
   submissionId: string,
+  which: Which = "real",
 ): Promise<{ conference: ConferenceRow; rec: SubmissionRecord } | null> {
   const [row] = await db
     .select({ conferenceId: submissions.conferenceId })
@@ -564,7 +606,7 @@ export async function loadSubmission(
   const [k] = await db.select().from(conferences).where(eq(conferences.id, row.conferenceId));
   if (!k) return null;
   const conference = toConference(k);
-  const [rec] = await loadSubmissionRecords(db, conference, { submissionId });
+  const [rec] = await loadSubmissionRecords(db, conference, { submissionId }, which);
   return rec ? { conference, rec } : null;
 }
 

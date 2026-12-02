@@ -390,7 +390,7 @@ test.describe("conference settings", () => {
     // The header's entry is for the list, which is not this page.
     await expect(entry).not.toHaveAttribute("aria-current", "page");
 
-    // The menu, under the conference's name: six pages and, for someone who manages more
+    // The menu, under the conference's name: seven pages and, for someone who manages more
     // than one conference, the way to the list. In the order they are seen, each tall enough.
     const PAGES = [
       ["Manage conference", "manage", "Manage conference"],
@@ -399,6 +399,8 @@ test.describe("conference settings", () => {
       ["Decisions", "decisions", "Decisions"],
       ["People", "people", "People"],
       ["Settings", "settings", "Conference settings"],
+      // The conference's test people (spec 04), which has a test of its own below.
+      ["Test users", "test-users", "Test users"],
     ] as const;
     await expect(menu.getByRole("link")).toHaveText([
       ...PAGES.map((p) => p[0]),
@@ -441,6 +443,204 @@ test.describe("conference settings", () => {
     await expect(
       chair.getByRole("heading", { level: 1, name: "Conferences you manage" }),
     ).toBeFocused();
+  });
+
+  /*
+   * Test users (spec 04). Here because this file has a chair signed in: nobody signs in for
+   * it, which is the point of the feature. It is tried in a conference of its own
+   * ("test-room", in review: its call is closed for everyone but its test people), which
+   * nothing else reads, and it leaves that conference as it found it.
+   */
+  test("a chair views the conference as a test author, whose proposal and mail are kept apart, and resets", async () => {
+    test.slow();
+    const ROOM = "test-room";
+    const TITLE = "A test paper about attention";
+    const header = chair.locator(".site-header");
+    const bar = chair.locator(".acting-bar");
+    const menu = chair.getByRole("navigation", { name: "Conference management" });
+    const back = chair.getByRole("button", { name: "Return to yourself" });
+    const headerHeight = async () => Math.round((await header.boundingBox())?.height ?? 0);
+
+    // The page, by the menu of the conference's management pages.
+    await chair.goto(`/en/c/${ROOM}/manage`);
+    await menu.getByRole("link", { name: "Test users" }).click();
+    await expect(chair).toHaveURL(new RegExp(`/en/c/${ROOM}/test-users$`));
+    await expect(chair.getByRole("heading", { level: 1, name: "Test users" })).toBeFocused();
+    await expect(menu.locator('[aria-current="page"]')).toHaveText(["Test users"]);
+    // It says in plain words what test users are, and that nothing of theirs leaves.
+    await expect(
+      chair.getByText(/^Test users are people built into this conference/),
+    ).toBeVisible();
+    await expect(chair.getByText(/No email about it leaves the system/)).toBeVisible();
+    const authors = chair.getByRole("region", { name: "Test authors" }).getByRole("listitem");
+    await expect(authors).toHaveCount(2);
+    await expect(authors.first()).toContainText("Test author 1");
+    await expect(authors.first()).toContainText(`${ROOM}.author1@testpeople.invalid`);
+    const viewAs = chair.getByRole("button", { name: "View as Test author 1" });
+    await expectTouchTarget(viewAs);
+    await expectTouchTarget(chair.getByRole("button", { name: "View as Test author 2" }));
+    await expect(chair.getByText("No email has been kept yet.")).toBeVisible();
+    // No bar yet: nobody is viewing as anyone.
+    await expect(bar).toBeHidden();
+    await expectAccessibleInBothThemes(chair);
+    await expectNoHorizontalScroll(chair);
+    await chair.setViewportSize({ width: 360, height: 740 });
+    await expectNoHorizontalScroll(chair);
+    await chair.setViewportSize({ width: 390, height: 844 });
+    const rowsBefore = await headerHeight();
+
+    // Another tab of the same browser is on the chairs' overview of the conference.
+    const other = await chair.context().newPage();
+    await other.goto(`/en/c/${ROOM}/manage`);
+    await expect(other.getByText("Proposals received: 0")).toBeVisible();
+
+    // "View as": no email, no second sign-in. The chair is the test author on every page,
+    // and lands where an author begins. The conference is in review, so its call is closed
+    // for everyone else; a test author starts all the same.
+    await viewAs.click();
+    await expect(chair).toHaveURL(new RegExp(`/en/c/${ROOM}/submit$`));
+    await expect(chair.getByRole("heading", { level: 1, name: "Choose a format" })).toBeVisible();
+    await expect(chair.getByText("This call is not open for submissions.")).toHaveCount(0);
+    // One line at the top says who they are viewing as and where, with the way back. It is
+    // announced when it appears, stays in view, and gives the header no more rows.
+    await expect(bar).toHaveAttribute("role", "status");
+    await expect(bar).toContainText("Viewing as Test author 1");
+    await expect(bar).toContainText("Test room");
+    await expectTouchTarget(back);
+    expect((await bar.boundingBox())?.height ?? 99).toBeLessThanOrEqual(48);
+    expect(await headerHeight()).toBeLessThanOrEqual(rowsBefore);
+    await expect(
+      header.getByRole("link", { name: "Your account: Test author 1", exact: true }),
+    ).toBeVisible();
+    // Nothing of the chair's: no "Manage conference" in the header, and the chairs' pages
+    // say no.
+    await expect(header.getByRole("link", { name: "Manage conference" })).toHaveCount(0);
+    await expectAccessibleInBothThemes(chair);
+    for (const width of [360, 390]) {
+      await chair.setViewportSize({ width, height: 844 });
+      await expectNoHorizontalScroll(chair);
+      await expect(back).toBeInViewport({ ratio: 1 });
+    }
+    // The other tab went on showing nothing of the chair's (spec 02, §1.13): it started
+    // again, as the test author, to whom the overview is refused.
+    await expect(other.getByRole("alert")).toHaveText("You do not chair this conference.");
+    await expect(other.getByText(/^Proposals received/)).toHaveCount(0);
+    await expect(other.locator(".acting-bar")).toContainText("Viewing as Test author 1");
+    await chair.goto(`/en/c/${ROOM}/test-users`);
+    await expect(chair.getByRole("alert")).toHaveText(
+      "Only the chairs of this conference can use its test users.",
+    );
+    await expect(bar).toContainText("Viewing as Test author 1");
+
+    // The test author starts a talk and sends it in, while the bar shows.
+    await chair.goto(`/en/c/${ROOM}/submit`);
+    await chair
+      .getByRole("list", { name: "Format" })
+      .getByRole("button", { name: /^Individual talk · / })
+      .click();
+    await chair.getByRole("radio", { name: "In person" }).check();
+    await chair.getByRole("button", { name: /^Start: / }).click();
+    await expect(chair).toHaveURL(/\/en\/s\/[0-9a-f-]+$/);
+    const proposal = new URL(chair.url()).pathname;
+    await chair.getByLabel("Title").fill(TITLE);
+    await chair.getByLabel("Abstract", { exact: false }).first().fill(words(260));
+    await chair.getByRole("button", { name: "Save draft" }).click();
+    await expect(chair.getByText("Saved.", { exact: true })).toBeVisible();
+    for (const box of await chair.getByRole("checkbox", { name: /^I accept:/ }).all()) {
+      await box.check();
+    }
+    await chair.getByRole("button", { name: "Submit proposal" }).click();
+    await expect(chair.getByText("Submitted. A receipt is on its way")).toBeVisible();
+    await expect(bar).toContainText("Viewing as Test author 1");
+    // It is theirs, in "My submissions", which the header now offers them.
+    await header.getByRole("link", { name: "My submissions" }).click();
+    await expect(chair.getByRole("link", { name: TITLE })).toBeVisible();
+
+    // "Return to yourself": the chair again, back where the test users are; the bar is gone.
+    await back.click();
+    await expect(chair).toHaveURL(new RegExp(`/en/c/${ROOM}/test-users$`));
+    await expect(chair.getByRole("heading", { level: 1, name: "Test users" })).toBeVisible();
+    await expect(bar).toBeHidden();
+    await expect(header.getByRole("link", { name: "Manage conference" })).toBeVisible();
+    // The other tab is the chair's again too, and its figures do not count the test proposal.
+    await expect(other.getByText("Proposals received: 0")).toBeVisible();
+    await expect(other.locator(".acting-bar")).toBeHidden();
+    await other.close();
+
+    // The receipt the test author was sent was kept, and never left: the chair reads it here,
+    // exactly as an author would get it.
+    const kept = chair.getByRole("region", { name: "Mail to test people" });
+    const receipt = kept.getByRole("listitem").filter({ hasText: "proposal received" });
+    await expect(receipt).toHaveCount(1);
+    await expect(receipt).toContainText("To Test author 1");
+    await receipt.locator("summary").click();
+    await expect(receipt).toContainText(TITLE);
+    await expectTouchTarget(receipt.locator("summary"));
+    const sent = await chair.request.get(
+      `/api/_test/outbox/latest?to=${encodeURIComponent(`${ROOM}.author1@testpeople.invalid`)}`,
+    );
+    // The mail system was handed nothing for that address.
+    expect(sent.ok() ? await sent.json() : null).toBeNull();
+    await expectAccessibleInBothThemes(chair);
+    await expectNoHorizontalScroll(chair);
+
+    // "Submissions" does not list it, unless the chair asks for the test proposals: then
+    // only those, each labelled, and with no export.
+    await menu.getByRole("link", { name: "Submissions", exact: true }).click();
+    await expect(chair.getByText(/^Showing 0 of 0/)).toBeVisible();
+    await expect(chair.getByRole("link", { name: TITLE })).toHaveCount(0);
+    await expect(chair.getByRole("link", { name: "Download proposals (CSV)" })).toBeVisible();
+    await chair.getByLabel("Test proposals").check();
+    await chair.getByRole("button", { name: "Apply filters" }).click();
+    await expect(
+      chair.getByText("Showing test proposals only. They are in no export."),
+    ).toBeVisible();
+    await expect(chair.getByText(/^Showing 1 of 1/)).toBeVisible();
+    const card = chair.locator("ul.cards > li");
+    await expect(card).toHaveCount(1);
+    await expect(card.locator(".test-badge")).toHaveText("Test");
+    await expect(chair.getByRole("link", { name: /^Download/ })).toHaveCount(0);
+    await expectAccessibleInBothThemes(chair);
+    // Its page, for a chair: labelled, said to be a test proposal, and nothing of the review.
+    await card.getByRole("link", { name: TITLE }).click();
+    await expect(chair).toHaveURL(new RegExp(`${proposal}$`));
+    await expect(chair.getByRole("heading", { level: 1, name: TITLE })).toBeVisible();
+    await expect(chair.locator("main .test-badge")).toHaveText("Test");
+    await expect(chair.getByText(/^This is a test proposal, made by a test user\./)).toBeVisible();
+    await expect(chair.getByRole("region", { name: "Reviewers" })).toHaveCount(0);
+    await expect(chair.getByRole("alert")).toHaveCount(0);
+    await expectAccessibleInBothThemes(chair);
+
+    // "Reset test data" asks first, in its place, and says what will go.
+    await chair.goto(`/en/c/${ROOM}/test-users`);
+    const reset = chair.getByRole("button", { name: "Reset test data" });
+    await expectTouchTarget(reset);
+    await reset.click();
+    await expect(
+      chair.getByRole("heading", { name: "Remove the test data of this conference?" }),
+    ).toBeFocused();
+    await expect(
+      chair.getByText("Test proposals: 1. Kept emails: 1. They cannot be brought back."),
+    ).toBeVisible();
+    const yes = chair.getByRole("button", { name: "Yes, remove it" });
+    await expectTouchTarget(yes);
+    await expectAccessibleInBothThemes(chair);
+    // Cancelling removes nothing, and gives the focus back to the button.
+    await chair.getByRole("button", { name: "Cancel" }).click();
+    await expect(reset).toBeFocused();
+    await expect(kept.getByRole("listitem")).toHaveCount(1);
+    await reset.click();
+    await yes.click();
+    const done = chair.getByText("Removed. Test proposals: 1. Kept emails: 1.");
+    await expect(done).toBeFocused();
+    await expect(chair.getByText("No email has been kept yet.")).toBeVisible();
+    // The test people are still there, and the proposal is gone for good.
+    await expect(authors).toHaveCount(2);
+    expect(
+      (await chair.request.get(`/api${proposal.replace("/en/s/", "/submissions/")}`)).status(),
+    ).toBe(404);
+    await reset.click();
+    await expect(chair.getByText("There is no test data to remove.")).toBeFocused();
   });
 
   test("a chair changes a word limit and a deadline, reviews them and saves", async () => {
@@ -3212,13 +3412,14 @@ test.describe("conference settings", () => {
     ).toHaveCount(0);
     await expect(form.getByRole("checkbox")).toHaveCount(0);
     // What cannot be turned off is said once, under the heading: not again for each of the
-    // five conferences this chair has.
+    // six conferences this chair has. (Five, before the conference that test users are tried
+    // in was seeded: spec 04.)
     const always = emails.getByText(
       "Invitations, sign-in emails and the decisions about your own proposals are always sent: without them you could not take part.",
     );
     await expect(always).toHaveCount(1);
     await expect(always).toBeVisible();
-    await expect(emails.locator("form")).toHaveCount(5);
+    await expect(emails.locator("form")).toHaveCount(6);
     await expect(emails.locator("> *").nth(1)).toHaveText(
       "Invitations, sign-in emails and the decisions about your own proposals are always sent: without them you could not take part.",
     );
@@ -3255,7 +3456,7 @@ test.describe("conference settings", () => {
     ] as const) {
       await chair.goto(`/${lang}/me`);
       const part = chair.getByRole("region", { name: heading });
-      await expect(part.getByRole("group", { name: legend })).toHaveCount(5);
+      await expect(part.getByRole("group", { name: legend })).toHaveCount(6);
       await expectNoHorizontalScroll(chair);
     }
   });

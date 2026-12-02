@@ -3,7 +3,13 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import type { Tier } from "@elochair/policy";
-import { ConferenceConfig, ConferencePhase, ConferenceRole, conferences } from "@elochair/schema";
+import {
+  ConferenceConfig,
+  ConferencePhase,
+  ConferenceRole,
+  conferences,
+  isTestAddress,
+} from "@elochair/schema";
 import { eq } from "drizzle-orm";
 import { audit } from "./audit";
 import { type Db, openDatabase } from "./db/client";
@@ -21,6 +27,7 @@ import {
   revokeApiToken,
   saveConference,
 } from "./repo";
+import { resetTestData } from "./services/testPeople";
 
 const HELP = `ELOchair command line. Usage: npm run cli -- <command> [options]
 
@@ -38,6 +45,9 @@ const HELP = `ELOchair command line. Usage: npm run cli -- <command> [options]
                                             move a conference to a phase (forward only unless
                                             forced with a reason)
   export-config <slug>                      print a conference's configuration as JSON
+  reset-test-data <slug>                    remove a conference's test proposals, the mail kept
+                                            for its test people, and the test people (run it
+                                            before rolling the app back a version)
   site-admin <email>                        make someone a site administrator
   grant <email> <slug> <role> [--scope a,b] roles: ${ConferenceRole.options.join(", ")}
   create-token <email> <slug> --tier M|C --name NAME [--days N]
@@ -134,6 +144,14 @@ async function runCommand(
   const arg = (i: number, name: string) => args[i] ?? fail(`missing <${name}>\n\n${HELP}`);
   const conferenceOrFail = async (slug: string) =>
     (await getConference(db, slug)) ?? fail(`no conference "${slug}"`);
+  /**
+   * The person a role or the site's administration is given to. Never a test person (spec
+   * 04): those are a conference's own, hold no role, and are no person to anyone else.
+   */
+  const realPerson = async (email: string) => {
+    if (isTestAddress(email)) fail(`${email} is a test person's address: it cannot hold a role`);
+    return findOrCreatePerson(db, email);
+  };
   const forced = Boolean(values.force);
   const reason = values.reason?.trim() || undefined;
 
@@ -311,7 +329,7 @@ async function runCommand(
         break;
       }
       case "site-admin": {
-        const p = await findOrCreatePerson(db, arg(0, "email"));
+        const p = await realPerson(arg(0, "email"));
         await db.update(people).set({ siteAdmin: true }).where(eq(people.id, p.id));
         await audit(db, "system", {
           action: "person.site_admin_granted",
@@ -321,8 +339,19 @@ async function runCommand(
         out.log(`${p.email} is now a site administrator`);
         break;
       }
+      case "reset-test-data": {
+        // Everything of the conference's test people (spec 04): their proposals, the mail kept
+        // for them, and the test people themselves. Run it before rolling the app back to a
+        // version that does not know them: that version would take what is left for real.
+        const k = await conferenceOrFail(arg(0, "slug"));
+        const gone = await resetTestData(db, k, "system", { people: true });
+        out.log(
+          `${k.slug}: removed ${gone.proposals} test proposals, ${gone.mail} kept emails and ${gone.people} test people`,
+        );
+        break;
+      }
       case "grant": {
-        const p = await findOrCreatePerson(db, arg(0, "email"));
+        const p = await realPerson(arg(0, "email"));
         const k = await conferenceOrFail(arg(1, "slug"));
         const role = ConferenceRole.parse(arg(2, "role"));
         const scope = values.scope?.split(",").filter(Boolean) ?? [];
@@ -340,7 +369,7 @@ async function runCommand(
         break;
       }
       case "create-token": {
-        const p = await findOrCreatePerson(db, arg(0, "email"));
+        const p = await realPerson(arg(0, "email"));
         const k = await conferenceOrFail(arg(1, "slug"));
         const tier = values.tier?.toUpperCase();
         if (tier !== "M" && tier !== "C")

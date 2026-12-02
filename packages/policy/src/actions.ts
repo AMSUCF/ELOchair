@@ -49,6 +49,25 @@ export const ACTION_TIMING: Record<SubmissionAction, "open_call" | "withdraw_pha
 /** As a set of plain strings, for a phase read from the database (the list is the schema's). */
 export const WITHDRAW_PHASES: ReadonlySet<string> = new Set(WITHDRAWABLE);
 
+/**
+ * Whether the conference, as it stands, lets an action on a proposal happen now. A test
+ * proposal (spec 04) is not bound by the call or the phase: its people start, edit, submit,
+ * take back and withdraw whatever the dates say, so that a chair can try an author's screens
+ * without opening or closing the real call. `test` says which it is, and nothing else is
+ * pretended: a real proposal is bound exactly as ACTION_TIMING says.
+ */
+export function timingAllows(
+  action: SubmissionAction | "start" | "confirm_invitation",
+  at: { test: boolean; callOpen: boolean; phase: string },
+): boolean {
+  if (at.test) return true;
+  if (action === "start" || action === "confirm_invitation") return at.callOpen;
+  const timing = ACTION_TIMING[action];
+  if (timing === "open_call") return at.callOpen;
+  if (timing === "withdraw_phases") return WITHDRAW_PHASES.has(at.phase);
+  return true;
+}
+
 const EDITABLE = new Set<Submission["status"]>(["draft", "submitted"]);
 
 export function canActOnSubmission(

@@ -1,4 +1,4 @@
-import type { PersonViewer } from "@elochair/policy";
+import { type PersonViewer, timingAllows } from "@elochair/policy";
 import {
   AnswerByTokenInput,
   type AnswerInvitationInput,
@@ -16,8 +16,8 @@ import type { AppEnv, Deps } from "../context";
 import type { Db } from "../db/client";
 import { agreementAcks, contributions, people, submissions } from "../db/schema";
 import { findInvitationToken, useInvitationTokens } from "../invitations";
-import { deliverPending, enqueueMail } from "../mail";
-import { loadSubmission, loadSubmissionRecords, shareConference } from "../repo";
+import { deliverPending, enqueueProposalMail } from "../mail";
+import { loadSubmission, loadSubmissionRecords, shareConference, whichOf } from "../repo";
 import { mailContext, personLang } from "../services/mutations";
 import { ownCapCount } from "../services/submissions";
 import { answeredMessage } from "../templates";
@@ -35,7 +35,20 @@ type Answer = z.infer<typeof AnswerInvitationInput>;
  */
 export async function answerInvitation(
   deps: Deps,
-  v: { submissionId: string; personId: string; input: Answer },
+  v: {
+    submissionId: string;
+    personId: string;
+    input: Answer;
+    /**
+     * Test people (spec 04). `acting` is the chair behind a session that answers as a test
+     * person, in the app: the audit log names them. `byLink` says that the answer came by the
+     * emailed link, which no test proposal can be answered by: a test person's mail is kept
+     * where the conference's chairs read it, and a link in it must not let whoever holds it
+     * be that person. To the link, a test proposal does not exist.
+     */
+    acting?: PersonViewer["acting"];
+    byLink?: boolean;
+  },
 ): Promise<"confirmed" | "declined"> {
   const now = deps.now();
   const origin = new URL(deps.env.APP_ORIGIN).origin;
@@ -44,6 +57,7 @@ export async function answerInvitation(
     personId: v.personId,
     siteAdmin: false,
     grants: [],
+    ...(v.acting ? { acting: v.acting } : {}),
   };
   const result = await deps.db.transaction(async (txRaw) => {
     const tx = txRaw as unknown as Db;
@@ -56,7 +70,7 @@ export async function answerInvitation(
     // people). Like every other write to a submission it shares the conference's row, so a
     // configuration save checking submitted work and an answer wait for each other.
     if (locked) await shareConference(tx, locked.conferenceId);
-    const loaded = await loadSubmission(tx, v.submissionId);
+    const loaded = await loadSubmission(tx, v.submissionId, v.byLink ? "real" : "any");
     // Missing and not-yours look the same, so this cannot probe for drafts one cannot see.
     const mine = loaded?.rec.contributions.find((c) => c.personId === v.personId);
     if (!loaded || !mine) throw new Refusal(404, "not_found");
@@ -65,11 +79,13 @@ export async function answerInvitation(
 
     const confirm = v.input.answer === "confirm";
     if (confirm) {
-      if (
-        rec.submission.status === "withdrawn" ||
-        !isCallOpen(conference.config, conference.phase, now)
-      )
-        throw new Refusal(409, "call_closed");
+      // Confirming needs an open call, which does not bind a test proposal (spec 04).
+      const inTime = timingAllows("confirm_invitation", {
+        test: rec.submission.test === true,
+        callOpen: isCallOpen(conference.config, conference.phase, now),
+        phase: conference.phase,
+      });
+      if (rec.submission.status === "withdrawn" || !inTime) throw new Refusal(409, "call_closed");
       const issues: SubmissionIssue[] = [];
       const accepted = new Set(v.input.acceptedAgreements.map((a) => `${a.key}@${a.version}`));
       if (conference.config.agreements.some((a) => !accepted.has(`${a.key}@${a.version}`))) {
@@ -140,8 +156,9 @@ export async function answerInvitation(
     if (owner) {
       const lang = personLang(owner, conference);
       const ctx = mailContext(conference, rec, lang, origin);
-      await enqueueMail(
+      await enqueueProposalMail(
         tx,
+        rec.submission,
         "invitation_answered",
         answeredMessage(conference.config, lang, owner.email, {
           conference: ctx.conference,
@@ -204,6 +221,7 @@ export const invitationRoutes = new Hono<AppEnv>()
     const deps = c.get("deps");
     const { token } = InvitationTokenInput.parse(await c.req.json());
     const row = await tokenTarget(deps, token);
+    // Real proposals only: the link of an invitation to a test proposal leads nowhere.
     const loaded = await loadSubmission(deps.db, row.submissionId);
     if (!loaded) throw new Refusal(400, "invalid_or_expired");
     const { conference, rec } = loaded;
@@ -213,7 +231,7 @@ export const invitationRoutes = new Hono<AppEnv>()
     const config = conference.config;
     const lang = row.lang;
     const type = findType(config, rec.submission.typeKey);
-    const records = await loadSubmissionRecords(deps.db, conference);
+    const records = await loadSubmissionRecords(deps.db, conference, undefined, whichOf(rec));
     const counted =
       Boolean(type?.countsTowardPresenterCap) &&
       Boolean(config.rules.presenterCap?.countedRoles.includes(mine.role));
@@ -255,6 +273,7 @@ export const invitationRoutes = new Hono<AppEnv>()
       submissionId: row.submissionId,
       personId: row.personId,
       input,
+      byLink: true,
     });
     return c.json({ answer });
   });

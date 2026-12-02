@@ -4,6 +4,7 @@ import {
   isConferenceChair,
   type PersonViewer,
   projectSubmission,
+  timingAllows,
   type Viewer,
 } from "@elochair/policy";
 import {
@@ -59,7 +60,11 @@ function canChair(viewer: Viewer, conferenceId: string): boolean {
   return p !== null && isConferenceChair(p, conferenceId);
 }
 
-const visible = (viewer: Viewer, k: ConferenceRow) => k.phase !== "draft" || canChair(viewer, k.id);
+const visible = (viewer: Viewer, k: ConferenceRow) =>
+  k.phase !== "draft" ||
+  canChair(viewer, k.id) ||
+  // A test person of the conference (spec 04): a chair of it, acting as one.
+  (viewer.kind === "person" && viewer.testOf === k.id);
 
 /**
  * The person changing a conference's configuration, moving its phase or managing its people
@@ -260,7 +265,17 @@ export const conferenceRoutes = new Hono<AppEnv>()
       // §1.9): it is checked against the phase and the configuration in force when it commits.
       const live = await shareConference(tx, k.id);
       if (!live || !visible(viewer, live)) throw new Refusal(404, "not_found");
-      if (!isCallOpen(live.config, live.phase, now)) throw new Refusal(409, "call_closed");
+      // A test person exists only in its conference (spec 04): any other has no place for
+      // what they would start. What they start at their own is a test proposal, for good, and
+      // is not bound by the call.
+      if (viewer.testOf && viewer.testOf !== k.id) throw new Refusal(404, "not_found");
+      const test = viewer.testOf === k.id;
+      const inTime = timingAllows("start", {
+        test,
+        callOpen: isCallOpen(live.config, live.phase, now),
+        phase: live.phase,
+      });
+      if (!inTime) throw new Refusal(409, "call_closed");
       const issues = [];
       if (!findType(live.config, input.typeKey)) {
         issues.push({ path: "typeKey", code: "unknown_type" });
@@ -283,6 +298,7 @@ export const conferenceRoutes = new Hono<AppEnv>()
           status: "draft",
           createdAt: now,
           updatedAt: now,
+          test,
         })
         .returning({ id: submissions.id });
       if (!row) throw new Error("insert failed");
@@ -302,7 +318,7 @@ export const conferenceRoutes = new Hono<AppEnv>()
       });
       return row.id;
     });
-    const loaded = await loadSubmission(deps.db, id);
+    const loaded = await loadSubmission(deps.db, id, "any");
     return c.json(loaded && projectSubmission(viewer, loaded.rec), 201);
   })
   .get("/:slug/submissions", async (c) => {
@@ -403,7 +419,8 @@ async function csvExport(c: Context<AppEnv>, kind: "submissions" | "contributors
   const person = actingPerson(viewer);
   const records = await loadSubmissionRecords(db, k);
   // Every matching row, page by page: a client's cursor or limit never shortens an export.
-  const { cursor: _cursor, limit: _limit, ...filters } = c.req.query();
+  // (Nor does asking for test proposals put one into an export: the records above are real.)
+  const { cursor: _cursor, limit: _limit, test: _test, ...filters } = c.req.query();
   const query = SubmissionQuery.parse(filters);
   const result = await queryAllSubmissions(db, viewer, k, query, records);
   const rows = result.items.filter((p): p is ChairSubmission => p.view === "chair");

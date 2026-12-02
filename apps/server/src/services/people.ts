@@ -12,6 +12,7 @@ import {
 import {
   type ConferenceRole,
   type InvitableRole,
+  isTestAddress,
   localize,
   type RemovableRole,
   ROLE_INVITATIONS,
@@ -81,7 +82,7 @@ const ROLE_ROWS: Record<RemovableRole, ConferenceRole[]> = {
 };
 
 /** What is wrong with a request, at the value concerned (the shape of a submission's issues). */
-type PeopleIssue = { path: string; code: "required" | "unknown_pool" };
+type PeopleIssue = { path: string; code: "required" | "unknown_pool" | "cannot_be_invited" };
 
 type InvitationRow = typeof roleInvitations.$inferSelect;
 
@@ -308,6 +309,11 @@ export async function inviteToRole(
   const now = deps.now();
   const origin = new URL(deps.env.APP_ORIGIN).origin;
   const email = normalizeEmail(input.email);
+  // A test person holds no role (spec 04): they exist to be acted as, in their conference.
+  if (isTestAddress(email)) {
+    const issues: PeopleIssue[] = [{ path: "email", code: "cannot_be_invited" }];
+    throw new Refusal(422, "invalid", { issues });
+  }
   return change(deps, viewer, async (tx) => {
     await stillChair(tx, viewer, k.id);
     // The configuration as it is when this commits says which pools there are.
