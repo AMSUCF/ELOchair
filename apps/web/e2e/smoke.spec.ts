@@ -470,6 +470,8 @@ test("retrying after a network error keeps the link working", async ({ page, req
   await expectAccessible(page);
   await expectNoHorizontalScroll(page);
   // The list is on "Submissions", with its exports.
+  const asked: URL[] = [];
+  page.on("request", (r) => asked.push(new URL(r.url())));
   await menu.getByRole("link", { name: "Submissions" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Submissions" })).toBeFocused();
   await expect(menu.getByRole("link")).toHaveText(["Manage conference", "Submissions"]);
@@ -479,6 +481,14 @@ test("retrying after a network error keeps the link working", async ({ page, req
   );
   await expect(page.getByText(/^Showing \d+ of \d+/)).toBeVisible();
   await expect(page.getByRole("link", { name: "Download proposals (CSV)" })).toBeVisible();
+  // A conference's test proposals are its chairs' (spec 04, §1.4): a track chair's page has
+  // no group of them, and does not ask the server for any. (That the server would give a
+  // track chair nothing of them, whatever was asked, is in apps/server/src/test-people.test.ts.)
+  await page.waitForLoadState("networkidle");
+  expect(asked.some((url) => url.pathname === "/api/conferences/sandbox/submissions")).toBe(true);
+  expect(asked.filter((url) => url.searchParams.has("test")).map(String)).toEqual([]);
+  await expect(page.getByRole("region", { name: "Test proposals" })).toHaveCount(0);
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
   // A chairs' page opened by its address says no, under the same menu of two.
   await page.goto("/en/c/sandbox/people");
   await expect(page.getByRole("alert")).toHaveText(

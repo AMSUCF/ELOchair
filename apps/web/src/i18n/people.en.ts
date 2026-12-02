@@ -209,6 +209,10 @@ export const peopleEn = {
   testLabel: "Test",
   testProposalNote:
     "This is a test proposal, made by a test user. It is counted nowhere and takes test reviewers only. Its decision is a test, sent from the page “Test users”. “Reset test data” on that page removes it.",
-  submissionsTestFilter: "Test proposals",
-  submissionsTestNote: "Showing test proposals only. They are in no export.",
+  /* "Submissions": the test proposals, in a group of their own above the list. */
+  submissionsTestTitle: "Test proposals",
+  submissionsTestWhat:
+    "These were sent in by this conference's test users. They are counted nowhere and are in no export. A test author's draft appears here once it is sent in.",
+  submissionsTestReset: "To remove them: “Reset test data”, on the page “Test users”",
+  submissionsTestShowing: "Showing the newest {shown} of {total}.",
 };

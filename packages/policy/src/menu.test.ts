@@ -225,10 +225,20 @@ describe("what the frame is told about the conferences a person manages", () => 
   });
 
   it("never names a conference the person does not manage, nor more of one than its name", () => {
-    const marker = fc.stringMatching(/^[a-z0-9]{6,12}$/).map((s) => `mark-${s}-kram`);
+    // Three marks that are never one string, whatever is drawn: each carries a word of its own.
+    // Drawn alike, two of them were now and then the same string (fast-check favours a few,
+    // "caller" and "length" among them), and the name of the person's own conference, which
+    // they are rightly told, was then taken for a leak of the other one or of what is inside.
+    const marker = (of: "theirs" | "others" | "inside") =>
+      fc.stringMatching(/^[a-z0-9]{6,12}$/).map((s) => `mark-${of}-${s}-kram`);
     const role = fc.constantFrom("reviewer", "track_chair", "chair", "admin" as const);
+    const [theirMark, othersMark, insideMark] = [
+      marker("theirs"),
+      marker("others"),
+      marker("inside"),
+    ];
     fc.assert(
-      fc.property(marker, marker, marker, role, (theirs, others, inside, held) => {
+      fc.property(theirMark, othersMark, insideMark, role, (theirs, others, inside, held) => {
         const mine = {
           ...conference(theirs, "reviewing"),
           config: {
