@@ -12,8 +12,8 @@ import {
   selfIdentificationWarnings,
 } from "@elochair/schema/pure";
 import {
-  type FocusEvent,
   type FormEvent,
+  type KeyboardEvent,
   useCallback,
   useEffect,
   useMemo,
@@ -1194,12 +1194,29 @@ function People({
   const [address, setAddress] = useState<AddressCheck>({ state: "idle" });
   const emailRef = useRef<HTMLInputElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
-  const checkRef = useRef<HTMLButtonElement>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
   /** The address the field holds now: an answer about any other is about nothing on the page. */
   const typed = useRef("");
-  /** The address a check is on its way for, so that one address is asked about once. */
-  const asking = useRef<string | null>(null);
+  /** The check that is on its way, so that one address is asked about once. */
+  const asking = useRef<{ address: string } | null>(null);
+  /** Counts the times the form was closed: an answer for a form that has gone is dropped. */
+  const closed = useRef(0);
+  /**
+   * A press began on a button that ends a stay in the address field without a question:
+   * "Send invitation" (the address is on its way), or one that closes the form. A press begins
+   * before the field loses the focus, whether or not the browser gives the button the focus.
+   */
+  const pressed = useRef(false);
+  // Every press begins as a press on nothing in particular; those buttons note theirs after
+  // this (their handlers run later). So a press that was begun on one of them and let go
+  // elsewhere does not outlast the next press.
+  useEffect(() => {
+    const begin = () => {
+      pressed.current = false;
+    };
+    document.addEventListener("pointerdown", begin, true);
+    return () => document.removeEventListener("pointerdown", begin, true);
+  }, []);
   const people = useMemo(
     () => [...sub.contributors].sort((a, b) => a.position - b.position),
     [sub.contributors],
@@ -1240,8 +1257,9 @@ function People({
 
   /**
    * Asks whether an account uses the address in the field (spec 05, §1.3). Never while it is
-   * typed: when the field is left (`asked` false), or by the form's own button. Leaving the
-   * field with half an address says nothing; the button says what it needs.
+   * typed: when the field is left (`asked` false), or when it is asked for, by the form's own
+   * button or by Enter in the field. Leaving the field with half an address says nothing;
+   * asking says what is needed.
    */
   async function checkAddress(asked: boolean) {
     const now = email.trim();
@@ -1252,19 +1270,22 @@ function People({
       return;
     }
     // One address is asked about once: not again while its answer is on its way, and not again
-    // once the server has answered. The button asks again where the answer did not arrive.
-    if (asking.current === now) return;
+    // once the server has answered. Asking for it asks again where the answer did not arrive.
+    if (asking.current?.address === now) return;
     const answered = address.state === "answered" && address.email === now;
     if (answered && (address.final || !asked)) return;
-    asking.current = now;
+    const mine = { address: now };
+    const form = closed.current;
+    asking.current = mine;
     setAddress({ state: "checking", email: now });
     const res = await api<{ answer: AddressAnswer }>(`/api/submissions/${sub.id}/address-check`, {
       method: "POST",
       body: { email: now },
     });
-    if (asking.current === now) asking.current = null;
-    // The field has moved on (another address, or the invitation went out and it is empty).
-    if (typed.current !== now) return;
+    if (asking.current === mine) asking.current = null;
+    // The form was closed meanwhile, or the field has moved on (another address, or the
+    // invitation went out and it is empty): the answer is about nothing on the page.
+    if (closed.current !== form || typed.current !== now) return;
     const text = res.ok
       ? res.data.answer === "cannot_be_invited" || res.data.answer === "test_people_only"
         ? t(`issue_${res.data.answer}`)
@@ -1281,14 +1302,43 @@ function People({
   }
 
   /**
-   * Leaving the address field checks it: by the keyboard too, where the next stop is the
-   * button "Check this address". Not where "Send invitation" or "Close" was pressed: the
-   * address is on its way then, or the form is going.
+   * Leaving the address field asks, whichever way it is left: Tab, Shift+Tab, a tap or a click
+   * on anything else. (Leaving it for "Check this address" asks too, and the press that follows
+   * finds the address asked about.) Two ways out ask nothing:
+   * - a press on "Send invitation", or on what closes the form: the address is on its way, or
+   *   the form is going;
+   * - another window or tab taking the focus: the field has not been left, and is where the
+   *   person comes back to.
    */
-  function leftEmail(e: FocusEvent<HTMLInputElement>) {
-    const to = e.relatedTarget instanceof HTMLElement ? e.relatedTarget.closest("button") : null;
-    if (to && to !== checkRef.current) return;
-    checkAddress(false);
+  function leftEmail() {
+    if (!document.hasFocus()) return;
+    const ending = pressed.current;
+    pressed.current = false;
+    if (!ending) checkAddress(false);
+  }
+
+  /**
+   * Enter in a text field of this form sends nothing: in the address field it asks what
+   * "Check this address" asks, and in the others it does nothing. The invitation is sent by
+   * its own button alone, pressed or with Enter while it has the focus.
+   */
+  function keyInForm(e: KeyboardEvent<HTMLFormElement>) {
+    const inAddress = e.target === emailRef.current;
+    // A key in the address field is no press on a button: what it leads to is a leave.
+    if (inAddress) pressed.current = false;
+    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+    if (!(e.target instanceof HTMLInputElement)) return;
+    e.preventDefault();
+    if (inAddress) checkAddress(true);
+  }
+
+  /** Closes the form. Nothing is asked for it, and an answer still on its way is dropped. */
+  function closeForm() {
+    pressed.current = false;
+    closed.current += 1;
+    asking.current = null;
+    setAddress({ state: "idle" });
+    setAdding(false);
   }
 
   async function act(
@@ -1322,8 +1372,8 @@ function People({
     return done === true;
   }
 
-  async function invite(e: FormEvent) {
-    e.preventDefault();
+  async function invite() {
+    pressed.current = false;
     if (!email.trim() || !inviteRole) return;
     const ok = await act(
       "/contributors",
@@ -1382,9 +1432,13 @@ function People({
             ref={addRef}
             aria-expanded={adding}
             aria-controls="add-person"
+            onPointerDown={() => {
+              if (adding) pressed.current = true;
+            }}
             onClick={() => {
-              opened.current = !adding;
-              setAdding(!adding);
+              if (adding) return closeForm();
+              opened.current = true;
+              setAdding(true);
             }}
           >
             {t("editAddPerson")}
@@ -1392,7 +1446,14 @@ function People({
         </p>
       )}
       {canAdd && adding && (
-        <form id="add-person" onSubmit={invite} className="stack card" noValidate>
+        <form
+          id="add-person"
+          // Nothing submits this form: the invitation is sent by its button (keyInForm).
+          onSubmit={(e: FormEvent) => e.preventDefault()}
+          onKeyDown={keyInForm}
+          className="stack card"
+          noValidate
+        >
           <h3>{t("editAddPerson")}</h3>
           <p className="meta">{t("editAddPersonHow")}</p>
           <label htmlFor={fieldId("email")}>{t("editEmail")}</label>
@@ -1404,15 +1465,13 @@ function People({
             autoComplete="off"
             value={email}
             onChange={(e) => typeEmail(e.target.value)}
+            onFocus={() => {
+              pressed.current = false;
+            }}
             onBlur={leftEmail}
             aria-describedby="address-check"
           />
-          <button
-            type="button"
-            className="secondary"
-            ref={checkRef}
-            onClick={() => checkAddress(true)}
-          >
+          <button type="button" className="secondary" onClick={() => checkAddress(true)}>
             {t("editCheckAddress")}
           </button>
           {/* The answer is words, and a live region that is there before it arrives. */}
@@ -1455,14 +1514,25 @@ function People({
               </option>
             ))}
           </select>
-          <button type="submit" disabled={!email.trim()} aria-disabled={lockedAttr}>
+          <button
+            type="button"
+            disabled={!email.trim()}
+            aria-disabled={lockedAttr}
+            onPointerDown={() => {
+              pressed.current = true;
+            }}
+            onClick={invite}
+          >
             {t("editInviteSend")}
           </button>
           <button
             type="button"
             className="secondary"
+            onPointerDown={() => {
+              pressed.current = true;
+            }}
             onClick={() => {
-              setAdding(false);
+              closeForm();
               addRef.current?.focus();
             }}
           >

@@ -1,12 +1,23 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { findLeaks } from "@elochair/policy/testing";
 import { ConferenceConfig, type ConferenceConfigInput } from "@elochair/schema";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { assignments, auditLog, conferences, contributions, people } from "./db/schema";
+import { runCli } from "./cli";
+import {
+  assignments,
+  auditLog,
+  conferences,
+  contributions,
+  people,
+  submissions,
+} from "./db/schema";
 import { fixtureCall } from "./fixtures";
 import type { MemoryTransport } from "./mail";
 import { RateLimiter } from "./ratelimit";
-import { createApiToken, grantRole, saveConference } from "./repo";
+import { createApiToken, getConference, grantRole, saveConference } from "./repo";
 import { call, makeTestApp, personId, signIn, type TestApp } from "./testkit";
 
 /*
@@ -762,5 +773,288 @@ describe("the address check of “Add a person”", () => {
     expect(late.status).toBe(409);
     expect(late.json).toEqual({ error: "call_closed" });
     expect(findLeaks([chair.json, reviewer.json, late.json], ["account", NAME.co])).toEqual([]);
+  });
+});
+
+/*
+ * Submitted work stays valid when a configuration is imported, as when it is saved on the
+ * settings screen (spec 02, §1.9; spec 05, §1.1): `import-config` refuses a configuration that
+ * would leave a proposal that was sent in with a problem it does not have now. The rule that
+ * made this matter here: a proposal needs a lead only where its format has that role, so a
+ * format that gains the lead's role makes every submitted proposal without a lead incomplete.
+ */
+describe("importing a configuration over submitted work", () => {
+  let dir: string;
+  const said: string[] = [];
+  const cli = (args: string[]) =>
+    runCli(args, {
+      db: t.db,
+      env: { NODE_ENV: "development" },
+      migrate: async () => {},
+      user: "tester",
+      now: () => NOW,
+      out: {
+        log: (...a: unknown[]) => said.push(a.join(" ")),
+        error: (...a: unknown[]) => said.push(a.join(" ")),
+        table: () => {},
+      },
+    });
+  /** The made-up call with a round table one person can send in, with or without its roles. */
+  const call_ = (slug: string, roles: "own" | "none"): ConferenceConfigInput => {
+    const config = roles === "own" ? withRoles(fixtureCall, slug) : structuredClone(fixtureCall);
+    config.slug = slug;
+    config.submissionTypes = config.submissionTypes.map((type) =>
+      type.key === "panel" ? { ...type, team: { min: 1, max: 6 } } : type,
+    );
+    return config;
+  };
+  const file = async (name: string, config: unknown) => {
+    const path = join(dir, `${name}.json`);
+    await writeFile(path, JSON.stringify(config));
+    return path;
+  };
+  const startAt = async (slug: string, typeKey: string, title: string, words_: number) => {
+    const made = await call(t.public, "POST", `/api/conferences/${slug}/submissions`, {
+      cookie: cookies.owner,
+      body: { typeKey, language: "en", participationMode: "in_person" },
+    });
+    expect(made.status, JSON.stringify(made.json)).toBe(201);
+    const filled = await call(t.public, "PATCH", `/api/submissions/${made.json.id}`, {
+      cookie: cookies.owner,
+      body: { version: made.json.version, title, abstract: words(words_) },
+    });
+    expect(filled.status, JSON.stringify(filled.json)).toBe(200);
+    return filled.json as Sub;
+  };
+  const sendIn = async (s: Sub) => {
+    const sent = await call(t.public, "POST", `/api/submissions/${s.id}/submit`, {
+      cookie: cookies.owner,
+      body: { version: s.version, acceptedAgreements: AGREEMENTS },
+    });
+    expect(sent.status, JSON.stringify(sent.json)).toBe(200);
+  };
+  const rowOf = async (id: string) =>
+    (await t.db.select().from(submissions).where(eq(submissions.id, id)))[0];
+  const peopleOf = (id: string) =>
+    t.db.select().from(contributions).where(eq(contributions.submissionId, id));
+  const imports = async (slug: string) => {
+    const k = await getConference(t.db, slug);
+    return (
+      await t.db
+        .select()
+        .from(auditLog)
+        .where(eq(auditLog.conferenceId, k?.id ?? ""))
+    ).filter((r) => r.action === "conference.config_imported");
+  };
+  const problems = async (id: string) =>
+    (await call(t.public, "GET", `/api/submissions/${id}/check`, { cookie: cookies.owner })).json
+      .issues;
+  /** A copy of a configuration with one format changed. */
+  const changed = (
+    config: ConferenceConfigInput,
+    key: string,
+    change: (type: ConferenceConfigInput["submissionTypes"][number]) => void,
+  ) => {
+    const next = structuredClone(config);
+    const type = next.submissionTypes.find((x) => x.key === key);
+    if (!type) throw new Error(`no format ${key}`);
+    change(type);
+    return next;
+  };
+
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "elochair-people-"));
+  });
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("refuses a configuration that would make a submitted proposal need a lead it has not got, and changes nothing", async () => {
+    const slug = "import-table";
+    const own = call_(slug, "own");
+    await saveConference(t.db, own, "cfp_open");
+    // A round table of its organizer alone, sent in: complete, and without a lead.
+    const table = await startAt(slug, "panel", "A table without a lead", 400);
+    expect(table.contributors.map((c) => c.role)).toEqual(["moderator"]);
+    await sendIn(table);
+    expect(await problems(table.id)).toEqual([]);
+    const before = {
+      conference: await getConference(t.db, slug),
+      proposal: await rowOf(table.id),
+      people: await peopleOf(table.id),
+    };
+
+    // The format loses its own roles (so it offers all five, the lead's among them), or its
+    // list gains the lead's: either way that proposal would have no lead.
+    const withoutRoles = changed(own, "panel", (type) => {
+      delete type.roles;
+    });
+    const withLead = changed(own, "panel", (type) => {
+      type.roles = [{ key: "lead", label: { en: "Convenor" } }, ...(type.roles ?? [])];
+    });
+    for (const [name, config] of [
+      ["no-roles", withoutRoles],
+      ["with-lead", withLead],
+    ] as const) {
+      said.length = 0;
+      expect(await cli(["import-config", await file(`${slug}-${name}`, config)]), name).toBe(1);
+      const message = said.join("\n");
+      // A plain message: the conference, how many proposals, which format, which problem.
+      expect(message).toContain(
+        `${slug} was not imported: 1 submitted proposal would get a problem`,
+      );
+      expect(message).toContain("Nothing was changed.");
+      expect(message).toContain(
+        "format panel (Panel or roundtable): 1 submitted proposal (no_lead: 1)",
+      );
+      expect(message).toContain("these proposals have no lead");
+      // It names no proposal and nobody.
+      expect(findLeaks(message, [table.id, "A table without a lead", NAME.owner])).toEqual([]);
+    }
+
+    // Forcing is about the phase: it does not wave this through, and the phase does not move.
+    said.length = 0;
+    expect(
+      await cli([
+        "import-config",
+        await file(`${slug}-forced`, withoutRoles),
+        "--phase",
+        "draft",
+        "--force",
+        "--reason",
+        "Trying to force it",
+      ]),
+    ).toBe(1);
+    expect(said.join("\n")).toContain("No flag overrides this");
+
+    // The stored configuration, the phase, the proposal and its people are as they were, and
+    // no import is on record.
+    const after = await getConference(t.db, slug);
+    expect(after?.config).toEqual(before.conference?.config);
+    expect(after?.phase).toBe("cfp_open");
+    expect(await rowOf(table.id)).toEqual(before.proposal);
+    expect(await peopleOf(table.id)).toEqual(before.people);
+    expect(await problems(table.id)).toEqual([]);
+    expect(await imports(slug)).toEqual([]);
+  });
+
+  it("imports the same configuration where no submitted proposal would be left without a lead", async () => {
+    const slug = "import-empty";
+    const own = call_(slug, "own");
+    await saveConference(t.db, own, "cfp_open");
+    // A draft of a round table is no submitted work: drafts never block.
+    const draft_ = await startAt(slug, "panel", "A draft table", 400);
+    const withoutRoles = changed(own, "panel", (type) => {
+      delete type.roles;
+    });
+    said.length = 0;
+    expect(await cli(["import-config", await file(`${slug}-no-roles`, withoutRoles)])).toBe(0);
+    expect(said).toEqual([`saved ${slug} (phase cfp_open)`]);
+    const after = await getConference(t.db, slug);
+    expect(after?.config.submissionTypes.find((x) => x.key === "panel")?.roles).toBeUndefined();
+    expect(await imports(slug)).toHaveLength(1);
+    // The draft now says what it lacks, as any draft does.
+    expect(await problems(draft_.id)).toContainEqual({ path: "contributions", code: "no_lead" });
+  });
+
+  it("imports roles for formats that had none, over submitted proposals that have their lead", async () => {
+    // The import a live conference gets: its formats named no roles, and its proposals were
+    // sent in with a lead, a panel's too.
+    const slug = "import-live";
+    const plain = call_(slug, "none");
+    await saveConference(t.db, plain, "cfp_open");
+    const talk = await startAt(slug, "talk", "A talk with its lead", 260);
+    const panel = await startAt(slug, "panel", "A panel with a lead", 400);
+    expect(panel.contributors.map((c) => c.role)).toEqual(["lead"]);
+    await sendIn(talk);
+    await sendIn(panel);
+    const before = { talk: await rowOf(talk.id), panel: await rowOf(panel.id) };
+
+    // Every format gets its own roles; the panel's leave the lead out.
+    const withOwn = changed(call_(slug, "own"), "talk", (type) => {
+      type.roles = [
+        { key: "lead", label: { en: "Lead author" } },
+        { key: "coauthor", label: { en: "Co-author" } },
+        { key: "presenter", label: { en: "Presenter" } },
+      ];
+    });
+    said.length = 0;
+    expect(await cli(["import-config", await file(`${slug}-roles`, withOwn)])).toBe(0);
+    expect(said).toEqual([`saved ${slug} (phase cfp_open)`]);
+    const formats = (await getConference(t.db, slug))?.config.submissionTypes ?? [];
+    const keys = (key: string) => formats.find((x) => x.key === key)?.roles?.map((r) => r.key);
+    expect(keys("talk")).toEqual(["lead", "coauthor", "presenter"]);
+    expect(keys("panel")).toEqual(["moderator", "panelist"]);
+    expect(keys("exhibition")).toEqual(["lead", "coauthor"]);
+    // The proposals are as they were, and complete: the panel keeps the lead it has.
+    expect(await rowOf(talk.id)).toEqual(before.talk);
+    expect(await rowOf(panel.id)).toEqual(before.panel);
+    expect((await peopleOf(panel.id)).map((c) => c.role)).toEqual(["lead"]);
+    expect(await problems(talk.id)).toEqual([]);
+    expect(await problems(panel.id)).toEqual([]);
+  });
+
+  it("over a stored configuration that can no longer be read, it imports and says that nothing was checked", async () => {
+    // The conference of the first test, whose round table without a lead was sent in. Its
+    // stored configuration is now one an older schema wrote, which no longer reads: the
+    // import is the way to repair it, and has nothing to compare the new one with.
+    const slug = "import-table";
+    const own = call_(slug, "own");
+    const unreadable = structuredClone(own);
+    const first = unreadable.submissionTypes[0];
+    if (!first) throw new Error("no format");
+    first.key = "t".repeat(70);
+    await t.db.update(conferences).set({ config: unreadable }).where(eq(conferences.slug, slug));
+    await expect(getConference(t.db, slug)).rejects.toThrow();
+    said.length = 0;
+    expect(await cli(["import-config", await file(`${slug}-repaired`, own)])).toBe(0);
+    expect(said).toEqual([
+      `saved ${slug} (phase cfp_open)`,
+      "the stored configuration could not be read: submitted proposals were not checked against the new one",
+    ]);
+    expect((await getConference(t.db, slug))?.config).toEqual(ConferenceConfig.parse(own));
+  });
+
+  it("is the settings save's own check: any problem a submitted proposal would gain refuses the import", async () => {
+    const slug = "import-limits";
+    const plain = call_(slug, "none");
+    await saveConference(t.db, plain, "cfp_open");
+    const talk = await startAt(slug, "talk", "A talk of 290 words", 290);
+    await sendIn(talk);
+    await grantRole(t.db, {
+      conferenceId: (await getConference(t.db, slug))?.id ?? "",
+      personId: ids.chair as string,
+      role: "chair",
+    });
+    // Fewer words than the talk that was sent in has.
+    const shorter = changed(plain, "talk", (type) => {
+      type.abstract = { ...type.abstract, minWords: 100, maxWords: 280 };
+    });
+    said.length = 0;
+    expect(await cli(["import-config", await file(`${slug}-shorter`, shorter)])).toBe(1);
+    expect(said.join("\n")).toContain(
+      "format talk (Individual talk): 1 submitted proposal (too_many_words: 1)",
+    );
+    // No word about a lead where that is not the problem.
+    expect(said.join("\n")).not.toContain("no_lead");
+    expect(
+      (await getConference(t.db, slug))?.config.submissionTypes.find((x) => x.key === "talk")
+        ?.abstract.maxWords,
+    ).toBe(300);
+    // The settings screen's review of the same change counts the same proposal.
+    const got = await call(t.public, "GET", `/api/conferences/${slug}/settings`, {
+      cookie: cookies.chair,
+    });
+    const review = await call(t.public, "POST", `/api/conferences/${slug}/config/preview`, {
+      cookie: cookies.chair,
+      ifMatch: got.json.token,
+      body: ConferenceConfig.parse(shorter),
+    });
+    expect(review.json.blocked).toMatchObject({ count: 1, byCode: { too_many_words: 1 } });
+    // A change that leaves submitted work valid is imported.
+    const longer = changed(plain, "talk", (type) => {
+      type.abstract = { ...type.abstract, maxWords: 400 };
+    });
+    expect(await cli(["import-config", await file(`${slug}-longer`, longer)])).toBe(0);
   });
 });
