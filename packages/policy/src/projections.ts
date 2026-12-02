@@ -16,6 +16,7 @@ import {
 } from "@elochair/schema";
 import { type Access, type SubmissionContext, submissionAccess } from "./access";
 import { selfIdFindings, shownIdentity, submissionIssues } from "./derived";
+import { type FileView, filesGiven } from "./files";
 import { managesConference, type Viewer } from "./viewer";
 
 /*
@@ -35,7 +36,19 @@ import { managesConference, type Viewer } from "./viewer";
  *   at all of the people of one that is not published.
  * Declined people appear only to chairs, and only as the owner typed them when inviting: they
  * have no entry.
+ *
+ * A proposal's files (spec 05, §1.5) are no part of its `fields`: who is given them, and as
+ * what, is decided in files.ts (filesGiven). A person who may see a files field is given its
+ * `files`; an agent, whatever its tier, a number for each such field (`fileCounts`); the
+ * public neither.
  */
+
+/**
+ * What a view holds of the proposal's files: exactly one of the two for a view that is given
+ * any files field at all. `files` for a person, with each picture's description; `fileCounts`
+ * for an agent, by the key of the field.
+ */
+type FilesPart = { files?: FileView[]; fileCounts?: Record<string, number> };
 
 export type PublicContributor = {
   displayName: string;
@@ -76,6 +89,11 @@ export type MetadataSubmission = {
   status: Submission["status"];
   abstractWords: number;
   filledFieldKeys: string[];
+  /**
+   * How many files each files field of the format holds: numbers, and nothing of a file.
+   * Absent where the format has no files field.
+   */
+  fileCounts?: Record<string, number>;
   contributors: {
     personId: string;
     role: ContributionRole;
@@ -104,6 +122,12 @@ export type ReviewerSubmission = {
   title: string;
   abstract: string;
   fields: Record<string, FieldValue>;
+  /**
+   * The files of the files fields this reviewer is given: under anonymized review, of those
+   * that are not identifying, and nothing of the others, not even how many there are.
+   */
+  files?: FileView[];
+  fileCounts?: Record<string, number>;
   /**
    * Confirmed contributors only, as the proposal's entries have them; absent in double-blind
    * review. The bio and the link are there in open review alone. Never includes email.
@@ -161,10 +185,11 @@ type SubmissionCore = Pick<
   test?: true;
 };
 
-export type SubmitterSubmission = SubmissionCore & {
-  view: "submitter" | "invitee";
-  contributors: SubmitterContributor[];
-};
+export type SubmitterSubmission = SubmissionCore &
+  FilesPart & {
+    view: "submitter" | "invitee";
+    contributors: SubmitterContributor[];
+  };
 
 export type ChairContributor = {
   personId: string;
@@ -200,14 +225,15 @@ export type ChairContributor = {
   invitedAffiliation: string | null;
 };
 
-export type ChairSubmission = SubmissionCore & {
-  view: "chair";
-  contributors: ChairContributor[];
-  issueCodes: SubmissionIssue["code"][];
-  selfIdWarningCount: number;
-  assignedReviewerIds: string[];
-  conflictCount: number;
-};
+export type ChairSubmission = SubmissionCore &
+  FilesPart & {
+    view: "chair";
+    contributors: ChairContributor[];
+    issueCodes: SubmissionIssue["code"][];
+    selfIdWarningCount: number;
+    assignedReviewerIds: string[];
+    conflictCount: number;
+  };
 
 export type ProjectedSubmission =
   | PublicSubmission
@@ -278,12 +304,18 @@ const issueCodes = (rec: SubmissionRecord) =>
 const selfIdCount = (rec: SubmissionRecord) =>
   selfIdFindings(rec.config, rec.submission, rec.contributions, rec.people).length;
 
+/**
+ * Render a proposal as an access level allows. `to.agent` says the reader is an agent: it is
+ * then given numbers where a person is given the files themselves (files.ts).
+ */
 export function renderSubmission(
   access: Access,
   rec: SubmissionRecord,
+  to: { agent: boolean } = { agent: false },
 ): ProjectedSubmission | null {
   const s = rec.submission;
   const person = (id: string) => rec.people.get(id);
+  const files = filesGiven(access, rec, to);
   switch (access) {
     case "none":
       return null;
@@ -325,10 +357,16 @@ export function renderSubmission(
         status: s.status,
         abstractWords: countWords(s.abstract, s.language),
         // Keys from the configuration only: a key the type does not define is owner-written text.
+        // A files field is filled in once it holds a file.
         filledFieldKeys: (findType(rec.config, s.typeKey)?.fields ?? [])
-          .filter((f) => isFilledValue(s.fields[f.key]))
+          .filter((f) =>
+            f.kind === "files"
+              ? (files.fileCounts?.[f.key] ?? 0) > 0
+              : isFilledValue(s.fields[f.key]),
+          )
           .map((f) => f.key)
           .sort(),
+        ...files,
         // The chair's own work: the contributor's view, so declined people are gone (as there).
         contributors: (access === "metadata_own"
           ? live(rec.contributions)
@@ -362,6 +400,7 @@ export function renderSubmission(
         title: s.title,
         abstract: s.abstract,
         fields: fieldsWhere(rec, (f) => blindMode !== "double" || !f.identifying),
+        ...files,
       };
       if (blindMode !== "double") {
         out.contributors = confirmed(rec.contributions).map((c) => {
@@ -380,6 +419,7 @@ export function renderSubmission(
     case "invitee":
       return {
         ...core(s),
+        ...files,
         view: access,
         contributors: live(rec.contributions).map((c) => {
           const shown = shownIdentity(c, person(c.personId));
@@ -401,6 +441,7 @@ export function renderSubmission(
     case "chair":
       return {
         ...core(s),
+        ...files,
         view: "chair",
         contributors: ordered(rec.contributions).map((c) => {
           // Chairs too read an account only once its person confirms, and then only what no
@@ -441,7 +482,7 @@ export function projectSubmission(
   viewer: Viewer,
   rec: SubmissionRecord,
 ): ProjectedSubmission | null {
-  return renderSubmission(submissionAccess(viewer, rec), rec);
+  return renderSubmission(submissionAccess(viewer, rec), rec, { agent: viewer.kind === "agent" });
 }
 
 /** What someone may see of their own person record (e.g. the account page). */

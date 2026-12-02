@@ -126,8 +126,16 @@ export function blindTexts(
     { path: "abstract", text: s.abstract },
   ];
   for (const f of type?.fields ?? []) {
+    if (f.identifying) continue;
+    // A files field that reviewers are shown (spec 05, §1.5): what its pictures are said to
+    // show is text they read, and is looked through like any other. The pictures are not.
+    if (f.kind === "files") {
+      const said = (s.files ?? []).filter((x) => x.fieldKey === f.key).map((x) => x.description);
+      if (said.length > 0) texts.push({ path: `fields.${f.key}`, text: said.join("\n") });
+      continue;
+    }
     const v = s.fields[f.key];
-    if (f.identifying || typeof v !== "string") continue;
+    if (typeof v !== "string") continue;
     texts.push({ path: `fields.${f.key}`, text: v });
   }
   return texts;

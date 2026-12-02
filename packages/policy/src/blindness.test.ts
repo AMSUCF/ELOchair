@@ -8,6 +8,12 @@
  * same marker, so a view that shows a profile where it should show an entry is caught.
  * Everyone has an entry here, whoever they are: also someone who declined, who in the
  * database has none, since the policy is what holds when a row is wrong.
+ *
+ * A proposal's files (spec 05, §1.5) are marked too: each file's id and its description. No
+ * real conference asks for files, so a third, made-up configuration does (FILES_CALL): one
+ * format under each kind of review, each with a files field that says nothing about anonymity
+ * (and so is identifying) and one the chairs said may be shown. Every property here runs over
+ * it as over the real two; the properties about files themselves are at the end.
  */
 import {
   type Assignment,
@@ -25,21 +31,89 @@ import {
   type Person,
   reviewersCanRead,
   type Submission,
+  type SubmissionFile,
   SubmissionStatus,
 } from "@elochair/schema";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { submissionAccess } from "./access";
 import { projectAuthorDecision, projectProposalDecision } from "./decisions";
+import { filesGiven, mayReadFile, shownFiles } from "./files";
 import { projectEmailChoices } from "./notifications";
 import { projectCheck, projectSubmission, type SubmissionRecord } from "./projections";
 import { isReviewerOf, projectOwnReview } from "./reviews";
 import { findLeaks } from "./testing";
 import type { AgentViewer, PersonViewer, Tier } from "./viewer";
 
+/**
+ * A made-up call whose formats ask for files, one under each kind of review. "images" says
+ * nothing about anonymity, as a configuration written without a thought for it would not:
+ * it is identifying. "diagram" is a files field the chairs said reviewers may always see.
+ */
+const filesFormat = (key: string, pool: string) => ({
+  key,
+  name: { en: key, es: key },
+  description: { en: "A made-up format.", es: "Un formato inventado." },
+  reviewPool: pool,
+  abstract: { label: { en: "Abstract", es: "Resumen" }, maxWords: 300 },
+  team: { min: 1, max: 6 },
+  fields: [
+    { key: "notes", label: { en: "Notes", es: "Notas" }, kind: "longtext" as const },
+    {
+      key: "link",
+      label: { en: "Link", es: "Enlace" },
+      kind: "url" as const,
+      identifying: true,
+      public: true,
+    },
+    { key: "images", label: { en: "Pictures", es: "Imágenes" }, kind: "files" as const },
+    {
+      key: "diagram",
+      label: { en: "Diagram", es: "Diagrama" },
+      kind: "files" as const,
+      identifying: false,
+      maxFiles: 2,
+    },
+  ],
+});
+const FILES_CALL = ConfigSchema.parse({
+  slug: "files-call",
+  year: 2031,
+  title: { es: "Encuentro inventado" },
+  theme: { es: "Nada en particular" },
+  host: "Instituto Inventado",
+  location: { es: "Ninguna parte" },
+  modality: "online",
+  timezone: "America/Bogota",
+  defaultLanguage: "es",
+  languages: ["es", "en"],
+  contactEmail: "meeting@example.org",
+  dates: { start: "2031-08-03", end: "2031-08-06" },
+  deadlines: {
+    submissionsOpen: "2031-01-11T00:00:00-05:00",
+    submissionsClose: "2031-02-14T23:59:00-12:00",
+    notification: "2031-04-30T23:59:00-05:00",
+    finalMaterials: "2031-05-31T23:59:00-05:00",
+  },
+  rules: { presenterCap: null },
+  reviewPools: (["double", "single", "open"] as const).map((blindMode) => ({
+    key: `pool_${blindMode}`,
+    name: { es: blindMode },
+    blindMode,
+    reviewsPerSubmission: 2,
+    criteria: [{ key: "merit", label: { es: "Mérito" } }],
+  })),
+  submissionTypes: [
+    filesFormat("anon_work", "pool_double"),
+    filesFormat("named_work", "pool_single"),
+    filesFormat("open_work", "pool_open"),
+  ],
+});
+
 const CONFIGS: ConferenceConfig[] = [
   ConfigSchema.parse(conferences.elo2026),
   ConfigSchema.parse(conferences.elo2027),
+  FILES_CALL,
 ];
 const RUNS = { numRuns: 250 };
 const NOT_PUBLISHED: SubmissionStatus[] = [
@@ -104,6 +178,13 @@ type Built = {
     otherFields: string[];
     /** A custom-field key the type does not define (owner-written text) and its value. */
     unknownField: string[];
+    /**
+     * The proposal's files (spec 05, §1.5), where its format asks for any: the id and the
+     * description of each, by whether its field is identifying. They are among
+     * `identifyingFields` and `otherFields` too, so that whatever holds for an answer that is
+     * typed is asked of a file as well.
+     */
+    files: { identifying: string[]; other: string[] };
   };
 };
 
@@ -214,6 +295,7 @@ function build({
     identifyingFields: [],
     otherFields: [],
     unknownField: [],
+    files: { identifying: [], other: [] },
   };
   for (let i = 0; i < nContrib; i++) {
     const pid = id(4 + i);
@@ -298,7 +380,29 @@ function build({
   }
 
   const fields: Submission["fields"] = {};
+  const files: SubmissionFile[] = [];
   for (const f of type.fields) {
+    if (f.kind === "files") {
+      // Two files under each files field: the answer is the files, and no value in `fields`.
+      for (const n of [1, 2]) {
+        const file: SubmissionFile = {
+          id: `FILE${n}${f.key}x${tag}`,
+          fieldKey: f.key,
+          kind: "png",
+          bytes: 1000 + n,
+          width: 40,
+          height: 30,
+          description: `SHOWS${n}${f.key}x${tag}`,
+          addedByPersonId: id(4),
+          addedAt: `2027-01-2${n}T09:00:00Z`,
+        };
+        files.push(file);
+        const marks = [file.id, file.description];
+        (f.identifying ? m.files.identifying : m.files.other).push(...marks);
+        (f.identifying ? m.identifyingFields : m.otherFields).push(...marks);
+      }
+      continue;
+    }
     const v = f.kind === "url" ? `https://FIELD${f.key}x${tag}.example/` : `FIELD${f.key}x${tag}`;
     fields[f.key] = v;
     (f.identifying ? m.identifyingFields : m.otherFields).push(v);
@@ -331,6 +435,7 @@ function build({
     createdAt: now,
     updatedAt: now,
     submittedAt: now,
+    ...(files.length > 0 ? { files } : {}),
   };
   const assignments: Assignment[] = [
     {
@@ -671,9 +776,14 @@ describe("tier M agents (cloud-safe)", () => {
       fc.property(scenario, fc.nat(), (s, pick) => {
         const b = build(s);
         const type = b.rec.config.submissionTypes.find((t) => t.key === b.rec.submission.typeKey)!;
-        // Blank out one configured field (if any): blank text, an empty list, an unticked box.
+        // Blank out one configured field (if any): blank text, an empty list, an unticked box,
+        // and for a files field no file.
         const blanked = type.fields[pick % Math.max(type.fields.length, 1)];
-        if (blanked) {
+        if (blanked?.kind === "files") {
+          b.rec.submission.files = b.rec.submission.files?.filter(
+            (f) => f.fieldKey !== blanked.key,
+          );
+        } else if (blanked) {
           b.rec.submission.fields[blanked.key] =
             blanked.kind === "boolean" ? false : blanked.kind === "multiselect" ? [] : "  ";
         }
@@ -775,14 +885,23 @@ describe("tier M agents (cloud-safe)", () => {
 });
 
 describe("tier C agents (local models)", () => {
-  it("see exactly what their owner sees", () => {
+  it("see exactly what their owner sees, with a number in place of each field's files", () => {
     fc.assert(
       fc.property(scenario, (s) => {
         const b = build(s);
         const owner = chair(b);
-        expect(projectSubmission(agent(owner, "C", b.conferenceId), b.rec)).toEqual(
-          projectSubmission(owner, b.rec),
-        );
+        const theirs = projectSubmission(owner, b.rec);
+        // No agent is given a file or its description (spec 05, §1.5): where the owner's view
+        // lists a format's files, the agent's says how many each field holds. A view of a
+        // format that asks for no files is the owner's own, as it always was.
+        let expected: unknown = theirs;
+        if (theirs && "files" in theirs && theirs.files) {
+          const { files, ...rest } = theirs;
+          const fileCounts: Record<string, number> = {};
+          for (const f of files) fileCounts[f.fieldKey] = (fileCounts[f.fieldKey] ?? 0) + 1;
+          expected = { ...rest, fileCounts };
+        }
+        expect(projectSubmission(agent(owner, "C", b.conferenceId), b.rec)).toEqual(expected);
       }),
       RUNS,
     );
@@ -1588,6 +1707,383 @@ describe("test proposals and test people", () => {
         },
       ),
       { numRuns: 3000 },
+    );
+  });
+});
+
+describe("a proposal's files (spec 05, §1.5)", () => {
+  /** A proposal of the made-up call that asks for files, in a format under any kind of review. */
+  const withFiles = (phases: readonly ConferencePhase[]) =>
+    scenarioIn(phases).map((s) => ({ ...s, config: FILES_CALL }));
+  const filesOf = (b: Built) => b.rec.submission.files ?? [];
+  const allFiles = (b: Built) => [...b.m.files.identifying, ...b.m.files.other];
+  const modeOf = (b: Built) => effectiveBlindMode(b.rec.config, b.rec.submission.typeKey);
+  const asPerson = (personId: string): PersonViewer => ({
+    kind: "person",
+    personId,
+    siteAdmin: false,
+    grants: [],
+  });
+  /** The ids of the files a view lists. */
+  const listed = (out: unknown): string[] =>
+    out && typeof out === "object" && "files" in out && Array.isArray(out.files)
+      ? out.files.map((f: { id: string }) => f.id)
+      : [];
+  /** The numbers a view gives for its format's files fields, where it gives any. */
+  const counted = (out: unknown): unknown =>
+    out && typeof out === "object" && "fileCounts" in out ? out.fileCounts : undefined;
+
+  it("every scenario here has files under an identifying field and under one that is not", () => {
+    // A real conference's format asks for no files, and a proposal in it has none.
+    expect(example().m.files).toEqual({ identifying: [], other: [] });
+    const withThem = build({
+      config: FILES_CALL,
+      phase: "reviewing",
+      typePick: 0,
+      nContrib: 2,
+      statuses: ["confirmed", "confirmed", "confirmed", "confirmed", "confirmed", "confirmed"],
+      status: "submitted",
+      ids: Array.from(
+        { length: 12 },
+        (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+      ),
+      unknownField: false,
+    });
+    expect(withThem.m.files.identifying).toHaveLength(4);
+    expect(withThem.m.files.other).toHaveLength(4);
+    // "images" says nothing about anonymity in the configuration, and is identifying.
+    const fields = findType(FILES_CALL, "anon_work")?.fields ?? [];
+    expect(fields.find((f) => f.key === "images")?.identifying).toBe(true);
+    expect(fields.find((f) => f.key === "diagram")?.identifying).toBe(false);
+  });
+
+  it("a reviewer under anonymized review is given nothing of an identifying files field: no file, no description, and not how many there are", () => {
+    fc.assert(
+      fc.property(withFiles(READING), fc.nat({ max: 6 }), (s, more) => {
+        const b = build(s);
+        const out = projectSubmission(reviewer(b), b.rec);
+        expect(out?.view).toBe("reviewer");
+        if (modeOf(b) !== "double") {
+          // Where names are shown, every file with its description.
+          expect(findLeaks(out, allFiles(b))).toEqual(allFiles(b));
+          expect(listed(out).sort()).toEqual(
+            filesOf(b)
+              .map((f) => f.id)
+              .sort(),
+          );
+          return;
+        }
+        expect(findLeaks(out, b.m.files.identifying)).toEqual([]);
+        // The field's own key is nowhere either: no list and no number is kept under it.
+        expect(valuesIn(out, ["images"])).toEqual([]);
+        expect(counted(out)).toBeUndefined();
+        // What the chairs said may be shown is shown: the file and what it is said to show.
+        expect(findLeaks(out, b.m.files.other)).toEqual(b.m.files.other);
+        for (const f of filesOf(b)) {
+          expect(mayReadFile(reviewer(b), b.rec, f.id)).toBe(f.fieldKey === "diagram");
+        }
+        // And the view does not depend on the identifying files at all: with none of them,
+        // or with more, the reviewer is given the very same thing.
+        const without = structuredClone(b.rec);
+        without.people = b.rec.people;
+        without.submission.files = filesOf(b).filter((f) => f.fieldKey !== "images");
+        expect(projectSubmission(reviewer(b), without)).toEqual(out);
+        const extra = structuredClone(b.rec);
+        extra.people = b.rec.people;
+        for (let i = 0; i < more; i++) {
+          extra.submission.files?.push({
+            ...(filesOf(b)[0] as SubmissionFile),
+            id: `MORE${i}`,
+            fieldKey: "images",
+            description: `ANOTHER${i}`,
+          });
+        }
+        expect(projectSubmission(reviewer(b), extra)).toEqual(out);
+      }),
+      RUNS,
+    );
+  });
+
+  it("a reviewer who does not read the proposal is given none of its files: before review, released, in another committee, with a conflict", () => {
+    fc.assert(
+      fc.property(withFiles(CONFERENCE_PHASES), fc.nat({ max: 3 }), (s, how) => {
+        const b = build(s);
+        const reads = reviewersCanRead(b.rec.phase);
+        const rec =
+          how === 1
+            ? released(b)
+            : how === 3
+              ? {
+                  ...b.rec,
+                  conflicts: [
+                    {
+                      id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+                      conferenceId: b.conferenceId,
+                      personId: b.reviewerId,
+                      submissionId: b.rec.submission.id,
+                      otherPersonId: null,
+                      kind: "declared" as const,
+                      declaredBy: "reviewer" as const,
+                    },
+                  ],
+                }
+              : b.rec;
+        const viewer = how === 2 ? reviewer(b, ["another_committee"]) : reviewer(b);
+        if (how === 0 && reads) return;
+        expect(projectSubmission(viewer, rec)).toBeNull();
+        expect(shownFiles(viewer, rec)).toEqual([]);
+        for (const f of filesOf(b)) expect(mayReadFile(viewer, rec, f.id)).toBe(false);
+      }),
+      RUNS,
+    );
+  });
+
+  it("no agent is given a file, a file's id or what a picture is said to show: numbers only, whatever its tier and whoever it acts for", () => {
+    fc.assert(
+      fc.property(
+        withFiles(CONFERENCE_PHASES),
+        fc.constantFrom(...SubmissionStatus.options),
+        fc.constantFrom<Tier>("M", "C"),
+        fc.constantFrom<"chair" | "owner" | "coauthor" | "reviewer" | "stranger">(
+          "chair",
+          "owner",
+          "coauthor",
+          "reviewer",
+          "stranger",
+        ),
+        fc.boolean(),
+        fc.boolean(),
+        (s, status, tier, who, chairs, siteAdmin) => {
+          const b = build(s);
+          b.rec.submission.status = status;
+          const personId =
+            who === "chair"
+              ? b.chairId
+              : who === "owner"
+                ? b.ownerId
+                : who === "coauthor"
+                  ? (b.rec.contributions[1]?.personId ?? b.ownerId)
+                  : who === "reviewer"
+                    ? b.reviewerId
+                    : "99999999-9999-4999-8999-999999999999";
+          const owner: PersonViewer = {
+            kind: "person",
+            personId,
+            siteAdmin,
+            grants: [
+              ...(chairs
+                ? [{ conferenceId: b.conferenceId, role: "chair" as const, scope: [] }]
+                : []),
+              ...(who === "reviewer"
+                ? [{ conferenceId: b.conferenceId, role: "reviewer" as const, scope: [] }]
+                : []),
+            ],
+          };
+          const viewer = agent(owner, tier, b.conferenceId);
+          const out = projectSubmission(viewer, b.rec);
+          expect(findLeaks(out, allFiles(b))).toEqual([]);
+          expect(listed(out)).toEqual([]);
+          expect(shownFiles(viewer, b.rec)).toEqual([]);
+          for (const f of filesOf(b)) expect(mayReadFile(viewer, b.rec, f.id)).toBe(false);
+          // Where it is given numbers, they are the numbers: by the configuration's keys.
+          const access = submissionAccess(viewer, b.rec);
+          if (access === "none" || access === "public" || access === "public_metadata") {
+            expect(counted(out)).toBeUndefined();
+          } else {
+            expect(counted(out)).toEqual({ images: 2, diagram: 2 });
+          }
+        },
+      ),
+      { numRuns: 1000 },
+    );
+  });
+
+  it("an agent of tier M counts a files field as filled in once it holds a file, and says how many", () => {
+    fc.assert(
+      fc.property(withFiles(CONFERENCE_PHASES), fc.nat({ max: 2 }), (s, kept) => {
+        const b = build(s);
+        // Keep none, one or both of the diagram's two files.
+        b.rec.submission.files = filesOf(b).filter(
+          (f, i) => f.fieldKey !== "diagram" || i % 2 < kept,
+        );
+        const diagram = filesOf(b).filter((f) => f.fieldKey === "diagram").length;
+        const out = projectSubmission(agent(chair(b), "M", b.conferenceId), b.rec);
+        if (out?.view !== "metadata") throw new Error("expected the metadata view");
+        expect(out.fileCounts).toEqual({ images: 2, diagram });
+        expect(out.filledFieldKeys.includes("diagram")).toBe(diagram > 0);
+        expect(out.filledFieldKeys.includes("images")).toBe(true);
+      }),
+      RUNS,
+    );
+  });
+
+  it("the public and strangers are given no file, published or not; the proposal's people and its chairs every one", () => {
+    fc.assert(
+      fc.property(
+        withFiles(CONFERENCE_PHASES),
+        fc.constantFrom(...SubmissionStatus.options),
+        (s, status) => {
+          const b = build(s);
+          b.rec.submission.status = status;
+          const outsiders = [
+            { kind: "public" as const },
+            asPerson("99999999-9999-4999-8999-999999999999"),
+            strangerLike(reviewer(b)),
+          ];
+          for (const viewer of outsiders) {
+            const out = projectSubmission(viewer, b.rec);
+            expect(findLeaks(out, allFiles(b))).toEqual([]);
+            expect(counted(out)).toBeUndefined();
+            expect(valuesIn(out, ["images", "diagram"])).toEqual([]);
+            for (const f of filesOf(b)) expect(mayReadFile(viewer, b.rec, f.id)).toBe(false);
+          }
+          const every = filesOf(b)
+            .map((f) => f.id)
+            .sort();
+          for (const c of b.rec.contributions) {
+            const viewer = asPerson(c.personId);
+            const out = projectSubmission(viewer, b.rec);
+            if (c.status === "declined") {
+              // Someone who declined or left is a stranger to it again.
+              expect(findLeaks(out, allFiles(b))).toEqual([]);
+              expect(shownFiles(viewer, b.rec)).toEqual([]);
+              continue;
+            }
+            expect(findLeaks(out, allFiles(b))).toEqual(allFiles(b));
+            expect(listed(out).sort()).toEqual(every);
+            for (const f of filesOf(b)) expect(mayReadFile(viewer, b.rec, f.id)).toBe(true);
+          }
+          // A chair, of work that was sent in and is not published. (Published work is given
+          // to a chair who is not on it as it is to the public.)
+          const sentIn = NOT_PUBLISHED.includes(status) || status === "withdrawn";
+          const out = projectSubmission(chair(b), b.rec);
+          if (sentIn) {
+            expect(out?.view).toBe("chair");
+            expect(findLeaks(out, allFiles(b))).toEqual(allFiles(b));
+            expect(listed(out).sort()).toEqual(every);
+          } else if (status === "draft") {
+            expect(out).toBeNull();
+          }
+        },
+      ),
+      RUNS,
+    );
+  });
+
+  it("a file is sent only to someone whose page lists it: for anyone at all, in person or through an agent", () => {
+    type Anyone = {
+      id: "stranger" | "reviewer" | "chair" | number;
+      roles: ConferenceRole[];
+      siteAdmin: boolean;
+      as: "person" | Tier;
+      conflicted: boolean;
+    };
+    const anyone: fc.Arbitrary<Anyone> = fc.record({
+      id: fc.oneof(
+        fc.constantFrom<"stranger" | "reviewer" | "chair">("stranger", "reviewer", "chair"),
+        fc.integer({ min: 0, max: 5 }),
+      ),
+      roles: fc.subarray([...ConferenceRole.options]),
+      siteAdmin: fc.boolean(),
+      as: fc.constantFrom<Anyone["as"]>("person", "person", "person", "M", "C"),
+      conflicted: fc.constantFrom(false, false, true),
+    });
+    fc.assert(
+      fc.property(
+        withFiles(CONFERENCE_PHASES),
+        fc.constantFrom(...SubmissionStatus.options),
+        fc.boolean(),
+        anyone,
+        (s, status, sentIn, w) => {
+          const b = build(s);
+          b.rec.submission.status = status;
+          b.rec.submission.submittedAt =
+            status === "draft" || !sentIn ? null : b.rec.submission.submittedAt;
+          const personId =
+            w.id === "stranger"
+              ? "99999999-9999-4999-8999-999999999999"
+              : w.id === "reviewer"
+                ? b.reviewerId
+                : w.id === "chair"
+                  ? b.chairId
+                  : (b.rec.contributions[w.id]?.personId ?? "99999999-9999-4999-8999-999999999999");
+          const person: PersonViewer = {
+            kind: "person",
+            personId,
+            siteAdmin: w.siteAdmin,
+            grants: w.roles.map((role) => ({ conferenceId: b.conferenceId, role, scope: [] })),
+          };
+          const rec: SubmissionRecord = w.conflicted
+            ? {
+                ...b.rec,
+                conflicts: [
+                  {
+                    id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+                    conferenceId: b.conferenceId,
+                    personId,
+                    submissionId: b.rec.submission.id,
+                    otherPersonId: null,
+                    kind: "declared",
+                    declaredBy: "reviewer",
+                  },
+                ],
+              }
+            : b.rec;
+          const viewer = w.as === "person" ? person : agent(person, w.as, b.conferenceId);
+          const out = projectSubmission(viewer, rec);
+          const access = submissionAccess(viewer, rec);
+          const onPage = listed(out);
+          for (const f of filesOf(b)) {
+            expect(mayReadFile(viewer, rec, f.id)).toBe(
+              viewer.kind === "person" && onPage.includes(f.id),
+            );
+          }
+          // Whatever the page lists is what the access is given, and never an identifying
+          // file under anonymized review, a file for the public, or a file for an agent.
+          expect(onPage).toEqual(
+            (filesGiven(access, rec, { agent: viewer.kind === "agent" }).files ?? []).map(
+              (f) => f.id,
+            ),
+          );
+          if (access === "reviewer_double") {
+            expect(findLeaks(out, b.m.files.identifying)).toEqual([]);
+          }
+          if (["none", "public", "public_metadata", "metadata", "metadata_own"].includes(access)) {
+            expect(findLeaks(out, allFiles(b))).toEqual([]);
+          }
+          if (viewer.kind === "agent") expect(findLeaks(out, allFiles(b))).toEqual([]);
+          // An id that is no file of this proposal is nobody's to read.
+          expect(mayReadFile(viewer, rec, "00000000-0000-4000-8000-ffffffffffff")).toBe(false);
+        },
+      ),
+      { numRuns: 3000 },
+    );
+  });
+
+  it("what a picture is said to show is looked through for the authors' details only where reviewers under anonymized review are shown it", () => {
+    fc.assert(
+      fc.property(withFiles(READING), (s) => {
+        const b = build(s);
+        const owner = asPerson(b.ownerId);
+        // The owner's affiliation, as the proposal lists it: one word is enough to be found.
+        const house = b.rec.contributions[0]?.entry?.affiliation ?? "";
+        const say = (fieldKey: string) => {
+          const rec = structuredClone(b.rec);
+          rec.people = b.rec.people;
+          const file = rec.submission.files?.find((f) => f.fieldKey === fieldKey);
+          if (file) file.description = `A plan of the gallery at ${house}`;
+          return projectCheck(owner, rec, 0)?.selfIdentification.map((w) => w.path) ?? [];
+        };
+        if (modeOf(b) === "double") {
+          expect(say("diagram")).toContain("fields.diagram");
+          // An identifying field is not shown to them, so nothing in it can name anyone to them.
+          expect(say("images")).not.toContain("fields.images");
+        } else {
+          expect(say("diagram")).toEqual([]);
+          expect(say("images")).toEqual([]);
+        }
+      }),
+      RUNS,
     );
   });
 });
