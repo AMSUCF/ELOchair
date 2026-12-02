@@ -14,57 +14,73 @@ import {
 
 /*
  * Facts derived from a submission and its people. Projections decide who sees them; these
- * functions only compute. Invitees are always described by what the owner typed, never by
- * their profile, until they confirm.
+ * functions only compute.
+ *
+ * What a proposal shows of a person is its own entry for them (spec 05, §1.4): the name, the
+ * affiliation, the bio and the link the owner keeps there. It is never their profile, which
+ * stays the account's own. Two things are still the account's: its address, which is the
+ * person's once they confirm, and what only the chairs read of someone confirmed (country,
+ * pronouns, ORCID iD: projections.ts).
  */
 
 export type ShownIdentity = {
   displayName: string | null;
   affiliation: string | null;
   email: string | null;
+  bio: string | null;
+  link: string | null;
 };
 
+const text = (value: string | null | undefined): string | null => (value?.trim() ? value : null);
+
 /**
- * How a contributor appears in every view, the chair's included: from their profile once they
- * confirm; until then (and after declining) only as the owner typed them.
+ * How a person on a proposal appears in every view that may show them, the chair's included:
+ * by the proposal's entry for them, while they are on it. Someone who declined or left has no
+ * entry: what is left of them, for the chairs alone, is what the owner typed when inviting,
+ * and an entry found on such a row all the same (an older version of the app could leave one)
+ * is shown to nobody.
+ *
+ * The address is the account's own once the person has confirmed, and what the owner typed
+ * until then: an invitation shows nothing of an account.
  */
 export function shownIdentity(c: Contribution, person: Person | undefined): ShownIdentity {
-  if (c.status === "confirmed") {
+  if (c.status === "declined") {
     return {
-      displayName: person?.displayName ?? null,
-      affiliation: person?.affiliation ?? null,
-      email: person?.email ?? null,
+      displayName: c.invitedName,
+      affiliation: c.invitedAffiliation,
+      email: c.invitedEmail,
+      bio: null,
+      link: null,
     };
   }
   return {
-    displayName: c.invitedName,
-    affiliation: c.invitedAffiliation,
-    email: c.invitedEmail,
+    displayName: text(c.entry?.name),
+    affiliation: text(c.entry?.affiliation),
+    email: c.status === "confirmed" ? (person?.email ?? null) : c.invitedEmail,
+    bio: text(c.entry?.bio),
+    link: text(c.entry?.link),
   };
 }
 
 const live = (cs: Contribution[]) => cs.filter((c) => c.status !== "declined");
 
-/** Identity details to look for in anonymized text (invitees: only what the owner typed). */
+/**
+ * Identity details to look for in anonymized text: the names and affiliations the proposal
+ * holds for its people (their entries), and for each the address shown with them. An ORCID iD
+ * is the account's own, and is looked for once its person has confirmed.
+ */
 export function identityHints(
   contributions: Contribution[],
   people: Map<string, Person>,
 ): IdentityHint[] {
   return live(contributions).map((c) => {
     const p = people.get(c.personId);
-    if (c.status === "confirmed" && p) {
-      return {
-        displayName: p.displayName,
-        affiliation: p.affiliation,
-        email: p.email,
-        orcid: p.orcid,
-      };
-    }
+    const shown = shownIdentity(c, p);
     return {
-      displayName: c.invitedName,
-      affiliation: c.invitedAffiliation,
-      email: c.invitedEmail ?? "",
-      orcid: null,
+      displayName: shown.displayName,
+      affiliation: shown.affiliation,
+      email: shown.email ?? "",
+      orcid: c.status === "confirmed" ? (p?.orcid ?? null) : null,
     };
   });
 }
@@ -97,12 +113,14 @@ export function selfIdFindings(
   return selfIdentificationWarnings(blindTexts(config, s), identityHints(contributions, people));
 }
 
-/** Rule violations, with contributor names taken from profiles or invitations. */
+/**
+ * Rule violations. Whether a person has a name is read from the proposal's entry for them: a
+ * profile has no part in what keeps a proposal valid.
+ */
 export function submissionIssues(
   config: ConferenceConfig,
   s: Submission,
   contributions: Contribution[],
-  people: Map<string, Person>,
 ): SubmissionIssue[] {
   return validateSubmission(
     config,
@@ -110,7 +128,7 @@ export function submissionIssues(
     contributions.map((c) => ({
       role: c.role,
       status: c.status,
-      hasName: Boolean(shownIdentity(c, people.get(c.personId)).displayName?.trim()),
+      hasName: shownIdentity(c, undefined).displayName !== null,
     })),
   );
 }

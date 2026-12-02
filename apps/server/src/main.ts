@@ -14,6 +14,7 @@ import {
 } from "./fixtures";
 import { deliverPending } from "./mail";
 import { createConferenceIfMissing, getConference, markReviewBegun } from "./repo";
+import { moveOverEntries } from "./services/entries";
 import { runNotifications } from "./services/notifications";
 
 const env = loadEnv();
@@ -28,6 +29,11 @@ if (env.MIGRATE_ON_START || !env.DATABASE_URL) await database.migrate();
 // there before the mark existed, or under an earlier version of the app) is marked now, before
 // any request is served: the guard on the review form's settings decides by the mark.
 await markReviewBegun(database.db, new Date());
+// What a proposal holds about its people (spec 05, §1.4): whoever is on a proposal without an
+// entry gets one, and an entry left for someone who declined goes. On a database this version
+// has always run on there is nothing to do; after a roll-back to a version from before the
+// entries, this puts right what that version left (services/entries.ts).
+await moveOverEntries(database.db);
 
 if (env.SEED_ON_START) {
   await createConferenceIfMissing(database.db, conferences.elo2026, "archived");

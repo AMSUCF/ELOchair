@@ -7,6 +7,8 @@ export const LIMITS = {
   affiliation: 300,
   pronouns: 60,
   bio: 5_000,
+  /** The link of a person's entry on a proposal (spec 05, §1.4): one https address. */
+  link: 500,
   query: 200,
   /** Machine keys (types, tracks, topics, custom fields...). */
   key: 64,

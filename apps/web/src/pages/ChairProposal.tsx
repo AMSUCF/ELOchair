@@ -3,6 +3,7 @@ import { localize, reviewPoolFor } from "@elochair/schema/pure";
 import { Link } from "react-router";
 import { answerOf } from "../answers";
 import type { ChairSubmission } from "../api";
+import { EntryText } from "../entries";
 import { formatDateTime } from "../format";
 import { LANG_NAMES, useT } from "../i18n";
 import { contribStatusKey, type IssueCode, issueLabelKey, modeKey } from "../labels";
@@ -158,15 +159,42 @@ export function ChairProposal({
         </section>
       ))}
       <h2>{t("editPeople")}</h2>
-      <ul>
+      {/* What is shown of each person is the proposal's own entry for them (spec 05, §1.4). */}
+      <p className="meta">{t("entryGuideChair")}</p>
+      <ul className="people">
         {people.map((c) => {
-          // Until someone confirms, they are what the owner typed, and nothing else.
+          // The entry while they are on the proposal; someone who declined or left has none,
+          // and is what the owner typed when inviting. Of an account: the address and the
+          // country of someone who has confirmed, and nothing until then.
           const contact = [c.email || c.invitedEmail, c.affiliation, c.country].filter(Boolean);
           return (
-            <li key={c.personId}>
-              {c.displayName ?? c.invitedName ?? "—"} · {roleName(t, lang, fallback, type, c.role)}{" "}
-              · {t(contribStatusKey(c.status))}
-              {contact.length > 0 && <p className="meta">{contact.join(" · ")}</p>}
+            <li key={c.personId} className="card">
+              <p>
+                <strong>{c.displayName ?? c.invitedName ?? t("entryNoName")}</strong>
+                {" · "}
+                {roleName(t, lang, fallback, type, c.role)} · {t(contribStatusKey(c.status))}
+                {contact.length > 0 && (
+                  <>
+                    <br />
+                    <span className="meta">{contact.join(" · ")}</span>
+                  </>
+                )}
+              </p>
+              {c.status !== "declined" && (
+                <EntryText
+                  bio={c.bio}
+                  link={c.link}
+                  language={sub.language}
+                  asked={config.rules.bio?.requested === true}
+                  counted={{
+                    config,
+                    savedBy: c.savedBy,
+                    savedAt: c.savedAt,
+                    people,
+                    viewerId: personId,
+                  }}
+                />
+              )}
             </li>
           );
         })}

@@ -409,6 +409,36 @@ summary {
   gap: 8px;
 }
 
+/*
+ * What a proposal holds about a person, in their card (entries.tsx): the bio as it was
+ * written, with its line breaks, and the link. A long word or address wraps: nothing in a card
+ * makes the page scroll sideways.
+ */
+.people .card > p:first-child {
+  margin-top: 0;
+}
+
+.people .card {
+  overflow-wrap: anywhere;
+}
+
+.entry-bio {
+  white-space: pre-wrap;
+  margin: 8px 0 4px;
+}
+
+.entry-link {
+  margin: 4px 0;
+}
+
+.entry-saved {
+  font-size: 0.875rem;
+}
+
+.entry-form {
+  margin-top: 8px;
+}
+
 .agreement {
   display: grid;
   gap: 4px;

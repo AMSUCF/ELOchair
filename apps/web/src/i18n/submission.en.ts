@@ -61,6 +61,51 @@ export const submissionEn = {
   editNone: "None",
   editPeople: "People",
   editOwnerNote: "owner",
+  // What a proposal holds about each of its people (spec 05, §1.4): the guideline, the card
+  // and the form.
+  entryGuideOwner:
+    "This is what the program will print about each person: you keep it here, and someone who has confirmed can correct their own.",
+  entryGuideCoauthor:
+    "This is what the program will print about each person: the proposal's owner keeps it, and you can correct your own.",
+  entryGuideInvitee:
+    "This is what the program will print about each person: the proposal's owner keeps it, and you can correct your own once you have confirmed.",
+  entryGuideChair:
+    "This is what the program will print about each person: the proposal's owner keeps it, and someone who has confirmed can correct their own.",
+  entryNoName: "No name yet",
+  entryNoBio: "No bio yet.",
+  entryWords: "{count} words",
+  entryWordsOfMax: "{count} of at most {max} words",
+  entrySavedBy: "Last saved by {name} on {when}.",
+  entrySavedByYou: "Last saved by you on {when}.",
+  entrySavedAt: "Last saved on {when}.",
+  entryEdit: "Edit name, bio and link",
+  entryFormFor: "Name, affiliation, bio and link: {name}",
+  entryName: "Name, as it should appear in the program",
+  entryBio: "Bio (optional)",
+  entryBioHelp: "One bio, in whichever language you write it.",
+  entryBioHelpMax: "One bio, in whichever language you write it, of at most {max} words.",
+  entryLink: "Link to a portfolio or website (optional)",
+  entryLinkHelp: "One web address that starts with https://",
+  entrySave: "Save",
+  entryCancel: "Cancel",
+  entryNoChanges: "There are no changes to save.",
+  entrySaved: "Saved what the program will print about {name}.",
+  entryNameRequired: "Enter the name as it should appear.",
+  entryNameInvalid:
+    "This name cannot be saved as written. Use one line with at least one letter or digit, at most {max} characters, without hidden formatting characters.",
+  entryAffiliationInvalid:
+    "This affiliation cannot be saved as written. Use one line with at least one letter or digit, at most {max} characters, without hidden formatting characters.",
+  entryBioInvalid:
+    "This bio cannot be saved as written. Use plain text of at most {max} characters.",
+  entryLinkInvalid:
+    "Enter one whole web address that starts with https://, such as https://example.org/portfolio, with no user name or password in it.",
+  entryLinkTooLong: "This address is too long: at most {max} characters.",
+  entryRestored:
+    "What you typed here and did not save was restored from this device. Review it, then save.",
+  entryRestoredMoved:
+    "What you typed here and did not save was restored from this device. Someone has saved these details since: check it before you save.",
+  entryStale:
+    "This proposal was changed elsewhere, and has been loaded again. What you typed is still in the form: check it, then save again.",
   peopleNeedsMore:
     "This proposal has {count} of the {min} people it needs. Add {missing} more before you submit.",
   peopleOfMax: "This proposal has {count} of the {max} people it can have.",
@@ -164,9 +209,10 @@ export const submissionEn = {
     "If you submit this, you will hold {count} of at most {max} lead or presenting roles in submitted proposals.",
   capOverDraft:
     "If you submit this, you will hold {count} lead or presenting roles; at most {max} can be on the program. If more are accepted, the chairs will ask you to choose.",
-  missingBios: "Some people have not added a bio yet (see Your account).",
+  missingBios:
+    "Some people have no bio yet. Add one under People, with “Edit name, bio and link” beside that person.",
   longBios:
-    "Some bios are longer than {max} words. Each person can shorten their own in Your account.",
+    "Some bios are longer than {max} words. Shorten each under People, with “Edit name, bio and link” beside that person.",
 
   issue_too_few_words: "At least {min} words needed ({count} now).",
   issue_too_many_words: "At most {max} words allowed ({count} now).",
@@ -181,7 +227,7 @@ export const submissionEn = {
   issue_lead_unconfirmed_as: "The person with the role “{role}” must have confirmed.",
   issue_role_not_offered: "This format does not offer that role. Choose one from the list.",
   issue_contributor_name_missing:
-    "Every person needs a name. A co-author who has not added one must add it in Your account.",
+    "Every person needs a name. Add it under People, with “Edit name, bio and link” beside that person.",
   issue_unknown_language: "Choose one of the conference's languages.",
   issue_too_long: "Too long (at most {max} characters).",
   issue_locked: "The format can only change while this is a draft.",
@@ -228,7 +274,8 @@ export const submissionEn = {
   profilePronouns: "Pronouns (optional)",
   profileOrcid: "ORCID iD (optional)",
   profileBio: "Bio in {lang}",
-  profileBioHelp: "Seen by chairs, never by anonymous reviewers.",
+  profileBioHelp:
+    "A proposal you start takes the bio in its own language as the start of yours. After that the proposal keeps its own, which is changed on the proposal's page.",
   profileSave: "Save profile",
   profileSaving: "Saving…",
   profileNoChanges: "There are no changes to save.",
@@ -248,8 +295,9 @@ export const submissionEn = {
     "This role counts toward the limit of {max} lead or presenting roles. Confirming would make it {count} for you.",
   invCapNot: "This role does not count toward the limit of presenting roles.",
   invYourName: "Your name",
-  invNameHelp: "Your own name, as it should appear on the program.",
-  invNameOwnerTyped: "The proposal's owner wrote your name as “{name}”.",
+  invNameHelp: "Your own name, for your account.",
+  invNameOwnerTyped:
+    "This proposal lists you as “{name}”. Once you have confirmed, you can correct that on the proposal's page.",
   invNameRequired: "Enter your name to confirm.",
   invNameInvalid:
     "Use letters or digits, at most {max} characters, without hidden formatting characters.",

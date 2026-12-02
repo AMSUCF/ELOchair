@@ -28,7 +28,7 @@ export const settingsEn = {
   settingsPoolOwnMode_single:
     "For {format}, reviewers always see the authors' names and affiliations, whatever is chosen below.",
   settingsPoolOwnMode_open:
-    "For {format}, reviewers always see the authors' names, affiliations and bios, whatever is chosen below.",
+    "For {format}, reviewers always see the authors' names, affiliations, bios and links, whatever is chosen below.",
   settingsCriterion: "Criterion: {name}",
   settingsLabel_title: "Title",
   settingsLabel_theme: "Theme",
@@ -105,7 +105,7 @@ export const settingsEn = {
   settingsBlind_double:
     "Anonymized: reviewers do not see who the authors are, or the answers marked as identifying (such as a link to the work)",
   settingsBlind_single: "Reviewers see the authors' names and affiliations",
-  settingsBlind_open: "Reviewers see the authors' names, affiliations and bios",
+  settingsBlind_open: "Reviewers see the authors' names, affiliations, bios and links",
   settingsBlindHint:
     "An anonymized review stays anonymized once a reviewer has been assigned, even if they are removed again: after that, it can no longer be changed to show the authors.",
   settingsGuidelinesHint:

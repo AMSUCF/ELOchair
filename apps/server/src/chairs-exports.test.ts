@@ -14,6 +14,7 @@ import {
   loadSubmissionRecords,
   saveConference,
 } from "./repo";
+import { giveEntries } from "./services/entries";
 import { queryAllSubmissions, querySubmissions } from "./services/submissions";
 import { call, makeTestApp, personId, signIn, type TestApp } from "./testkit";
 
@@ -105,6 +106,8 @@ async function insertSubmission(opts: {
     position: 0,
     status: "confirmed",
   });
+  // As the app does when a proposal is started: its owner's entry, from their profile.
+  await giveEntries(t.db, { submissionId: row!.id });
   return row!.id;
 }
 
@@ -160,6 +163,7 @@ beforeAll(async () => {
     .values(
       extraIds.map((id) => ({ submissionId: id, personId: author!.id, role: "lead", position: 0 })),
     );
+  await giveEntries(t.db, { conferenceId: s.conferenceId });
 }, 180_000);
 afterAll(() => t.close());
 
@@ -285,6 +289,7 @@ describe("CSV exports", () => {
         invitedName: "Typed Over Cap",
       },
     ]);
+    await giveEntries(t.db, { conferenceId: s.conferenceId });
     const out = await csv(`/api/conferences/${s.slug}/submissions.csv`, { cookie: chairCookie });
     const flag = (id: string) => out.rows.find((r) => r.id === id)?.over_presenter_cap;
     for (const id of led) expect(flag(id)).toBe("yes");
@@ -319,6 +324,8 @@ describe("CSV exports", () => {
       invitedName: "Typed Name",
       invitedAffiliation: "Typed Affiliation",
     });
+    // As the app does when someone is invited: their entry, from what the owner typed.
+    await giveEntries(t.db, { submissionId: target });
     const markers = ["SECRETPROFILE", "SECRETAFF", "SECRETPRONOUN", "SECRETBIO"];
     const contribs = await csv(`/api/conferences/${s.slug}/contributors.csv`, {
       cookie: chairCookie,
@@ -330,6 +337,8 @@ describe("CSV exports", () => {
       country: "",
       pronouns: "",
       has_bio: "",
+      bio: "",
+      link: "",
     });
     expect(findLeaks(contribs.text, markers)).toEqual([]);
     const subs = await csv(`/api/conferences/${s.slug}/submissions.csv`, { cookie: chairCookie });
@@ -339,14 +348,22 @@ describe("CSV exports", () => {
 });
 
 describe("csv.ts on a chair projection", () => {
-  const profile = {
-    displayName: "MARKER-NAME",
+  // What only an account holds, set on every row as if a projection had let it through: the
+  // export shows it for someone confirmed, and for nobody else.
+  const account = {
     email: "marker-account@example.org",
-    affiliation: "MARKER-AFF",
     country: "MARKER-COUNTRY",
     pronouns: "MARKER-PRONOUNS",
     orcid: null,
-    bios: { en: "MARKER-BIO" },
+  };
+  // The proposal's entry for the person: what the export shows of whoever is on the proposal.
+  const entry = {
+    displayName: "Entry Name",
+    affiliation: "Entry Affiliation",
+    bio: "An entry's bio",
+    link: "https://portfolio.example/entry",
+    savedBy: null,
+    savedAt: null,
   };
   const contributor = (over: Partial<ChairContributor>): ChairContributor => ({
     personId: "00000000-0000-4000-8000-000000000002",
@@ -354,7 +371,8 @@ describe("csv.ts on a chair projection", () => {
     position: 1,
     status: "invited",
     isOwner: false,
-    ...profile,
+    ...account,
+    ...entry,
     invitedEmail: "typed@example.org",
     invitedName: "Typed Name",
     invitedAffiliation: "Typed Affiliation",
@@ -385,12 +403,13 @@ describe("csv.ts on a chair projection", () => {
         position: 0,
         status: "confirmed",
         isOwner: true,
-        displayName: "Owner Profile Name",
+        displayName: "Owner Entry Name",
         email: "owner@example.org",
-        affiliation: "Owner Profile Affiliation",
+        affiliation: "Owner Entry Affiliation",
         country: "CO",
         pronouns: "she/her",
-        bios: { en: "A bio" },
+        bio: "The owner's bio,\nin two lines",
+        link: "https://owner.example/work",
         invitedEmail: null,
         invitedName: null,
         invitedAffiliation: null,
@@ -400,6 +419,12 @@ describe("csv.ts on a chair projection", () => {
         personId: "00000000-0000-4000-8000-000000000003",
         position: 2,
         status: "declined",
+        // Someone who declined has no entry. Were a row to hold one all the same, the export
+        // would show none of it.
+        displayName: "MARKER-ENTRY-NAME",
+        affiliation: "MARKER-ENTRY-AFF",
+        bio: "MARKER-ENTRY-BIO",
+        link: "https://marker-entry.example/",
         invitedEmail: "declined@example.org",
         invitedName: "Declined Typed",
         invitedAffiliation: null,
@@ -410,36 +435,61 @@ describe("csv.ts on a chair projection", () => {
     assignedReviewerIds: [],
     conflictCount: 0,
   };
-  const markers = ["MARKER-", "marker-account"];
+  const markers = ["MARKER-", "marker-account", "marker-entry"];
 
-  it("renders invited and declined contributors from the invitation fields only", () => {
+  it("shows whoever is on the proposal by its entry, and whoever declined as the owner typed them", () => {
     const text = contributorsCsv([row]);
     expect(findLeaks(text, markers)).toEqual([]);
-    const [, owner, invited, declined] = parseCsv(text);
+    const [header, owner, invited, declined] = parseCsv(text);
+    expect(header?.slice(5)).toEqual([
+      "name",
+      "email",
+      "affiliation",
+      "country",
+      "pronouns",
+      "has_bio",
+      "bio",
+      "link",
+    ]);
     expect(owner?.slice(5)).toEqual([
-      "Owner Profile Name",
+      "Owner Entry Name",
       "owner@example.org",
-      "Owner Profile Affiliation",
+      "Owner Entry Affiliation",
       "CO",
       "she/her",
       "yes",
+      "The owner's bio,\nin two lines",
+      "https://owner.example/work",
     ]);
+    // Someone invited: the entry the owner keeps for them, the address the owner typed, and
+    // nothing of an account (no country, no pronouns), whatever the row carries.
     expect(invited?.slice(5)).toEqual([
-      "Typed Name",
+      "Entry Name",
       "typed@example.org",
-      "Typed Affiliation",
+      "Entry Affiliation",
+      "",
+      "",
+      "yes",
+      "An entry's bio",
+      "https://portfolio.example/entry",
+    ]);
+    expect(declined?.slice(5)).toEqual([
+      "Declined Typed",
+      "declined@example.org",
+      "",
+      "",
+      "",
       "",
       "",
       "",
     ]);
-    expect(declined?.slice(5)).toEqual(["Declined Typed", "declined@example.org", "", "", "", ""]);
   });
 
-  it("lists invitees in submissions.csv by the name and address the owner typed", () => {
+  it("lists invitees in submissions.csv by the entry's name and the address the owner typed", () => {
     const config = ConferenceConfig.parse(conferences.elo2026);
     const text = submissionsCsv(config, [row], new Set());
     expect(findLeaks(text, markers)).toEqual([]);
-    expect(text).toContain("Typed Name <typed@example.org> (coauthor, invited)");
+    expect(text).toContain("Entry Name <typed@example.org> (coauthor, invited)");
     expect(text).not.toContain("Declined Typed");
   });
 });

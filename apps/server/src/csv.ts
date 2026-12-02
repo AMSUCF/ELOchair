@@ -52,28 +52,36 @@ function localTime(iso: string | null, timeZone: string): string {
 export const reference = (id: string) => id.slice(0, 8).toUpperCase();
 
 /**
- * Who a contributor row shows. Until someone confirms, only what the owner typed when inviting
- * (spec 1.2), never their own profile, even if they already have one: an invitee or a person who
- * declined never agreed to appear on this proposal.
+ * Who a contributor row shows, from the chair projection (spec 05, §1.4):
+ * - someone who is on the proposal, invited or confirmed: the proposal's own entry for them
+ *   (the name as it should appear, the affiliation, the bio and the link);
+ * - someone who declined or left: what the owner typed when inviting, and nothing else. They
+ *   have no entry, and this reads none for them whatever a row holds.
+ * The address, the country and the pronouns are the account's own, and are a confirmed
+ * person's alone: until someone confirms, the address is the one the owner typed, and there
+ * is no country and no pronouns, even if they already have a profile.
  */
 function shown(c: ChairContributor) {
-  if (c.status === "confirmed") {
+  if (c.status === "declined") {
     return {
-      name: c.displayName ?? c.invitedName ?? "",
-      email: c.email,
-      affiliation: c.affiliation ?? c.invitedAffiliation ?? "",
-      country: c.country ?? "",
-      pronouns: c.pronouns ?? "",
-      hasBio: Object.values(c.bios).some((b) => b.trim()),
+      name: c.invitedName ?? "",
+      email: c.invitedEmail ?? c.email,
+      affiliation: c.invitedAffiliation ?? "",
+      country: "",
+      pronouns: "",
+      bio: "",
+      link: "",
     };
   }
+  const confirmed = c.status === "confirmed";
   return {
-    name: c.invitedName ?? "",
-    email: c.invitedEmail ?? c.email,
-    affiliation: c.invitedAffiliation ?? "",
-    country: "",
-    pronouns: "",
-    hasBio: false,
+    name: c.displayName ?? "",
+    email: confirmed ? c.email : (c.invitedEmail ?? c.email),
+    affiliation: c.affiliation ?? "",
+    country: confirmed ? (c.country ?? "") : "",
+    pronouns: confirmed ? (c.pronouns ?? "") : "",
+    bio: c.bio ?? "",
+    link: c.link ?? "",
   };
 }
 
@@ -175,6 +183,8 @@ export function contributorsCsv(rows: ChairSubmission[]): string {
     "country",
     "pronouns",
     "has_bio",
+    "bio",
+    "link",
   ];
   const body = rows.flatMap((s) =>
     [...s.contributors]
@@ -192,7 +202,9 @@ export function contributorsCsv(rows: ChairSubmission[]): string {
           who.affiliation,
           who.country,
           who.pronouns,
-          who.hasBio ? "yes" : "",
+          who.bio ? "yes" : "",
+          who.bio,
+          who.link,
         ];
       }),
   );

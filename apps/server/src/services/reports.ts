@@ -124,7 +124,7 @@ export function conferenceOverview(
     withPendingInvitations: real.filter((r) => r.contributions.some((c) => c.status === "invited"))
       .length,
     incomplete: live.filter(
-      (r) => submissionIssues(config, r.submission, r.contributions, r.people).length > 0,
+      (r) => submissionIssues(config, r.submission, r.contributions).length > 0,
     ).length,
     withoutAvailableChair: real.filter(
       (r) => !chairs.some((p) => submissionAccess(p, r) === "chair"),

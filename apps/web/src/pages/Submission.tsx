@@ -34,6 +34,8 @@ import {
   type ReviewerSubmission,
   type Role,
 } from "../api";
+import { PersonEntry } from "../entries";
+import { entryScope } from "../entryForm";
 import { deadlineText, hasMinimum, numberLimits, ownTime } from "../format";
 import {
   cleanName,
@@ -193,6 +195,8 @@ export function SubmissionPage() {
         clearUnsaved(browserStore(), m.data.person.id, unsavedScope(id));
         // And what a reviewer left unsaved for a proposal that is no longer theirs to read.
         clearUnsaved(browserStore(), m.data.person.id, reviewScope(id));
+        // And what they had typed of their own entry on it.
+        clearUnsaved(browserStore(), m.data.person.id, entryScope(id, m.data.person.id));
       }
       setMissing(true);
       return;
@@ -257,8 +261,10 @@ export function SubmissionPage() {
       key={sub.id}
       sub={sub}
       conf={conf}
+      personId={me?.id ?? null}
       needsName={!me?.displayName?.trim()}
       onChanged={load}
+      onSaved={setSub}
     />
   );
 }
@@ -1183,6 +1189,8 @@ function People({
   onStale: () => void;
 }) {
   const { lang, t } = useT();
+  // The owner is the one looking: their own unsaved text is kept in this browser under their id.
+  const viewerId = sub.ownerPersonId;
   /** "Add a person" was pressed: its form is open under the button. */
   const [adding, setAdding] = useState(false);
   const [email, setEmail] = useState("");
@@ -1368,6 +1376,8 @@ function People({
   return (
     <section aria-labelledby="people-heading" className="stack wide">
       <h2 id="people-heading">{t("editPeople")}</h2>
+      {/* What each card is, and who can change it (spec 05, §1.4): one sentence. */}
+      <p className="meta">{t("entryGuideOwner")}</p>
       {/* How many people are on it, of how many the format needs or takes: said plainly, and
           as a notice while there are too few to submit. */}
       {editable && standing && (
@@ -1472,7 +1482,7 @@ function People({
       )}
       <ol className="people" id={fieldId("contributions")} tabIndex={-1}>
         {people.map((c: Contributor, i) => {
-          const who = c.displayName ?? c.email ?? "—";
+          const who = c.displayName ?? c.email ?? t("entryNoName");
           const named = (action: string) => t("editActionFor", { action, name: who });
           // The roles to choose from are the format's: all of them for someone who confirmed,
           // without the lead's for someone who has not. A role the format does not offer (kept
@@ -1483,7 +1493,7 @@ function People({
           return (
             <li key={c.personId} className="card">
               <p>
-                <strong>{who}</strong>
+                <strong>{c.displayName ?? t("entryNoName")}</strong>
                 {c.isOwner && <span className="meta"> ({t("editOwnerNote")})</span>}
                 <br />
                 <span className="meta">{[c.affiliation, c.email].filter(Boolean).join(" · ")}</span>
@@ -1493,6 +1503,26 @@ function People({
                   {t(contribStatusKey(c.status))}
                 </span>
               </p>
+              {/* What the program will print about them, and the form that changes it. */}
+              <PersonEntry
+                submissionId={sub.id}
+                version={sub.version}
+                language={sub.language}
+                config={config}
+                person={c}
+                who={who}
+                people={people}
+                viewerId={viewerId}
+                canEdit={editable}
+                locked={locked}
+                run={run}
+                onSaved={(s) => {
+                  onChange(s);
+                  onIssues([]);
+                }}
+                onStale={onStale}
+                announce={setStatus}
+              />
               {editable && kept && (
                 <p className="notice">
                   {t("editRoleNotOffered", { name: who, role: role(c.role) })}
@@ -1598,14 +1628,20 @@ function People({
 function ReadOnly({
   sub,
   conf,
+  personId,
   needsName,
   onChanged,
+  onSaved,
 }: {
   sub: MySubmission;
   conf: ConfInfo;
+  /** The person looking: one of the proposal's people. */
+  personId: string | null;
   /** The person's profile has no name yet: confirming asks for one. */
   needsName: boolean;
   onChanged: () => void;
+  /** The proposal as it is after this person saved their own entry. */
+  onSaved: (s: MySubmission) => void;
 }) {
   const { lang, t } = useT();
   const config = conf.config;
@@ -1627,6 +1663,12 @@ function ReadOnly({
   const withdrawn = sub.status === "withdrawn";
   // Confirming needs an open call and live work; declining and leaving are always possible.
   const canConfirm = openFor(conf) && !withdrawn;
+  // Someone who has confirmed can correct what the proposal holds about them, and nobody
+  // else's (spec 05, §1.4), while the proposal can still be changed.
+  const entriesOpen =
+    sub.view === "submitter" &&
+    openFor(conf) &&
+    (sub.status === "draft" || sub.status === "submitted");
 
   /** Say what happened in the status line and move focus there (the buttons may go away). */
   function announce(text: string) {
@@ -1736,14 +1778,51 @@ function ReadOnly({
             {sub.abstract}
           </p>
           <h2>{t("editPeople")}</h2>
-          <ul>
-            {people.map((c) => (
-              <li key={c.personId}>
-                {c.displayName ?? c.email ?? "—"} ·{" "}
-                {roleName(t, lang, config.defaultLanguage, type, c.role)} ·{" "}
-                {t(contribStatusKey(c.status))}
-              </li>
-            ))}
+          <p className="meta">
+            {t(sub.view === "invitee" ? "entryGuideInvitee" : "entryGuideCoauthor")}
+          </p>
+          <ul className="people">
+            {people.map((c) => {
+              const who = c.displayName ?? c.email ?? t("entryNoName");
+              return (
+                <li key={c.personId} className="card">
+                  <p>
+                    <strong>{c.displayName ?? t("entryNoName")}</strong>
+                    {c.isOwner && <span className="meta"> ({t("editOwnerNote")})</span>}
+                    <br />
+                    <span className="meta">
+                      {[
+                        c.affiliation,
+                        roleName(t, lang, config.defaultLanguage, type, c.role),
+                        t(contribStatusKey(c.status)),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  </p>
+                  <PersonEntry
+                    submissionId={sub.id}
+                    version={sub.version}
+                    language={sub.language}
+                    config={config}
+                    person={c}
+                    who={who}
+                    people={people}
+                    viewerId={personId}
+                    canEdit={entriesOpen && personId !== null && c.personId === personId}
+                    locked={busy}
+                    run={exclusive}
+                    onSaved={onSaved}
+                    onStale={() => {
+                      // Loaded again by itself: what was typed stays in the form.
+                      setMessage(t("entryStale"));
+                      onChanged();
+                    }}
+                    announce={setMessage}
+                  />
+                </li>
+              );
+            })}
           </ul>
         </>
       )}

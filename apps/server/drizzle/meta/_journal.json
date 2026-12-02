@@ -92,6 +92,20 @@
       "when": 1796052841459,
       "tag": "0012_test_people",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796201571834,
+      "tag": "0013_contribution_entries",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796201940548,
+      "tag": "0014_entries_moved_over",
+      "breakpoints": true
     }
   ]
 }

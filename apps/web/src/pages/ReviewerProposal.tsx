@@ -2,6 +2,7 @@ import type { ConferenceConfig } from "@elochair/schema";
 import { localize, reviewPoolFor } from "@elochair/schema/pure";
 import { answerOf } from "../answers";
 import type { ReviewerSubmission } from "../api";
+import { EntryText } from "../entries";
 import { LANG_NAMES, useT } from "../i18n";
 import { roleName } from "../roles";
 import { Localized, PageHeading } from "../ui";
@@ -117,14 +118,19 @@ export function ReviewerProposal({
       {sub.contributors && sub.contributors.length > 0 && (
         <>
           <h2>{t("editPeople")}</h2>
-          <ul>
+          <ul className="people">
             {sub.contributors.map((c, i) => (
               // The reviewer projection carries no person IDs; the order is the proposal's own.
+              // What arrives is what the committee's review shows: the names, and where the
+              // review is open the bio and the link too (the proposal's entries, spec 05, §1.4).
               // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list with nothing else to key on
-              <li key={i}>
-                {[c.displayName || "—", c.affiliation, roleName(t, lang, fallback, type, c.role)]
-                  .filter(Boolean)
-                  .join(" · ")}
+              <li key={i} className="card">
+                <p>
+                  {[c.displayName || "—", c.affiliation, roleName(t, lang, fallback, type, c.role)]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+                <EntryText bio={c.bio} link={c.link} language={sub.language} />
               </li>
             ))}
           </ul>

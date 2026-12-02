@@ -163,7 +163,8 @@ const LOCKS_PROPOSAL = /from "submissions" .* for no key update$/;
 const SHARES_CONFERENCE = /from "conferences" .* for share$/;
 const LOCKS_CONFERENCE = /from "conferences" .* for update$/;
 const READS_TEAM = /from "contributions"/;
-const WRITES_WORK = /^(insert into|update|delete from) "(submissions|contributions)"/;
+const WRITES_WORK =
+  /^(insert into|update|delete from) "(submissions|contributions|contribution_entries)"/;
 const first = (sent: string[], re: RegExp) => sent.findIndex((q) => re.test(q));
 // The conference's roles lock (services/roles.ts), shared to act as a chair or exclusive to
 // change who holds a role; and the locks that count a day's invitations, which have no name.
@@ -313,6 +314,38 @@ describe("a settings save and writes to submitted work", () => {
           call(w.t.public, "PATCH", sub(`/contributors/${await person(coauthor)}`), {
             cookie: owner,
             body: { version: await v(), role: "presenter" },
+          }),
+        200,
+      ],
+      // What the proposal holds about its people (spec 05, §1.4) is saved under the same
+      // locks: by the owner for anyone on it, and by someone confirmed for themself.
+      [
+        "save a person's entry",
+        async () =>
+          call(w.t.public, "PUT", sub(`/contributors/${await person(coauthor)}/entry`), {
+            cookie: owner,
+            body: {
+              version: await v(),
+              name: "Cora As Printed",
+              affiliation: null,
+              bio: "A bio the owner wrote.",
+              link: null,
+            },
+          }),
+        200,
+      ],
+      [
+        "correct one's own entry",
+        async () =>
+          call(w.t.public, "PUT", sub(`/contributors/${await person(coauthor)}/entry`), {
+            cookie: coauthorCookie,
+            body: {
+              version: await v(),
+              name: "Cora In Her Words",
+              affiliation: null,
+              bio: "A bio the owner wrote.",
+              link: "https://cora.example/",
+            },
           }),
         200,
       ],

@@ -42,6 +42,7 @@ import {
 } from "../repo";
 import { everAssigned } from "../services/assignments";
 import { decisionColumns } from "../services/decisions";
+import { giveEntries } from "../services/entries";
 import { capReportFor, chairsOf, conferenceOverview } from "../services/reports";
 import { stillChair } from "../services/roles";
 import { configToken, reviewConfig } from "../services/settings";
@@ -316,6 +317,9 @@ export const conferenceRoutes = new Hono<AppEnv>()
         position: 0,
         status: "confirmed",
       });
+      // What the proposal holds about its owner begins as the owner's own profile (spec 05,
+      // §1.4): the name, the affiliation and one bio. From here on it is the proposal's.
+      await giveEntries(tx, { submissionId: row.id });
       await audit(tx, viewer, {
         action: "submission.created",
         conferenceId: k.id,

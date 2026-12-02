@@ -1,5 +1,6 @@
 import {
   type BlindMode,
+  bioOverLimit,
   type ConferenceConfig,
   type Contribution,
   type ContributionRole,
@@ -19,14 +20,32 @@ import { managesConference, type Viewer } from "./viewer";
 /*
  * Projections: the only code that turns records into what a viewer may see.
  * Each output type is an explicit allow-list, so a new database column cannot leak by default.
- * Invitees appear as the owner typed them until they confirm, in every view, the chair's too.
- * Declined people appear only to chairs, and only as typed.
+ *
+ * What is shown of a person on a proposal is the proposal's own entry for them (spec 05,
+ * §1.4: a name, an affiliation, a bio and a link, kept by the proposal's owner), never their
+ * profile. Who is given an entry:
+ * - the proposal's people (its owner, whoever confirmed, whoever is invited) and its chairs:
+ *   all of it, with who last saved it and when;
+ * - its reviewers, as their committee's review allows: nothing under anonymized review, the
+ *   name and the affiliation where names are shown, the bio and the link too where review is
+ *   open; of people who confirmed only;
+ * - the public, once the proposal is published: of people who confirmed only;
+ * - an agent of tier M: never the bio or the link, also of a published proposal, and nothing
+ *   at all of the people of one that is not published.
+ * Declined people appear only to chairs, and only as the owner typed them when inviting: they
+ * have no entry.
  */
 
 export type PublicContributor = {
   displayName: string;
   affiliation: string | null;
   role: ContributionRole;
+  /**
+   * The person's bio and link, as the program prints them. Absent in what an agent of tier M
+   * is given of a published proposal: they are a person's text.
+   */
+  bio?: string | null;
+  link?: string | null;
 };
 
 export type PublicSubmission = {
@@ -84,12 +103,16 @@ export type ReviewerSubmission = {
   title: string;
   abstract: string;
   fields: Record<string, FieldValue>;
-  /** Confirmed contributors only; absent in double-blind review. Never includes email. */
+  /**
+   * Confirmed contributors only, as the proposal's entries have them; absent in double-blind
+   * review. The bio and the link are there in open review alone. Never includes email.
+   */
   contributors?: {
     displayName: string;
     affiliation: string | null;
     role: ContributionRole;
-    bios?: Record<string, string>;
+    bio?: string | null;
+    link?: string | null;
   }[];
 };
 
@@ -99,8 +122,17 @@ export type SubmitterContributor = {
   position: number;
   status: ContributionStatus;
   isOwner: boolean;
+  /** The proposal's entry for the person (spec 05, §1.4): what the program will print. */
   displayName: string | null;
   affiliation: string | null;
+  bio: string | null;
+  link: string | null;
+  /**
+   * Who last saved the entry, and when: the proposal's owner or the person themself. Both are
+   * null for an entry nobody has saved since it was made.
+   */
+  savedBy: string | null;
+  savedAt: string | null;
   /** Hidden from invitees until they confirm. */
   email: string | null;
 };
@@ -140,18 +172,27 @@ export type ChairContributor = {
   status: ContributionStatus;
   isOwner: boolean;
   /**
-   * Confirmed people: from their profile (the name may be empty for people who never set one).
-   * Invited and declined people: what the owner typed, and no profile details at all (null
-   * country, pronouns and ORCID, no bios), so an invitation reveals nothing about an account.
+   * The proposal's entry for the person (spec 05, §1.4), while they are on it: the name, the
+   * affiliation, the bio and the link, with who last saved it and when. Someone who declined
+   * or left has none: their name and affiliation are what the owner typed when inviting, and
+   * they have no bio and no link.
    */
   displayName: string | null;
-  email: string;
   affiliation: string | null;
+  bio: string | null;
+  link: string | null;
+  savedBy: string | null;
+  savedAt: string | null;
+  /** The account's address once the person has confirmed; what the owner typed until then. */
+  email: string;
+  /**
+   * The account's own, of confirmed people only: invited and declined people have null here,
+   * so an invitation reveals nothing about an account.
+   */
   country: string | null;
   pronouns: string | null;
   /** Self-declared until ORCID sign-in exists. */
   orcid: string | null;
-  bios: Record<string, string>;
   /** What the owner typed when inviting (null for the owner). */
   invitedEmail: string | null;
   invitedName: string | null;
@@ -218,15 +259,20 @@ function core(s: Submission): SubmissionCore {
   };
 }
 
+/**
+ * Who last saved a person's entry, and when: for the proposal's people and its chairs. Nothing
+ * of it for someone who declined or left, whatever a row holds.
+ */
+const saved = (c: Contribution): { savedBy: string | null; savedAt: string | null } =>
+  c.status === "declined" || !c.entry
+    ? { savedBy: null, savedAt: null }
+    : { savedBy: c.entry.savedByPersonId, savedAt: c.entry.savedAt };
+
 /** Who reviews it now: a reviewer whose assignment was released is not among them. */
 const reviewerIds = (rec: SubmissionRecord) => rec.assignments.map((a) => a.reviewerId).sort();
 const issueCodes = (rec: SubmissionRecord) =>
   [
-    ...new Set(
-      submissionIssues(rec.config, rec.submission, rec.contributions, rec.people).map(
-        (i) => i.code,
-      ),
-    ),
+    ...new Set(submissionIssues(rec.config, rec.submission, rec.contributions).map((i) => i.code)),
   ].sort();
 const selfIdCount = (rec: SubmissionRecord) =>
   selfIdFindings(rec.config, rec.submission, rec.contributions, rec.people).length;
@@ -241,6 +287,7 @@ export function renderSubmission(
     case "none":
       return null;
     case "public":
+    case "public_metadata":
       return {
         view: "public",
         id: s.id,
@@ -252,11 +299,16 @@ export function renderSubmission(
         title: s.title,
         abstract: s.abstract,
         fields: fieldsWhere(rec, (f) => f.public),
-        contributors: confirmed(rec.contributions).map((c) => ({
-          displayName: person(c.personId)?.displayName ?? "",
-          affiliation: person(c.personId)?.affiliation ?? null,
-          role: c.role,
-        })),
+        contributors: confirmed(rec.contributions).map((c) => {
+          const shown = shownIdentity(c, undefined);
+          return {
+            displayName: shown.displayName ?? "",
+            affiliation: shown.affiliation,
+            role: c.role,
+            // A person's own text: for the public, and never for an agent of tier M.
+            ...(access === "public" ? { bio: shown.bio, link: shown.link } : {}),
+          };
+        }),
       };
     case "metadata":
     case "metadata_own":
@@ -312,13 +364,13 @@ export function renderSubmission(
       };
       if (blindMode !== "double") {
         out.contributors = confirmed(rec.contributions).map((c) => {
-          const p = person(c.personId);
+          const entry = shownIdentity(c, undefined);
           const shown = {
-            displayName: p?.displayName ?? "",
-            affiliation: p?.affiliation ?? null,
+            displayName: entry.displayName ?? "",
+            affiliation: entry.affiliation,
             role: c.role,
           };
-          return blindMode === "open" ? { ...shown, bios: { ...(p?.bios ?? {}) } } : shown;
+          return blindMode === "open" ? { ...shown, bio: entry.bio, link: entry.link } : shown;
         });
       }
       return out;
@@ -338,6 +390,9 @@ export function renderSubmission(
             isOwner: c.personId === s.ownerPersonId,
             displayName: shown.displayName,
             affiliation: shown.affiliation,
+            bio: shown.bio,
+            link: shown.link,
+            ...saved(c),
             email: access === "submitter" ? shown.email : null,
           };
         }),
@@ -347,8 +402,9 @@ export function renderSubmission(
         ...core(s),
         view: "chair",
         contributors: ordered(rec.contributions).map((c) => {
-          // Chairs too see a profile only once its owner confirms: until then (and after
-          // declining) the person is what the owner typed, and nothing else.
+          // Chairs too read an account only once its person confirms, and then only what no
+          // entry holds: its address, country, pronouns and ORCID iD. Until then (and after
+          // declining) there is what the owner typed, and nothing else.
           const p = c.status === "confirmed" ? person(c.personId) : undefined;
           const shown = shownIdentity(c, p);
           return {
@@ -358,12 +414,14 @@ export function renderSubmission(
             status: c.status,
             isOwner: c.personId === s.ownerPersonId,
             displayName: shown.displayName,
-            email: shown.email ?? c.invitedEmail ?? "",
             affiliation: shown.affiliation,
+            bio: shown.bio,
+            link: shown.link,
+            ...saved(c),
+            email: shown.email ?? c.invitedEmail ?? "",
             country: p?.country ?? null,
             pronouns: p?.pronouns ?? null,
             orcid: p?.orcid ?? null,
-            bios: { ...(p?.bios ?? {}) },
             invitedEmail: c.invitedEmail,
             invitedName: c.invitedName,
             invitedAffiliation: c.invitedAffiliation,
@@ -523,11 +581,17 @@ export type SubmissionCheck = {
   selfIdentification: { path: string; kind: string }[];
   /** The viewer's own count across submitted work (null for chairs or when there is no cap). */
   presenterCap: { count: number; max: number } | null;
-  /** Positions of confirmed contributors without a bio, when the conference asks for bios. */
+  /**
+   * Positions of the people on the proposal (invited or confirmed) whose entry has no bio,
+   * when the conference asks for bios. A note, and nothing more: it keeps no proposal from
+   * being submitted.
+   */
   missingBios: number[];
   /**
-   * Positions of confirmed contributors with a bio (in any language) longer than the
-   * conference's rules.bio.maxWords. Empty when the conference sets no bio rules.
+   * Positions of the people on the proposal whose entry's bio is longer than the conference's
+   * rules.bio.maxWords (bioOverLimit): one that was there before the entries, or before the
+   * limit was lowered. A save of such a bio is refused; one that is there is a note. Empty when
+   * the conference sets no bio rules.
    */
   longBios: number[];
 };
@@ -542,9 +606,9 @@ export function projectCheck(
   if (access !== "submitter" && access !== "invitee" && access !== "chair") return null;
   const { config, submission, contributions, people } = rec;
   const cap = config.rules.presenterCap;
-  const maxBioWords = config.rules.bio?.maxWords;
+  const bioOf = (c: Contribution) => shownIdentity(c, undefined).bio;
   return {
-    issues: submissionIssues(config, submission, contributions, people),
+    issues: submissionIssues(config, submission, contributions),
     selfIdentification: selfIdFindings(config, submission, contributions, people).map((w) => ({
       path: w.path,
       kind: w.kind,
@@ -554,18 +618,12 @@ export function projectCheck(
         ? { count: ownCapCount, max: cap.max }
         : null,
     missingBios: config.rules.bio?.requested
-      ? confirmed(contributions)
-          .filter((c) => Object.values(people.get(c.personId)?.bios ?? {}).every((b) => !b.trim()))
+      ? live(contributions)
+          .filter((c) => bioOf(c) === null)
           .map((c) => c.position)
       : [],
-    longBios: maxBioWords
-      ? confirmed(contributions)
-          .filter((c) =>
-            Object.entries(people.get(c.personId)?.bios ?? {}).some(
-              ([lang, bio]) => countWords(bio, lang) > maxBioWords,
-            ),
-          )
-          .map((c) => c.position)
-      : [],
+    longBios: live(contributions)
+      .filter((c) => bioOverLimit(config, submission.language, bioOf(c)) !== null)
+      .map((c) => c.position),
   };
 }

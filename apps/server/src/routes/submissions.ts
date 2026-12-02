@@ -1,15 +1,19 @@
 import {
+  canEditEntry,
   mayCheckAddress,
   projectAddressCheck,
   projectCheck,
   projectSubmission,
+  shownIdentity,
   submissionAccess,
   submissionIssues,
   timingAllows,
 } from "@elochair/policy";
 import {
   AddressCheckInput,
+  bioOverLimit,
   ContributorChangeInput,
+  EntryInput,
   findType,
   formatDeadline,
   InviteInput,
@@ -30,6 +34,7 @@ import type { Db } from "../db/client";
 import {
   agreementAcks,
   conflicts,
+  contributionEntries,
   contributions,
   invitationSends,
   invitationTokens,
@@ -47,10 +52,12 @@ import {
 } from "../repo";
 import { addressFacts } from "../services/addressCheck";
 import { everHadReviewer } from "../services/assignments";
+import { dropEntry, giveEntries } from "../services/entries";
 import {
   mailContext,
   mailRoleName,
   mutateSubmission,
+  ownerName,
   personLang,
   requireVersion,
   unprocessable,
@@ -241,7 +248,7 @@ export const submissionRoutes = new Hono<AppEnv>()
         if (sizes.length) unprocessable(sizes);
         if (next.status === "submitted") {
           // Submitted work must stay valid: refuse the edit rather than save an invalid proposal.
-          const issues = submissionIssues(conference.config, next, rec.contributions, rec.people);
+          const issues = submissionIssues(conference.config, next, rec.contributions);
           if (issues.length) unprocessable(issues);
         }
         await tx
@@ -324,7 +331,7 @@ export const submissionRoutes = new Hono<AppEnv>()
       async ({ tx, rec, conference, now, mail }) => {
         requireVersion(rec, input.version);
         const config = conference.config;
-        const issues = submissionIssues(config, rec.submission, rec.contributions, rec.people);
+        const issues = submissionIssues(config, rec.submission, rec.contributions);
         const accepted = new Set(input.acceptedAgreements.map((a) => `${a.key}@${a.version}`));
         if (config.agreements.some((a) => !accepted.has(`${a.key}@${a.version}`))) {
           issues.push({ path: "agreements", code: "agreements_required" });
@@ -533,7 +540,8 @@ export const submissionRoutes = new Hono<AppEnv>()
           });
         }
 
-        // Never write what the owner typed into anyone's profile: it goes on the invitation.
+        // Never write what the owner typed into anyone's profile: it goes on the invitation,
+        // and is where the proposal's entry for the person starts (spec 05, §1.4).
         const invitee = await findOrCreatePerson(tx, email);
         const existing = rec.contributions.find((x) => x.personId === invitee.id);
         if (existing?.status === "declined")
@@ -565,6 +573,9 @@ export const submissionRoutes = new Hono<AppEnv>()
           invitedAt: now,
           lastSentAt: now,
         });
+        // What the proposal holds about them begins as what was typed here: nothing of the
+        // address's account, whether or not it has one.
+        await giveEntries(tx, { submissionId: id });
         // Whoever has seen a submission as its co-author may never review it, even after declining.
         await tx.insert(conflicts).values({
           conferenceId: conference.id,
@@ -576,12 +587,7 @@ export const submissionRoutes = new Hono<AppEnv>()
         if (rec.submission.status === "submitted") {
           const after = await loadSubmission(tx, id, "any");
           const issues = after
-            ? submissionIssues(
-                conference.config,
-                after.rec.submission,
-                after.rec.contributions,
-                after.rec.people,
-              )
+            ? submissionIssues(conference.config, after.rec.submission, after.rec.contributions)
             : [];
           if (issues.length) unprocessable(issues);
         }
@@ -597,12 +603,11 @@ export const submissionRoutes = new Hono<AppEnv>()
           now,
           callCloses: new Date(conference.config.deadlines.submissionsClose),
         });
-        const owner = rec.people.get(viewer.personId);
         const ctx = mailContext(conference, rec, input.lang, origin);
         await mail(
           "invitation",
           invitationMessage(conference.config, input.lang, email, {
-            ownerName: owner?.displayName ?? null,
+            ownerName: ownerName(rec),
             conference: ctx.conference,
             format: ctx.format,
             role: input.role,
@@ -733,7 +738,7 @@ export const submissionRoutes = new Hono<AppEnv>()
             });
         }
         if (rec.submission.status === "submitted") {
-          const issues = submissionIssues(conference.config, rec.submission, updated, rec.people);
+          const issues = submissionIssues(conference.config, rec.submission, updated);
           if (issues.length) unprocessable(issues);
         }
         for (const x of updated) {
@@ -783,10 +788,11 @@ export const submissionRoutes = new Hono<AppEnv>()
         if (!mine) throw new Refusal(404, "not_found");
         const remaining = rec.contributions.filter((x) => x.personId !== target);
         if (rec.submission.status === "submitted") {
-          const issues = submissionIssues(conference.config, rec.submission, remaining, rec.people);
+          const issues = submissionIssues(conference.config, rec.submission, remaining);
           if (issues.length) unprocessable(issues);
         }
-        // The invitation conflict stays: they have seen the submission.
+        // The invitation conflict stays: they have seen the submission. What the proposal
+        // held about them goes with their place on it (the entry's foreign key).
         await tx
           .delete(contributions)
           .where(and(eq(contributions.submissionId, id), eq(contributions.personId, target)));
@@ -803,6 +809,84 @@ export const submissionRoutes = new Hono<AppEnv>()
           targetType: "submission",
           targetId: id,
           details: { personId: target },
+        });
+      },
+    );
+    return c.json(await projected(c, id));
+  })
+
+  .put("/:id/contributors/:personId/entry", async (c) => {
+    // What the proposal holds about one of its people (spec 05, §1.4): the name as it should
+    // appear, an affiliation, a bio and a link. A change to the proposal like any other: by
+    // whoever the policy lets (the owner for anyone on it, someone confirmed for themself), in
+    // the call's window, on the proposal's version, audited, and submitted work stays valid.
+    const viewer = writer(c);
+    const input = EntryInput.parse(await json(c));
+    const id = idParam(c.req.param("id"));
+    const target = idParam(c.req.param("personId"));
+    await mutateSubmission(
+      c.get("deps"),
+      viewer,
+      id,
+      "edit_entry",
+      async ({ tx, rec, conference, now }) => {
+        // Someone who may save an entry here, and not this one: a co-author and another
+        // person's. Then whether there is such a person on the proposal at all.
+        const theirs = rec.contributions.find(
+          (x) => x.personId === target && x.status !== "declined",
+        );
+        if (!canEditEntry(viewer, rec, target)) {
+          throw theirs ? new Refusal(403, "forbidden") : new Refusal(404, "not_found");
+        }
+        if (!theirs) throw new Refusal(404, "not_found");
+        requireVersion(rec, input.version);
+        const before = theirs.entry;
+        const next = {
+          name: input.name,
+          affiliation: input.affiliation,
+          bio: input.bio?.trim() ? input.bio.trim() : null,
+          link: input.link,
+        };
+        const changed = (["name", "affiliation", "bio", "link"] as const).filter(
+          (k) => (before?.[k] ?? null) !== next[k],
+        );
+        // Nothing to save: the entry stands as it is, with whoever saved it last.
+        if (before && changed.length === 0) return;
+        // The bio's length is the conference's rule. One that is over it is refused where it
+        // is written: a bio that was there already (from before the entries, or before the
+        // limit was lowered) does not keep the rest of the entry from being saved.
+        const over = changed.includes("bio")
+          ? bioOverLimit(conference.config, rec.submission.language, next.bio)
+          : null;
+        if (over) unprocessable([{ path: "bio", code: "too_many_words", params: over }]);
+        if (rec.submission.status === "submitted") {
+          const after = rec.contributions.map((x) =>
+            x.personId === target
+              ? { ...x, entry: { ...next, savedByPersonId: viewer.personId, savedAt: null } }
+              : x,
+          );
+          const issues = submissionIssues(conference.config, rec.submission, after);
+          if (issues.length) unprocessable(issues);
+        }
+        const saved = { ...next, savedAt: now, savedByPersonId: viewer.personId };
+        await tx
+          .insert(contributionEntries)
+          .values({ submissionId: id, personId: target, ...saved })
+          .onConflictDoUpdate({
+            target: [contributionEntries.submissionId, contributionEntries.personId],
+            set: saved,
+          });
+        await tx
+          .update(submissions)
+          .set({ version: rec.submission.version + 1, updatedAt: now })
+          .where(eq(submissions.id, id));
+        // Which values changed, and whose entry it is: never a word of them.
+        await audit(tx, viewer, {
+          action: "contributor.entry_saved",
+          conferenceId: conference.id,
+          targetType: "submission",
+          targetId: id,
+          details: { personId: target, changed: [...changed].sort() },
         });
       },
     );
@@ -869,7 +953,7 @@ export const submissionRoutes = new Hono<AppEnv>()
         await mail(
           "invitation",
           invitationMessage(conference.config, lang, mine.invitedEmail, {
-            ownerName: rec.people.get(viewer.personId)?.displayName ?? null,
+            ownerName: ownerName(rec),
             conference: ctx.conference,
             format: ctx.format,
             role: mine.role,
@@ -913,6 +997,9 @@ export const submissionRoutes = new Hono<AppEnv>()
           .where(
             and(eq(contributions.submissionId, id), eq(contributions.personId, viewer.personId)),
           );
+        // Their bio and their link go with them, and what was corrected of their name: what
+        // is left for the chairs is what the owner typed when inviting (spec 05, §1.4).
+        await dropEntry(tx, id, viewer.personId);
         await tx
           .update(submissions)
           .set({ version: rec.submission.version + 1, updatedAt: now })
@@ -929,13 +1016,10 @@ export const submissionRoutes = new Hono<AppEnv>()
             "invitation_answered",
             answeredMessage(conference.config, lang, owner.email, {
               conference: ctx.conference,
-              // As in the confirm and decline notices: the name the owner typed, else the
-              // address they invited.
+              // As in the confirm and decline notices: the name the proposal had for them,
+              // which the owner has read on its page, else the address they invited.
               who:
-                mine?.invitedName ??
-                mine?.invitedEmail ??
-                rec.people.get(viewer.personId)?.displayName ??
-                "—",
+                (mine && shownIdentity(mine, undefined).displayName) ?? mine?.invitedEmail ?? "—",
               answer: "left",
               link: ctx.link,
             }),

@@ -2,6 +2,12 @@
  * Blindness suite. Every person, title, abstract and field value carries a unique marker; we
  * project each record for each kind of viewer, serialize the result, and assert that no marker
  * the viewer must not see appears anywhere in it.
+ *
+ * A person is marked twice (spec 05, §1.4): in their profile, which is the account's own, and
+ * in the proposal's entry for them, which is what a proposal shows. The two never hold the
+ * same marker, so a view that shows a profile where it should show an entry is caught.
+ * Everyone has an entry here, whoever they are: also someone who declined, who in the
+ * database has none, since the policy is what holds when a row is wrong.
  */
 import {
   type Assignment,
@@ -71,6 +77,28 @@ type Built = {
     invitedTyped: string[];
     /** What the owner typed for people who declined. */
     declinedTyped: string[];
+    /**
+     * What the proposal holds about each person (spec 05, §1.4): everyone's, then by where
+     * the person stands. A link's marker is its host, in lower case as a link's host is.
+     */
+    entryNames: string[];
+    entryAffiliations: string[];
+    entryBios: string[];
+    entryLinks: string[];
+    /** The whole entries (name, affiliation, bio, link) of people who confirmed. */
+    confirmedEntries: string[];
+    /** The names and affiliations alone of people who confirmed. */
+    confirmedNamed: string[];
+    /** The whole entries of people still invited, and of people who declined. */
+    invitedEntries: string[];
+    declinedEntries: string[];
+    /**
+     * Who last saved each entry, and when: one id that is nobody else's here, and a time for
+     * each person. For the proposal's people and its chairs, and for nobody else.
+     */
+    savers: string[];
+    /** The times on the entries of people who declined: shown to nobody. */
+    declinedSaved: string[];
     content: string[]; // title, abstract
     identifyingFields: string[];
     otherFields: string[];
@@ -123,6 +151,8 @@ const reading = scenarioIn(READING);
 const beforeReview = scenarioIn(BEFORE_REVIEW);
 
 const COUNTRIES = ["AR", "BR", "CL", "MX", "PE", "UY"];
+/** Who is marked as having last saved every entry: an id no scenario gives anyone. */
+const SAVER = "5a5a5a5a-5a5a-4a5a-8a5a-5a5a5a5a5a5a";
 
 /**
  * A valid ORCID iD (ISO 7064 MOD 11-2 check digit), unique to `seed`, whose check digit is X.
@@ -170,6 +200,16 @@ function build({
     unconfirmedProfile: [],
     invitedTyped: [],
     declinedTyped: [],
+    entryNames: [],
+    entryAffiliations: [],
+    entryBios: [],
+    entryLinks: [],
+    confirmedEntries: [],
+    confirmedNamed: [],
+    invitedEntries: [],
+    declinedEntries: [],
+    savers: [SAVER],
+    declinedSaved: [],
     content: [],
     identifyingFields: [],
     otherFields: [],
@@ -223,6 +263,29 @@ function build({
       if (cstatus === "invited") m.invitedTyped.push(...values);
       if (cstatus === "declined") m.declinedTyped.push(...values);
     }
+    // The proposal's entry for the person, last saved by the owner. Someone who declined is
+    // given one too: no row should hold it, and no view may show it if one does.
+    const entry = {
+      name: `LISTED${i}x${tag}`,
+      affiliation: `HOUSE${i}x${tag}`,
+      bio: `VITA${i}x${tag}`,
+      link: `https://folio${i}x${tag}.example/work`,
+      savedByPersonId: SAVER,
+      savedAt: `2027-01-1${i}T09:00:00Z`,
+    };
+    m.savers.push(entry.savedAt);
+    if (cstatus === "declined") m.declinedSaved.push(entry.savedAt);
+    const whole = [entry.name, entry.affiliation, entry.bio, `folio${i}x${tag}`];
+    m.entryNames.push(entry.name);
+    m.entryAffiliations.push(entry.affiliation);
+    m.entryBios.push(entry.bio);
+    m.entryLinks.push(`folio${i}x${tag}`);
+    if (cstatus === "confirmed") {
+      m.confirmedEntries.push(...whole);
+      m.confirmedNamed.push(entry.name, entry.affiliation);
+    }
+    if (cstatus === "invited") m.invitedEntries.push(...whole);
+    if (cstatus === "declined") m.declinedEntries.push(...whole);
     contributions.push({
       submissionId,
       personId: pid,
@@ -230,6 +293,7 @@ function build({
       position: i,
       status: cstatus,
       ...typed,
+      entry,
     });
   }
 
@@ -335,11 +399,31 @@ const identity = (b: Built) => [
 ];
 /** Profile details nobody but chairs sees (of confirmed people only). */
 const chairOnly = (b: Built) => [...b.m.pronouns, ...b.m.orcids];
-/** Everything about people who have not confirmed: their profiles and what the owner typed. */
+/**
+ * What a profile holds that a proposal has an entry for: a name, an affiliation, bios. The
+ * profile stays the account's own (spec 05, §1.4): no view of a proposal shows any of these,
+ * of anyone, to anyone.
+ */
+const profileOnly = (b: Built) => [...b.m.names, ...b.m.affiliations, ...b.m.bios];
+/** Everything a proposal holds about its people: every entry, whole. */
+const entries = (b: Built) => [
+  ...b.m.entryNames,
+  ...b.m.entryAffiliations,
+  ...b.m.entryBios,
+  ...b.m.entryLinks,
+];
+/** The text of the entries that only some may read: the bios and the links. */
+const entryTexts = (b: Built) => [...b.m.entryBios, ...b.m.entryLinks];
+/**
+ * Everything about people who have not confirmed: their profiles, what the owner typed, and
+ * the proposal's entries for them.
+ */
 const unconfirmed = (b: Built) => [
   ...b.m.unconfirmedProfile,
   ...b.m.invitedTyped,
   ...b.m.declinedTyped,
+  ...b.m.invitedEntries,
+  ...b.m.declinedEntries,
 ];
 
 /**
@@ -378,16 +462,26 @@ const strangerLike = (viewer: PersonViewer): PersonViewer => ({
   personId: "99999999-9999-4999-8999-999999999999",
 });
 
-/** What the blind mode of a proposal's format keeps from its reviewers. */
+/**
+ * What the blind mode of a proposal's format keeps from its reviewers. Under anonymized
+ * review that is everything about its people: every entry, whole. Where names are shown, the
+ * bios and the links stay hidden; where review is open, nothing of a confirmed person's entry
+ * is. In every mode: every profile, every address, and everyone who has not confirmed.
+ */
 function hiddenFromReviewer(b: Built): string[] {
   const mode = effectiveBlindMode(b.rec.config, b.rec.submission.typeKey);
   const forbidden =
     mode === "double"
-      ? [...identity(b), ...b.m.identifyingFields, ...unconfirmed(b)]
+      ? [...entries(b), ...b.m.identifyingFields]
       : mode === "single"
-        ? [...b.m.emails, ...b.m.bios, ...chairOnly(b), ...unconfirmed(b)]
-        : [...b.m.emails, ...chairOnly(b), ...unconfirmed(b)];
-  return [...forbidden, ...b.m.unknownField];
+        ? entryTexts(b)
+        : [];
+  return [...forbidden, ...identity(b), ...unconfirmed(b), ...b.m.savers, ...b.m.unknownField];
+}
+/** What a reviewer is shown of the proposal's people under its blind mode: the rest of it. */
+function shownToReviewer(b: Built): string[] {
+  const mode = effectiveBlindMode(b.rec.config, b.rec.submission.typeKey);
+  return mode === "double" ? [] : mode === "single" ? b.m.confirmedNamed : b.m.confirmedEntries;
 }
 
 describe("reviewers", () => {
@@ -401,6 +495,31 @@ describe("reviewers", () => {
         expect(valuesIn(out, b.m.countries)).toEqual([]);
         // ...while still getting what they need to review.
         expect(findLeaks(out, b.m.content)).toEqual(b.m.content);
+        // And of its people what the committee's review shows: the proposal's entries for
+        // those who confirmed, by their names where names are shown, whole where it is open.
+        expect(findLeaks(out, shownToReviewer(b))).toEqual(shownToReviewer(b));
+      }),
+      RUNS,
+    );
+  });
+
+  it("under anonymized review are given nothing the proposal holds about its people, whoever saved it and whatever it says", () => {
+    // The scientific committee is double-blind: a reviewer of an anonymized format is given
+    // no name, no affiliation, no bio and no link, of anyone on the proposal, and no list of
+    // people at all, in any phase in which they read. A bio that names its person, and a link
+    // whose address does, change nothing of what the reviewer is given.
+    fc.assert(
+      fc.property(reading, fc.string(), (s, written) => {
+        const b = build(s);
+        if (effectiveBlindMode(b.rec.config, b.rec.submission.typeKey) !== "double") return;
+        const out = projectSubmission(reviewer(b), b.rec);
+        expect(out?.view).toBe("reviewer");
+        expect(findLeaks(out, entries(b))).toEqual([]);
+        expect(out && "contributors" in out).toBe(false);
+        for (const c of b.rec.contributions) {
+          if (c.entry) c.entry.bio = `${written} ${c.entry.name} ${c.entry.affiliation}`;
+        }
+        expect(projectSubmission(reviewer(b), b.rec)).toEqual(out);
       }),
       RUNS,
     );
@@ -504,8 +623,10 @@ describe("reviewers", () => {
         if (effectiveBlindMode(b.rec.config, b.rec.submission.typeKey) !== "double") return;
         b.rec.submission.abstract = "As shown before (Quintanilla 2020), electronic literature";
         const a = projectSubmission(reviewer(b), b.rec);
-        const owner = b.rec.people.get(b.ownerId)!;
-        b.rec.people.set(b.ownerId, { ...owner, displayName: "Ana Quintanilla" });
+        // The name the proposal has for its owner is what is looked for in anonymized text.
+        const own = b.rec.contributions.find((c) => c.personId === b.ownerId)!;
+        own.entry = { ...own.entry!, name: "Ana Quintanilla" };
+        expect(projectSubmission(chair(b), b.rec)).toMatchObject({ selfIdWarningCount: 1 });
         expect(projectSubmission(reviewer(b), b.rec)).toEqual(a);
       }),
       RUNS,
@@ -523,6 +644,7 @@ describe("tier M agents (cloud-safe)", () => {
         const forbidden = [
           ...identity(b),
           ...unconfirmed(b),
+          ...entries(b),
           ...b.m.content,
           ...b.m.identifyingFields,
           ...b.m.otherFields,
@@ -567,7 +689,7 @@ describe("tier M agents (cloud-safe)", () => {
     );
   });
 
-  it("get only what is already public once a submission is published", () => {
+  it("get only what is already public once a submission is published, without its people's bios and links", () => {
     fc.assert(
       fc.property(scenario, (s) => {
         const b = build(s);
@@ -576,17 +698,78 @@ describe("tier M agents (cloud-safe)", () => {
         expect(out?.view).toBe("public");
         expect(
           findLeaks(out, [
-            ...b.m.emails,
-            ...b.m.bios,
-            ...chairOnly(b),
+            ...identity(b),
+            ...entryTexts(b),
+            ...b.m.savers,
             ...b.m.otherFields,
             ...b.m.unknownField,
             ...unconfirmed(b),
           ]),
         ).toEqual([]);
         expect(valuesIn(out, b.m.countries)).toEqual([]);
+        // The names the program prints are public, as they were: those of the people who
+        // confirmed, as the proposal has them.
+        expect(findLeaks(out, b.m.confirmedNamed)).toEqual(b.m.confirmedNamed);
       }),
       RUNS,
+    );
+  });
+
+  it("are never given a bio or a link of anyone on a proposal: in any status, whoever their owner is", () => {
+    // An agent of tier M runs on someone else's computers. What a person wrote about
+    // themself is never handed to one (spec 05, §1.4), also once it is public: whoever its
+    // owner is to the proposal (its chair, its owner, a co-author, its reviewer, a stranger,
+    // a site admin), whatever the status and the phase.
+    fc.assert(
+      fc.property(
+        scenario,
+        fc.constantFrom(...SubmissionStatus.options),
+        fc.boolean(),
+        fc.constantFrom<"chair" | "owner" | "coauthor" | "reviewer" | "stranger">(
+          "chair",
+          "owner",
+          "coauthor",
+          "reviewer",
+          "stranger",
+        ),
+        fc.boolean(),
+        fc.boolean(),
+        (s, status, sentIn, who, chairs, siteAdmin) => {
+          const b = build(s);
+          b.rec.submission.status = status;
+          b.rec.submission.submittedAt =
+            status === "draft" || !sentIn ? null : b.rec.submission.submittedAt;
+          const personId =
+            who === "chair"
+              ? b.chairId
+              : who === "owner"
+                ? b.ownerId
+                : who === "coauthor"
+                  ? (b.rec.contributions[1]?.personId ?? b.ownerId)
+                  : who === "reviewer"
+                    ? b.reviewerId
+                    : "99999999-9999-4999-8999-999999999999";
+          const owner: PersonViewer = {
+            kind: "person",
+            personId,
+            siteAdmin,
+            grants: [
+              ...(chairs
+                ? [{ conferenceId: b.conferenceId, role: "chair" as const, scope: [] }]
+                : []),
+              ...(who === "reviewer"
+                ? [{ conferenceId: b.conferenceId, role: "reviewer" as const, scope: [] }]
+                : []),
+            ],
+          };
+          const out = projectSubmission(agent(owner, "M", b.conferenceId), b.rec);
+          expect(findLeaks(out, entryTexts(b))).toEqual([]);
+          expect(findLeaks(out, [...profileOnly(b), ...b.m.emails, ...b.m.savers])).toEqual([]);
+          // While it is not published, nothing of its people at all.
+          if (status !== "published") expect(findLeaks(out, entries(b))).toEqual([]);
+        },
+      ),
+      { numRuns: 1000 },
     );
   });
 });
@@ -627,7 +810,20 @@ describe("contributors and invitations", () => {
     grants,
   });
 
-  it("the owner and co-authors see invitees only as typed: never an unconfirmed profile", () => {
+  /** The addresses the owner typed for people still invited. */
+  const invitedAddresses = (b: Built) =>
+    b.rec.contributions.flatMap((c) =>
+      c.status === "invited" && c.invitedEmail ? [c.invitedEmail] : [],
+    );
+  /** The entries of everyone who is on the proposal: confirmed or invited, never declined. */
+  const liveEntries = (b: Built) => [...b.m.confirmedEntries, ...b.m.invitedEntries];
+  /** The account addresses of the people who confirmed. */
+  const confirmedAddresses = (b: Built) =>
+    b.rec.contributions.flatMap((c) =>
+      c.status === "confirmed" ? [b.rec.people.get(c.personId)?.email ?? ""] : [],
+    );
+
+  it("the owner and co-authors see everyone on the proposal by its entries: never a profile, and nothing of whoever declined", () => {
     fc.assert(
       fc.property(scenario, (s) => {
         const b = build(s);
@@ -635,30 +831,60 @@ describe("contributors and invitations", () => {
           const out = projectSubmission(asPerson(c.personId), b.rec);
           expect(out?.view).toBe("submitter");
           expect(
-            findLeaks(out, [...b.m.unconfirmedProfile, ...chairOnly(b), ...b.m.declinedTyped]),
+            findLeaks(out, [
+              ...profileOnly(b),
+              ...b.m.unconfirmedProfile,
+              ...chairOnly(b),
+              ...b.m.declinedTyped,
+              ...b.m.declinedEntries,
+              ...b.m.declinedSaved,
+            ]),
           ).toEqual([]);
           expect(valuesIn(out, b.m.countries)).toEqual([]);
-          expect(findLeaks(out, b.m.invitedTyped)).toEqual(b.m.invitedTyped);
+          // The proposal's entries for whoever is on it, whole, with who saved each and when;
+          // the address of someone confirmed is their account's, of someone invited the one
+          // the owner typed.
+          const shown = [...liveEntries(b), ...confirmedAddresses(b), ...invitedAddresses(b)];
+          expect(findLeaks(out, shown)).toEqual(shown);
+          expect(findLeaks(out, [SAVER])).toEqual([SAVER]);
+          // What the owner typed of an invited person's name is where their entry began, and
+          // is not what is shown: the entry is.
+          const typedNames = b.rec.contributions.flatMap((x) =>
+            x.status === "invited" ? [x.invitedName ?? "", x.invitedAffiliation ?? ""] : [],
+          );
+          expect(findLeaks(out, typedNames)).toEqual([]);
         }
       }),
       RUNS,
     );
   });
 
-  it("chairs see invited and declined people only as typed, never their profiles", () => {
+  it("chairs see everyone on the proposal by its entries, whoever declined only as typed, and of an account only what no entry holds", () => {
     fc.assert(
       fc.property(scenario, (s) => {
         const b = build(s);
         const out = projectSubmission(chair(b), b.rec);
         expect(out?.view).toBe("chair");
-        expect(findLeaks(out, b.m.unconfirmedProfile)).toEqual([]);
+        // Never a profile's name, affiliation or bio, of anyone; never anything of the
+        // account of someone who has not confirmed; never an entry of someone who declined.
+        expect(
+          findLeaks(out, [
+            ...profileOnly(b),
+            ...b.m.unconfirmedProfile,
+            ...b.m.declinedEntries,
+            ...b.m.declinedSaved,
+          ]),
+        ).toEqual([]);
         expect(valuesIn(out, b.m.unconfirmedCountries)).toEqual([]);
-        // ...while confirmed people appear in full, and everyone else as typed.
+        // The entries of whoever is on it, whole; whoever declined, and the address of
+        // whoever is invited, as the owner typed them.
         const typed = [...b.m.invitedTyped, ...b.m.declinedTyped];
         expect(findLeaks(out, typed)).toEqual(typed);
+        expect(findLeaks(out, liveEntries(b))).toEqual(liveEntries(b));
+        // Of a confirmed person's account: the address, the pronouns and the ORCID iD.
         const confirmed = (xs: string[]) => xs.filter((x) => !b.m.unconfirmedProfile.includes(x));
-        const shown = confirmed([...identity(b)]);
-        expect(findLeaks(out, shown)).toEqual(shown);
+        const account = confirmed([...b.m.emails, ...b.m.pronouns, ...b.m.orcids]);
+        expect(findLeaks(out, account)).toEqual(account);
         const countries = b.m.countries.filter((c) => !b.m.unconfirmedCountries.includes(c));
         expect(valuesIn(out, countries)).toEqual([...countries].sort());
       }),
@@ -666,28 +892,51 @@ describe("contributors and invitations", () => {
     );
   });
 
-  it("an invited contributor appears to chairs exactly as the owner typed them", () => {
+  it("an invited contributor appears to chairs by the proposal's entry, and one who declined exactly as the owner typed them", () => {
     const b = example();
     const out = projectSubmission(chair(b), b.rec);
     if (out?.view !== "chair") throw new Error("expected the chair view");
     const [owner, invited, declined] = out.contributors;
-    expect(owner).toMatchObject({ status: "confirmed", displayName: "NAME0x00000000" });
+    expect(owner).toMatchObject({
+      status: "confirmed",
+      displayName: "LISTED0x00000000",
+      affiliation: "HOUSE0x00000000",
+      bio: "VITA0x00000000",
+      link: "https://folio0x00000000.example/work",
+      savedBy: SAVER,
+      savedAt: "2027-01-10T09:00:00Z",
+      email: "mail0x00000000@example.test",
+    });
     expect(owner?.pronouns).toBe("PRON0x00000000");
     expect(owner?.country).toBe("AR");
-    for (const [c, i] of [
-      [invited, 1],
-      [declined, 2],
-    ] as const) {
-      expect(c).toMatchObject({
-        displayName: `INVNM${i}x00000000`,
-        email: `invmb${i}x00000000@example.test`,
-        affiliation: `INVORG${i}x00000000`,
-        country: null,
-        pronouns: null,
-        orcid: null,
-        bios: {},
-      });
-    }
+    // Invited: the entry, the address the owner typed, and nothing of an account.
+    expect(invited).toMatchObject({
+      status: "invited",
+      displayName: "LISTED1x00000000",
+      affiliation: "HOUSE1x00000000",
+      bio: "VITA1x00000000",
+      link: "https://folio1x00000000.example/work",
+      email: "invmb1x00000000@example.test",
+      country: null,
+      pronouns: null,
+      orcid: null,
+    });
+    // Declined: what the owner typed when inviting, and no entry, whatever the row holds.
+    expect(declined).toMatchObject({
+      status: "declined",
+      displayName: "INVNM2x00000000",
+      email: "invmb2x00000000@example.test",
+      affiliation: "INVORG2x00000000",
+      bio: null,
+      link: null,
+      savedBy: null,
+      savedAt: null,
+      country: null,
+      pronouns: null,
+      orcid: null,
+    });
+    // No view holds a profile's bios any more: there is no such key.
+    expect(JSON.stringify(out)).not.toContain('"bios"');
   });
 
   it("an invitee sees the submission but nobody's email, and no unconfirmed profile", () => {
@@ -703,14 +952,19 @@ describe("contributors and invitations", () => {
           .filter((e): e is string => !!e);
         expect(
           findLeaks(out, [
+            ...profileOnly(b),
             ...b.m.emails,
             ...typedEmails,
             ...b.m.unconfirmedProfile,
             ...chairOnly(b),
             ...b.m.declinedTyped,
+            ...b.m.declinedEntries,
+            ...b.m.declinedSaved,
           ]),
         ).toEqual([]);
         expect(valuesIn(out, b.m.countries)).toEqual([]);
+        // One of the proposal's people: they read its entries, their own among them.
+        expect(findLeaks(out, liveEntries(b))).toEqual(liveEntries(b));
       }),
       RUNS,
     );
@@ -734,7 +988,7 @@ describe("contributors and invitations", () => {
         const b = build(s);
         const out = projectSubmission(chair(b, b.ownerId), b.rec);
         expect(out?.view).toBe("submitter");
-        expect(findLeaks(out, [b.reviewerId, ...b.m.bios])).toEqual([]);
+        expect(findLeaks(out, [b.reviewerId, ...b.m.bios, ...chairOnly(b)])).toEqual([]);
       }),
       RUNS,
     );
@@ -792,25 +1046,56 @@ describe("contributors and invitations", () => {
     );
   });
 
-  it("the public sees published work only, confirmed people only, without private fields", () => {
+  it("the public sees published work only, confirmed people only by the proposal's entries, without private fields", () => {
     fc.assert(
       fc.property(scenario, (s) => {
         const b = build(s);
+        // Nothing of anyone until it is published: no entry, in any other status.
         expect(projectSubmission({ kind: "public" }, b.rec)).toBeNull();
         b.rec.submission.status = "published";
         const out = projectSubmission({ kind: "public" }, b.rec);
         expect(out?.view).toBe("public");
         expect(
           findLeaks(out, [
-            ...b.m.emails,
-            ...b.m.bios,
-            ...chairOnly(b),
+            ...identity(b),
+            ...b.m.savers,
             ...b.m.otherFields,
             ...b.m.unknownField,
             ...unconfirmed(b),
           ]),
         ).toEqual([]);
         expect(valuesIn(out, b.m.countries)).toEqual([]);
+        // What the program prints of the people who confirmed: their entries, whole.
+        expect(findLeaks(out, b.m.confirmedEntries)).toEqual(b.m.confirmedEntries);
+      }),
+      RUNS,
+    );
+  });
+
+  it("a profile's name, affiliation and bios are in no view of a proposal, and neither is the entry of someone who declined: for anyone", () => {
+    // The profile stays the account's own (spec 05, §1.4), and an entry goes when its person
+    // declines or leaves. Both hold for every viewer there is, in every status: the owner, a
+    // co-author, an invitee, someone who declined, a chair, a chair who is on it, the
+    // reviewer, the public, and an agent of either tier.
+    fc.assert(
+      fc.property(scenario, fc.constantFrom(...SubmissionStatus.options), (s, status) => {
+        const b = build(s);
+        b.rec.submission.status = status;
+        const never = [...profileOnly(b), ...b.m.declinedEntries, ...b.m.declinedSaved];
+        const viewers = [
+          ...b.rec.contributions.map((c) => asPerson(c.personId)),
+          chair(b),
+          chair(b, b.ownerId),
+          reviewer(b),
+          { kind: "public" as const },
+          agent(chair(b), "M", b.conferenceId),
+          agent(chair(b), "C", b.conferenceId),
+          agent(chair(b, b.ownerId), "M", b.conferenceId),
+          agent(chair(b, b.ownerId), "C", b.conferenceId),
+        ];
+        for (const viewer of viewers) {
+          expect(findLeaks(projectSubmission(viewer, b.rec), never)).toEqual([]);
+        }
       }),
       RUNS,
     );
@@ -840,33 +1125,44 @@ describe("the submission check", () => {
     );
   });
 
-  it("flags confirmed contributors whose bio is longer than the configured limit", () => {
+  it("notes whoever is on the proposal without a bio, or with one longer than the conference's limit: by its entries, never a profile", () => {
     const words = (n: number) => Array.from({ length: n }, (_, i) => `palabra${i}`).join(" ");
     const b = example({
-      nContrib: 4,
-      statuses: ["confirmed", "confirmed", "invited", "confirmed", "confirmed", "confirmed"],
+      nContrib: 5,
+      statuses: ["confirmed", "confirmed", "invited", "confirmed", "declined", "confirmed"],
     });
     const max = b.rec.config.rules.bio?.maxWords;
     expect(max).toBe(300);
-    const [owner, coauthor, invitee, other] = b.rec.contributions.map(
-      (c) => b.rec.people.get(c.personId)!,
-    );
-    // Too long in one language of two; exactly at the limit; too long but not confirmed.
-    owner!.bios = { es: "Corta.", en: words(301) };
-    coauthor!.bios = { es: words(300) };
-    invitee!.bios = { pt: words(400) };
-    other!.bios = { pt: `${words(300)}, ${words(1)}.` };
+    expect(b.rec.config.rules.bio?.requested).toBe(true);
+    const [owner, coauthor, invitee, other, gone] = b.rec.contributions;
+    const bio = (c: Contribution | undefined, text: string | null) => {
+      if (c?.entry) c.entry.bio = text;
+    };
+    // Over the limit; exactly at it; over it and only invited; none at all; and someone who
+    // declined, whose entry (no row should hold one) counts for nothing.
+    bio(owner, words(301));
+    bio(coauthor, words(300));
+    bio(invitee, `${words(300)}, ${words(1)}.`);
+    bio(other, "  ");
+    bio(gone, words(400));
+    // Every profile is long, and has bios: none of it is read.
+    for (const p of b.rec.people.values()) p.bios = { es: words(500), en: words(500) };
     const viewer: PersonViewer = {
       kind: "person",
       personId: b.ownerId,
       siteAdmin: false,
       grants: [],
     };
-    expect(projectCheck(viewer, b.rec, 0)?.longBios).toEqual([0, 3]);
-    // Without bio rules, nothing is too long.
+    expect(projectCheck(viewer, b.rec, 0)).toMatchObject({ longBios: [0, 2], missingBios: [3] });
+    // Without profiles at all, the same.
+    expect(projectCheck(viewer, { ...b.rec, people: new Map() }, 0)).toMatchObject({
+      longBios: [0, 2],
+      missingBios: [3],
+    });
+    // Without bio rules, nothing is too long and nothing is missing.
     b.rec.config = CONFIGS[0]!;
     expect(b.rec.config.rules.bio).toBeUndefined();
-    expect(projectCheck(viewer, b.rec, 0)?.longBios).toEqual([]);
+    expect(projectCheck(viewer, b.rec, 0)).toMatchObject({ longBios: [], missingBios: [] });
   });
 
   it("is not available to reviewers, strangers or agents", () => {
@@ -1027,6 +1323,8 @@ describe("test proposals and test people", () => {
   const everything = (b: Built) => [
     ...identity(b),
     ...unconfirmed(b),
+    ...entries(b),
+    ...b.m.savers,
     ...b.m.content,
     ...b.m.identifyingFields,
     ...b.m.otherFields,
@@ -1177,8 +1475,19 @@ describe("test proposals and test people", () => {
           // The owner, a co-author, the assigned reviewer or the chair, by id; any roles, a site
           // admin even; themselves or an agent of theirs: and a test person all the same.
           const out = projectSubmission(viewerOf(b, { ...w, testOf }), b.rec);
-          // An agent whose token is for another conference is given nothing of this one, as ever.
-          expect(out).toEqual(w.as !== "person" && !w.tokenHere ? null : forPublic);
+          // An agent whose token is for another conference is given nothing of this one, as
+          // ever; and an agent of tier M what the public is without the people's bios and
+          // links, as ever too (spec 05, §1.4).
+          const forM =
+            forPublic?.view === "public"
+              ? {
+                  ...forPublic,
+                  contributors: forPublic.contributors.map(({ bio: _b, link: _l, ...c }) => c),
+                }
+              : forPublic;
+          expect(out).toEqual(
+            w.as !== "person" && !w.tokenHere ? null : w.as === "M" ? forM : forPublic,
+          );
           if (status !== "published") expect(findLeaks(out, everything(b))).toEqual([]);
         },
       ),

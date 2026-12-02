@@ -7,6 +7,7 @@ export * from "./deadline";
 export * from "./decisions";
 export * from "./domain";
 export * from "./dressing";
+export * from "./entry";
 export * from "./i18n";
 export * from "./inputs";
 export * from "./invisible";

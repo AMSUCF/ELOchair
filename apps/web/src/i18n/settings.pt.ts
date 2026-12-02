@@ -31,7 +31,7 @@ export const settingsPt: Record<keyof typeof settingsEn, string> = {
   settingsPoolOwnMode_single:
     "Em {format}, quem revê vê sempre os nomes e as instituições das pessoas autoras, seja qual for a escolha abaixo.",
   settingsPoolOwnMode_open:
-    "Em {format}, quem revê vê sempre os nomes, as instituições e as biografias das pessoas autoras, seja qual for a escolha abaixo.",
+    "Em {format}, quem revê vê sempre os nomes, as instituições, as biografias e as ligações das pessoas autoras, seja qual for a escolha abaixo.",
   settingsCriterion: "Critério: {name}",
   settingsLabel_title: "Título",
   settingsLabel_theme: "Tema",
@@ -110,7 +110,8 @@ export const settingsPt: Record<keyof typeof settingsEn, string> = {
   settingsBlind_double:
     "Anónima: quem revê não vê quem são as pessoas autoras, nem as respostas marcadas como identificativas (por exemplo, uma ligação para a obra)",
   settingsBlind_single: "Quem revê vê os nomes e as instituições das pessoas autoras",
-  settingsBlind_open: "Quem revê vê os nomes, as instituições e as biografias das pessoas autoras",
+  settingsBlind_open:
+    "Quem revê vê os nomes, as instituições, as biografias e as ligações das pessoas autoras",
   settingsBlindHint:
     "Uma revisão anónima continua anónima depois de uma proposta ter sido atribuída a alguém para a rever, mesmo que essa pessoa seja retirada depois: a partir daí, já não pode ser alterada para mostrar as pessoas autoras.",
   settingsGuidelinesHint:
