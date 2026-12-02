@@ -1427,7 +1427,7 @@ function People({
     <section aria-labelledby="people-heading" className="stack wide">
       <h2 id="people-heading">{t("editPeople")}</h2>
       {/* What each card is, and who can change it (spec 05, §1.4): one sentence. */}
-      <p className="meta">{t("entryGuideOwner")}</p>
+      <p className="meta">{t(editable ? "entryGuideOwner" : "entryGuideClosed")}</p>
       {/* How many people are on it, of how many the format needs or takes: said plainly, and
           as a notice while there are too few to submit. */}
       {editable && standing && (
@@ -1851,7 +1851,15 @@ function ReadOnly({
           </p>
           <h2>{t("editPeople")}</h2>
           <p className="meta">
-            {t(sub.view === "invitee" ? "entryGuideInvitee" : "entryGuideCoauthor")}
+            {t(
+              sub.view === "invitee"
+                ? canConfirm
+                  ? "entryGuideInvitee"
+                  : "entryGuideClosed"
+                : entriesOpen
+                  ? "entryGuideCoauthor"
+                  : "entryGuideClosed",
+            )}
           </p>
           <ul className="people">
             {people.map((c) => {

@@ -75,6 +75,8 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
     "Isto é o que o programa vai imprimir sobre cada pessoa: é mantido por quem criou a proposta, e poderá corrigir o que é seu depois de confirmar.",
   entryGuideChair:
     "Isto é o que o programa vai imprimir sobre cada pessoa: é mantido por quem criou a proposta, e quem tiver confirmado pode corrigir o que é seu.",
+  entryGuideClosed:
+    "Isto é o que o programa vai imprimir sobre cada pessoa. Já não pode ser alterado aqui.",
   entryNoName: "Ainda sem nome",
   entryNoBio: "Ainda sem biografia.",
   entryWords: "{count} palavras",

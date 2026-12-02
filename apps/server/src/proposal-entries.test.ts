@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import type { Hono } from "hono";
+import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runCli } from "./cli";
 import type { AppEnv } from "./context";
@@ -541,6 +542,31 @@ describe("saving an entry", () => {
     });
     expect(stale.status).toBe(409);
     expect(stale.json).toEqual({ error: "stale", version: s.version });
+    // The version is asked first of whoever may save here at all: a page that is out of
+    // date is told so, whatever else has become of the entry it was about.
+    for (const target of [ids.owner, ids.stranger]) {
+      const old = await save({ cookie: cookies.co }, { id: s.id, version: s.version - 1 }, target, {
+        name: "Too Late",
+      });
+      expect(old.status, target).toBe(409);
+    }
+    // And of nobody else: someone the proposal is not shown to learns no version from it.
+    const outside = await save(
+      { cookie: cookies.stranger },
+      { id: s.id, version: s.version - 1 },
+      ids.co,
+      { name: "Too Late" },
+    );
+    expect(outside.status).toBe(404);
+    expect(outside.json).toEqual({ error: "not_found" });
+    const invited = await save(
+      { cookie: cookies.invitee },
+      { id: s.id, version: s.version - 1 },
+      ids.invitee,
+      { name: "Too Late" },
+    );
+    expect(invited.status).toBe(403);
+    expect(invited.json).toEqual({ error: "forbidden" });
     // The same values again: the entry stands as it is, with whoever saved it last.
     const now = of(await read(cookies.co, s.id), "co") as Person;
     const audits = async () =>
@@ -1414,7 +1440,6 @@ describe("moving over: the migration", () => {
     for (const e of journal.entries.slice(0, first)) {
       writeFileSync(join(before, `${e.tag}.sql`), readFileSync(join(all, `${e.tag}.sql`)));
     }
-    const { mkdirSync } = await import("node:fs");
     mkdirSync(join(before, "meta"));
     writeFileSync(
       join(before, "meta/_journal.json"),
@@ -1661,3 +1686,281 @@ describe("test people and test proposals (spec 04)", () => {
     expect((await t.db.select().from(contributionEntries)).length).toBe(realBefore);
   });
 });
+
+/*
+ * The in-memory database runs one statement at a time, so nothing above can show what happens
+ * when two saves meet, and it is not the Postgres the app runs on. On Postgres
+ * (TEST_DATABASE_URL, as for settings-locks.test.ts and people.test.ts) they do run at once,
+ * and the two migrations are run by the server they are written for. Run this before a release
+ * that touches the entries:
+ *   docker run --rm -d --name elochair-entries -e POSTGRES_PASSWORD=entries \
+ *     -p 127.0.0.1:55477:5432 postgres:16
+ *   TEST_DATABASE_URL=postgres://postgres:entries@127.0.0.1:55477/postgres \
+ *     npx vitest run apps/server/src/proposal-entries.test.ts
+ */
+describe.skipIf(!process.env.TEST_DATABASE_URL)(
+  "on Postgres, entries and requests made at the same moment",
+  () => {
+    let pg: TestApp;
+    const run = Date.now();
+    const slug = `entries-pg-${run}`;
+    const mail = (who: string) => `pe-pg-${run}-${who}@example.org`;
+    const who = {} as Record<"owner" | "co" | "other", { cookie: string; id: string }>;
+    const pgSave = (
+      cookie: string,
+      s: { id: string; version: number },
+      target: string,
+      bio: string,
+    ) =>
+      call(pg.public, "PUT", `/api/submissions/${s.id}/contributors/${target}/entry`, {
+        cookie,
+        body: { version: s.version, name: "A Name", affiliation: null, bio, link: null },
+      });
+    const pgRows = (submissionId: string) =>
+      pg.db
+        .select()
+        .from(contributionEntries)
+        .where(eq(contributionEntries.submissionId, submissionId));
+    /** A draft with the owner and one person invited, who confirms where asked. */
+    async function proposal(confirmed: boolean): Promise<Sub> {
+      const made = await call(pg.public, "POST", `/api/conferences/${slug}/submissions`, {
+        cookie: who.owner.cookie,
+        body: { typeKey: "talk", language: "en", participationMode: "in_person" },
+      });
+      expect(made.status, JSON.stringify(made.json)).toBe(201);
+      await pg.db.delete(invitationSends);
+      const invited = await call(
+        pg.public,
+        "POST",
+        `/api/submissions/${made.json.id}/contributors`,
+        {
+          cookie: who.owner.cookie,
+          body: {
+            version: made.json.version,
+            email: mail("co"),
+            role: "coauthor",
+            lang: "en",
+            name: "Typed Co",
+          },
+        },
+      );
+      expect(invited.status, JSON.stringify(invited.json)).toBe(201);
+      if (!confirmed) return invited.json;
+      const answered = await call(pg.public, "POST", `/api/me/invitations/${made.json.id}/answer`, {
+        cookie: who.co.cookie,
+        body: { answer: "confirm", acceptedAgreements: AGREEMENTS, displayName: "Cora Co" },
+      });
+      expect(answered.status, JSON.stringify(answered.json)).toBe(200);
+      return (
+        await call(pg.public, "GET", `/api/submissions/${made.json.id}`, {
+          cookie: who.owner.cookie,
+        })
+      ).json;
+    }
+
+    beforeAll(async () => {
+      pg = await makeTestApp({}, { databaseUrl: process.env.TEST_DATABASE_URL });
+      pg.deps.limits.writesPerPerson = new RateLimiter(100_000, 60_000);
+      pg.deps.limits.linkPerIp = new RateLimiter(100_000, 60_000);
+      pg.setNow(NOW);
+      await saveConference(pg.db, theCall(slug), "cfp_open");
+      for (const name of ["owner", "co", "other"] as const) {
+        const cookie = await signIn(pg, mail(name));
+        who[name] = { cookie, id: await personId(pg, mail(name)) };
+      }
+    }, 120_000);
+    afterAll(() => pg?.close());
+
+    it("the owner and a co-author save the same entry at once: one save stands, and the other is told the proposal changed", async () => {
+      for (let round = 0; round < 5; round++) {
+        const s = await proposal(true);
+        const [byOwner, byCo] = await Promise.all([
+          pgSave(who.owner.cookie, s, who.co.id, `The owner's wording, round ${round}.`),
+          pgSave(who.co.cookie, s, who.co.id, `Cora's own wording, round ${round}.`),
+        ]);
+        expect([byOwner.status, byCo.status].sort(), `round ${round}`).toEqual([200, 409]);
+        const stale = byOwner.status === 409 ? byOwner : byCo;
+        expect(stale.json).toEqual({ error: "stale", version: s.version + 1 });
+        const [row] = (await pgRows(s.id)).filter((r) => r.personId === who.co.id);
+        // What stands is the whole of one of the two, with whose it was.
+        expect([
+          [`The owner's wording, round ${round}.`, who.owner.id],
+          [`Cora's own wording, round ${round}.`, who.co.id],
+        ]).toContainEqual([row?.bio, row?.savedByPersonId]);
+        expect(row?.savedByPersonId).toBe(byOwner.status === 200 ? who.owner.id : who.co.id);
+        const after = await call(pg.public, "GET", `/api/submissions/${s.id}`, {
+          cookie: who.owner.cookie,
+        });
+        expect(after.json.version).toBe(s.version + 1);
+      }
+    });
+
+    it("an entry is saved while its person declines, or leaves: whichever comes first, no entry is left for someone who is gone", async () => {
+      for (let round = 0; round < 5; round++) {
+        // Invited: the owner writes their bio at the moment they decline.
+        const invited = await proposal(false);
+        const [saved, declined] = await Promise.all([
+          pgSave(who.owner.cookie, invited, who.co.id, "A bio for someone who is declining."),
+          call(pg.public, "POST", `/api/me/invitations/${invited.id}/answer`, {
+            cookie: who.co.cookie,
+            body: { answer: "decline" },
+          }),
+        ]);
+        expect(declined.status, `round ${round}`).toBe(200);
+        // Saved first, and then gone with them; or told that the proposal has changed.
+        expect([200, 409], `round ${round}`).toContain(saved.status);
+        expect((await pgRows(invited.id)).map((r) => r.personId)).toEqual([who.owner.id]);
+
+        // Confirmed: they correct their own entry at the moment they leave.
+        const joined = await proposal(true);
+        const [own, left] = await Promise.all([
+          pgSave(who.co.cookie, joined, who.co.id, "A bio by someone who is leaving."),
+          call(pg.public, "POST", `/api/submissions/${joined.id}/leave`, {
+            cookie: who.co.cookie,
+            body: {},
+          }),
+        ]);
+        expect(left.status, `round ${round}`).toBe(204);
+        // Saved and then gone with them; or, once they have left, told what anyone is told to
+        // whom the draft is not shown (404): they are no longer one of its people.
+        expect([200, 404], `round ${round}`).toContain(own.status);
+        expect((await pgRows(joined.id)).map((r) => r.personId)).toEqual([who.owner.id]);
+      }
+    });
+
+    it("two people are invited to one proposal at once, and the server starts meanwhile: each has one entry", async () => {
+      const made = await call(pg.public, "POST", `/api/conferences/${slug}/submissions`, {
+        cookie: who.owner.cookie,
+        body: { typeKey: "talk", language: "en", participationMode: "in_person" },
+      });
+      await pg.db.delete(invitationSends);
+      const invite = (name: "co" | "other") =>
+        call(pg.public, "POST", `/api/submissions/${made.json.id}/contributors`, {
+          cookie: who.owner.cookie,
+          body: {
+            version: made.json.version,
+            email: mail(name),
+            role: "coauthor",
+            lang: "en",
+            name: `Typed ${name}`,
+          },
+        });
+      const [a, b] = await Promise.all([invite("co"), invite("other"), moveOverEntries(pg.db)]);
+      // Both name the same version: one invitation goes through, the other is out of date.
+      expect([a.status, b.status].sort()).toEqual([201, 409]);
+      await moveOverEntries(pg.db);
+      const rows = await pgRows(made.json.id);
+      expect(rows.map((r) => r.name).sort()).toEqual(
+        [null, a.status === 201 ? "Typed co" : "Typed other"].sort(),
+      );
+      expect(new Set(rows.map((r) => r.personId)).size).toBe(rows.length);
+    });
+
+    it("the two migrations run on Postgres, and move everyone over", async () => {
+      // A database of its own, as it was before the entries.
+      const admin = postgres(process.env.TEST_DATABASE_URL as string, {
+        max: 1,
+        onnotice: () => {},
+      });
+      const name = `entries_moving_${run}`;
+      await admin.unsafe(`create database ${name}`);
+      const url = new URL(process.env.TEST_DATABASE_URL as string);
+      url.pathname = `/${name}`;
+      const all = fileURLToPath(new URL("../drizzle", import.meta.url));
+      const journal = JSON.parse(readFileSync(join(all, "meta/_journal.json"), "utf8")) as {
+        entries: { idx: number; tag: string }[];
+      };
+      const first = journal.entries.findIndex((e) => e.tag === "0013_contribution_entries");
+      const before = mkdtempSync(join(tmpdir(), "elochair-before-entries-pg-"));
+      for (const e of journal.entries.slice(0, first)) {
+        writeFileSync(join(before, `${e.tag}.sql`), readFileSync(join(all, `${e.tag}.sql`)));
+      }
+      mkdirSync(join(before, "meta"));
+      writeFileSync(
+        join(before, "meta/_journal.json"),
+        JSON.stringify({ ...journal, entries: journal.entries.slice(0, first) }),
+      );
+      const old = openDatabase({ url: url.toString(), migrationsDir: before });
+      try {
+        await old.migrate();
+        const db = old.db;
+        const [k] = await db
+          .insert(conferences)
+          .values({ slug: "moving-pg", phase: "cfp_open", config: theCall("moving-pg") })
+          .returning({ id: conferences.id });
+        const person = async (email: string, profile: Partial<typeof people.$inferInsert> = {}) =>
+          (
+            await db
+              .insert(people)
+              .values({ email, ...profile })
+              .returning({ id: people.id })
+          )[0]?.id ?? "";
+        const owner = await person("mv-pg-owner@example.org", {
+          displayName: "Olga Owner",
+          affiliation: "Owner House",
+          bios: { en: "Owner bio in English", es: "Bio de Olga" },
+        });
+        const invited = await person("mv-pg-invited@example.org", {
+          displayName: "SECRET profile name",
+          bios: { es: "SECRET profile bio" },
+        });
+        const declined = await person("mv-pg-declined@example.org", { displayName: "Dan" });
+        const [s] = await db
+          .insert(submissions)
+          .values({
+            conferenceId: k?.id ?? "",
+            ownerPersonId: owner,
+            typeKey: "talk",
+            language: "es",
+            title: "Before the entries",
+            abstract: "Words.",
+          })
+          .returning({ id: submissions.id });
+        const place = (personId: string, position: number, status: string, typed: string | null) =>
+          db.execute(sql`
+            insert into contributions (submission_id, person_id, role, position, status, invited_email, invited_name)
+            values (${s?.id ?? ""}, ${personId}, ${position === 0 ? "lead" : "coauthor"}, ${position}, ${status},
+              ${typed ? `${typed}@example.org` : null}, ${typed})`);
+        await place(owner, 0, "confirmed", null);
+        await place(invited, 1, "invited", "Typed Invited");
+        await place(declined, 2, "declined", "Typed Declined");
+        // The day the entries land, on the server they land on.
+        const now = openDatabase({ url: url.toString() });
+        try {
+          await now.migrate();
+          const moved = await now.db.select().from(contributionEntries);
+          expect(
+            moved
+              .map((r) => [r.personId, r.name, r.affiliation, r.bio, r.link, r.savedByPersonId])
+              .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+          ).toEqual(
+            [
+              [owner, "Olga Owner", "Owner House", "Bio de Olga", null, null],
+              [invited, "Typed Invited", null, null, null, null],
+            ].sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+          );
+          // The app's own statement finds nothing left to do, and gives the same entries.
+          await moveOverEntries(now.db);
+          expect(await now.db.select().from(contributionEntries)).toEqual(moved);
+          await now.db.delete(contributionEntries);
+          await giveEntries(now.db);
+          const given = await now.db.select().from(contributionEntries);
+          expect(given.map((r) => [r.personId, r.name, r.affiliation, r.bio]).sort()).toEqual(
+            moved.map((r) => [r.personId, r.name, r.affiliation, r.bio]).sort(),
+          );
+          // That version's own removal of a person takes their entry along.
+          await now.db.delete(contributions).where(eq(contributions.personId, invited));
+          expect((await now.db.select().from(contributionEntries)).map((r) => r.personId)).toEqual([
+            owner,
+          ]);
+        } finally {
+          await now.close();
+        }
+      } finally {
+        await old.close();
+        await admin.unsafe(`drop database ${name}`);
+        await admin.end();
+      }
+    });
+  },
+);

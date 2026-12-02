@@ -71,6 +71,8 @@ export const submissionEn = {
     "This is what the program will print about each person: the proposal's owner keeps it, and you can correct your own once you have confirmed.",
   entryGuideChair:
     "This is what the program will print about each person: the proposal's owner keeps it, and someone who has confirmed can correct their own.",
+  entryGuideClosed:
+    "This is what the program will print about each person. It can no longer be changed here.",
   entryNoName: "No name yet",
   entryNoBio: "No bio yet.",
   entryWords: "{count} words",

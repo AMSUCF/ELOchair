@@ -830,6 +830,10 @@ export const submissionRoutes = new Hono<AppEnv>()
       id,
       "edit_entry",
       async ({ tx, rec, conference, now }) => {
+        // First the version, as for every other change to the people of a proposal: whoever
+        // got here is the owner or someone confirmed, and reads the proposal anyway. A page
+        // that is out of date (the person left meanwhile, say) is told so, and loads it again.
+        requireVersion(rec, input.version);
         // Someone who may save an entry here, and not this one: a co-author and another
         // person's. Then whether there is such a person on the proposal at all.
         const theirs = rec.contributions.find(
@@ -839,7 +843,6 @@ export const submissionRoutes = new Hono<AppEnv>()
           throw theirs ? new Refusal(403, "forbidden") : new Refusal(404, "not_found");
         }
         if (!theirs) throw new Refusal(404, "not_found");
-        requireVersion(rec, input.version);
         const before = theirs.entry;
         const next = {
           name: input.name,
