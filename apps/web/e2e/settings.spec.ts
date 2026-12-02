@@ -5,6 +5,7 @@ import {
   expect,
   type Locator,
   type Page,
+  type Response,
   test,
 } from "@playwright/test";
 
@@ -51,6 +52,19 @@ async function expectNoHorizontalScroll(page: Page) {
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
   expect(overflow).toBeLessThanOrEqual(0);
+}
+
+/**
+ * Once the page has drawn what it makes of an answer: the answer has arrived whole, and two
+ * frames have gone by. For saying that something is NOT on the page after a request that the
+ * rest of the page does not wait for (the test proposals on "Submissions").
+ */
+async function drawnAfter(page: Page, answer: Promise<Response>) {
+  await (await answer).finished();
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  );
 }
 
 /** House rule 8: anything people tap is at least 44px tall. */
@@ -1066,9 +1080,16 @@ test.describe("conference settings", () => {
     ).toBe(404);
     await reset.click();
     await expect(chair.getByText("There is no test data to remove.")).toBeFocused();
-    // And "Submissions" has no group of test proposals any more, only its list.
+    // And "Submissions" has no group of test proposals any more, only its list. (The list does
+    // not wait for the test proposals, so this is said once their answer is in and drawn: the
+    // server has none to give.)
+    const noTests = chair.waitForResponse(
+      (r) => new URL(r.url()).searchParams.get("test") === "true",
+    );
     await menu.getByRole("link", { name: "Submissions", exact: true }).click();
     await expect(chair.getByText(/^Showing \d+ of \d+/)).toHaveText("Showing 0 of 0");
+    expect(((await (await noTests).json()) as { items: unknown[] }).items).toEqual([]);
+    await drawnAfter(chair, noTests);
     await expect(testGroup).toHaveCount(0);
     await expect(chair.getByRole("heading", { name: "Test proposals" })).toHaveCount(0);
     await expect(chair.locator(".test-badge")).toHaveCount(0);
@@ -1079,11 +1100,12 @@ test.describe("conference settings", () => {
   /*
    * The group of test proposals again, where the flow above cannot take it without writing to
    * a conference other tests read: in the ELO 2027 look, with more test proposals than it
-   * shows, and for someone the server does not answer as a chair. The answer to the page's
-   * own question (`test=true`) is made up here, in the page, and nothing reaches the server
-   * for it; the list below the group is the server's own.
+   * shows, for someone the server does not answer as a chair, with an answer that is slow, and
+   * with answers that cannot be read to their end. The answer to the page's own question
+   * (`test=true`) is made up here, in the page, and nothing reaches the server for it; the
+   * list below the group is the server's own.
    */
-  test("the group of test proposals shows the newest hundred and says how many there are, in the ELO 2027 look too, and takes no real proposal for a test one", async () => {
+  test("the group of test proposals shows the newest hundred and says how many there are, in the ELO 2027 look too; it takes no real proposal for a test one, never holds up the list, and ends whatever it is answered", async () => {
     const format = (await stored(chair, CALL)).config.submissionTypes[0];
     if (!format) throw new Error("the open call has no format");
     const row = (n: number, test: boolean) => ({
@@ -1097,45 +1119,71 @@ test.describe("conference settings", () => {
       selfIdWarningCount: 0,
       contributors: [{ displayName: "Test author 1", invitedName: null, status: "confirmed" }],
     });
+    const rows = (from: number, to: number) =>
+      Array.from({ length: to - from + 1 }, (_, i) => row(from + i, true));
+    const list = `/api/conferences/${CALL}/submissions`;
     const asksForTests = (url: URL) =>
-      url.pathname === `/api/conferences/${CALL}/submissions` &&
-      url.searchParams.get("test") === "true";
+      url.pathname === list && url.searchParams.get("test") === "true";
     const testGroup = chair.getByRole("region", { name: "Test proposals" });
     const card = testGroup.getByRole("listitem");
+    const couldNotBeRead = testGroup.getByRole("alert");
     const showing = chair.getByText(/^Showing \d+ of \d+/);
+    const filters = chair.getByRole("form", { name: "Filters" });
     /** What the page asked, each time: the cursor it sent, or "" for the first page. */
     const asked: string[] = [];
-    let answer: (cursor: string) => { items: object[]; nextCursor: string | null } = () => ({
-      items: [],
-      nextCursor: null,
-    });
+    /** What is answered: made up, and of any shape, as an answer that went wrong may be. */
+    type Made = { items?: unknown; nextCursor?: unknown; status?: number };
+    let answer: (cursor: string) => Made = () => ({ items: [], nextCursor: null });
+    /** An answer waits for this: it is held back until the test lets it go. */
+    let hold: Promise<void> = Promise.resolve();
     await chair.route(asksForTests, async (route) => {
       const cursor = new URL(route.request().url()).searchParams.get("cursor") ?? "";
       asked.push(cursor);
-      const { items, nextCursor } = answer(cursor);
-      await route.fulfill({ json: { items, total: 101, excludedCount: null, nextCursor } });
+      const { items, nextCursor, status } = answer(cursor);
+      await hold;
+      await route.fulfill({
+        status: status ?? 200,
+        json: { items, total: 101, excludedCount: null, nextCursor },
+      });
     });
+    /**
+     * The page again, with another answer to its question about the test proposals. It gives
+     * back the first such answer, as it will arrive (inside an object: the page is not waited
+     * on for it here).
+     */
+    const again = async (made: (cursor: string) => Made) => {
+      answer = made;
+      asked.length = 0;
+      const taken = chair.waitForResponse((r) => asksForTests(new URL(r.url())));
+      // Awaited only where a test needs it: elsewhere nobody is left to hear that it failed.
+      taken.catch(() => {});
+      await chair.reload();
+      return { taken };
+    };
     try {
-      // 101 test proposals, oldest first as the server lists them, in two answers: the page
-      // follows the first to its end, and shows the newest hundred, newest first.
+      // 101 test proposals, oldest first as the server lists them, in two answers, the second
+      // of which begins with the proposal the first ended with: the page follows them to the
+      // end, shows the newest hundred, newest first, and no proposal twice.
       answer = (cursor) =>
         cursor
-          ? { items: Array.from({ length: 41 }, (_, i) => row(61 + i, true)), nextCursor: null }
-          : { items: Array.from({ length: 60 }, (_, i) => row(1 + i, true)), nextCursor: "more" };
+          ? { items: rows(60, 101), nextCursor: null }
+          : { items: rows(1, 60), nextCursor: "more" };
       await chair.goto(`/en/c/${CALL}/submissions`);
-      await expect(showing).toBeVisible();
-      expect(asked).toEqual(["", "more"]);
       await expect(testGroup.getByText("Showing the newest 100 of 101.")).toBeVisible();
+      expect(asked).toEqual(["", "more"]);
       await expect(card).toHaveCount(100);
       await expect(card.first()).toContainText("Made-up proposal 101");
       await expect(card.last()).toContainText("Made-up proposal 2");
+      await expect(
+        testGroup.getByRole("link", { name: "Made-up proposal 60", exact: true }),
+      ).toHaveCount(1);
       await expect(testGroup.locator(".test-badge")).toHaveCount(100);
       // The list below is the server's, and holds none of them.
+      await expect(showing).toBeVisible();
       await expect(chair.locator("ul.cards").last()).not.toContainText("Made-up proposal");
 
       // One test proposal, in the ELO 2027 look: light and dark, at both phone widths.
-      answer = () => ({ items: [row(1, true)], nextCursor: null });
-      await chair.reload();
+      await again(() => ({ items: [row(1, true)], nextCursor: null }));
       await expect(card).toHaveCount(1);
       await expect(testGroup.getByText(/^Showing the newest/)).toHaveCount(0);
       await expect(chair.locator(".shell")).toHaveAttribute("data-dressed", "elo2027");
@@ -1147,26 +1195,99 @@ test.describe("conference settings", () => {
         await expectNoHorizontalScroll(chair);
       }
 
+      // The list never waits for the test proposals. Their answer is held back here, and the
+      // page is in use all the same: the list with its count, a change of filter, and an
+      // export that is given. Nothing stands in the group's place meanwhile.
+      let letGo: () => void = () => {};
+      hold = new Promise<void>((done) => {
+        letGo = done;
+      });
+      await again(() => ({ items: [row(1, true)], nextCursor: null }));
+      await expect(showing).toBeVisible();
+      await expect.poll(() => asked).toEqual([""]);
+      await expect(testGroup).toHaveCount(0);
+      await expect(chair.locator("main").getByText("Loading")).toHaveCount(0);
+      const listed = chair.waitForResponse((r) => {
+        const url = new URL(r.url());
+        return url.pathname === list && url.searchParams.get("status") === "withdrawn";
+      });
+      await filters.getByLabel("Status").selectOption({ label: "Withdrawn" });
+      await filters.getByRole("button", { name: "Apply filters" }).click();
+      // The count the page shows is of the answer it was given, for the filter it asked with.
+      const given = (await (await listed).json()) as { items: unknown[]; total: number };
+      await expect(showing).toHaveText(
+        new RegExp(`^Showing ${given.items.length} of ${given.total}( · |$)`),
+      );
+      const file = chair.getByRole("link", { name: "Download proposals (CSV)" });
+      await expect(file).toHaveAttribute("href", /\.csv\?status=withdrawn$/);
+      const exported = await chair.request.get((await file.getAttribute("href")) as string);
+      expect(exported.status()).toBe(200);
+      expect(exported.headers()["content-type"]).toContain("text/csv");
+      // Still held back: asked once, not answered, and no group.
+      expect(asked).toEqual([""]);
+      await expect(testGroup).toHaveCount(0);
+      // Let go, the group takes its place above the filters, and the list is as it was left.
+      letGo();
+      await expect(card).toHaveCount(1);
+      expect((await testGroup.boundingBox())?.y ?? 9999).toBeLessThan(
+        (await filters.boundingBox())?.y ?? 0,
+      );
+      await expect(filters.getByLabel("Status")).toHaveValue("withdrawn");
+      await expect(file).toHaveAttribute("href", /\.csv\?status=withdrawn$/);
+      await expect(showing).toHaveText(/^Showing \d+ of \d+/);
+      hold = Promise.resolve();
+
       // An answer that holds a proposal with no test mark is the real list: what the server
       // gives whoever it does not take for a chair of the conference, whatever they ask. No
       // group then, and nothing is labelled a test.
-      answer = () => ({ items: [row(1, true), row(2, false)], nextCursor: null });
-      await chair.reload();
+      const realList = await again(() => ({
+        items: [row(1, true), row(2, false)],
+        nextCursor: null,
+      }));
       await expect(showing).toBeVisible();
+      await drawnAfter(chair, realList.taken);
       await expect(testGroup).toHaveCount(0);
       await expect(chair.locator(".test-badge")).toHaveCount(0);
       await expect(chair.locator("main")).not.toContainText("Made-up proposal");
 
       // The question could not be answered: the group says so, in place of saying nothing.
-      await chair.unroute(asksForTests);
-      await chair.route(asksForTests, (route) => route.fulfill({ status: 500, json: {} }));
-      await chair.reload();
-      await expect(showing).toBeVisible();
-      await expect(testGroup.getByRole("alert")).toHaveText(
-        "Something went wrong. Please try again.",
-      );
-      await expect(card).toHaveCount(0);
+      // And so for every answer that cannot be read to its end. The page follows an answer
+      // page by page, and that ends whatever it is answered: it asks no further, shows none
+      // of what it read (the oldest part, never the newest), and the list is there all the
+      // same.
+      const unreadable: [string, (cursor: string) => Made, string[] | number][] = [
+        ["the server fails", () => ({ status: 500 }), [""]],
+        [
+          "a place to go on from that was asked before",
+          () => ({ items: [row(asked.length, true)], nextCursor: "again" }),
+          ["", "again"],
+        ],
+        [
+          "a place to go on from that is not text",
+          () => ({ items: [row(1, true)], nextCursor: 7 }),
+          [""],
+        ],
+        [
+          "no proposals, and yet a place to go on from",
+          () => ({ items: [], nextCursor: "on" }),
+          [""],
+        ],
+        [
+          "a new place to go on from every time, without end",
+          () => ({ items: [row(asked.length, true)], nextCursor: `on-${asked.length}` }),
+          20,
+        ],
+        ["something that is no list", () => ({ items: "none", nextCursor: null }), [""]],
+      ];
+      for (const [what, made, asks] of unreadable) {
+        await again(made);
+        await expect(couldNotBeRead, what).toHaveText("Something went wrong. Please try again.");
+        expect(typeof asks === "number" ? asked.length : asked, what).toEqual(asks);
+        await expect(card, what).toHaveCount(0);
+        await expect(showing, what).toBeVisible();
+      }
     } finally {
+      hold = Promise.resolve();
       await chair.unroute(asksForTests);
     }
   });

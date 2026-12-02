@@ -7,7 +7,7 @@ import type {
 import { localize } from "@elochair/schema/pure";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
-import { type ApiResult, api, type ConferenceDetail, type Me } from "../api";
+import { api, type ConferenceDetail, type Me } from "../api";
 import { useT } from "../i18n";
 import { type IssueCode, issueLabelKey, statusKey } from "../labels";
 import { chairsConference, ManageMenu } from "../manage";
@@ -62,6 +62,11 @@ type TestProposals = { items: Row[]; total: number };
 const NO_TEST_PROPOSALS: TestProposals = { items: [], total: 0 };
 /** The most proposals the list route gives in one answer. */
 const MOST_AT_ONCE = 500;
+/**
+ * The most answers that are followed, whatever they say: ten thousand test proposals, which no
+ * conference has. Past it the answer is not one that can be read to its end.
+ */
+const MOST_ANSWERS = 20;
 
 /**
  * The test proposals of a conference that were sent in (spec 04, §1.4), newest first. They are
@@ -71,37 +76,54 @@ const MOST_AT_ONCE = 500;
  * The list route answers oldest first, a page at a time. The newest are what a chair looks for
  * (the one they have just sent in), so the answer is followed to its end before any is shown:
  * one request, unless a conference has more test proposals than the route gives at once.
+ *
+ * It ends whatever is answered. Each answer but the last must bring proposals and name a place
+ * to go on from, as text, that was not asked before; and there are at most MOST_ANSWERS. An
+ * answer that breaks this cannot be read to its end. What was read until then is the oldest
+ * part, and the newest are what is missing, so none of it is shown as "the newest": the group
+ * says that it could not be read.
  */
 async function loadTestProposals(slug: string): Promise<TestProposals | "failed"> {
   const url = `/api/conferences/${slug}/submissions?test=true&limit=${MOST_AT_ONCE}`;
-  const all: Row[] = [];
-  let cursor: string | null = null;
-  do {
-    const r: ApiResult<Page> = await api<Page>(
-      cursor ? `${url}&cursor=${encodeURIComponent(cursor)}` : url,
-    );
-    if (!r.ok) return "failed";
+  /** Each proposal once, in the order it first came, whatever an answer repeats. */
+  const all = new Map<string, Row>();
+  const asked = new Set<string>();
+  let cursor = "";
+  for (let answers = 0; answers < MOST_ANSWERS; answers++) {
+    asked.add(cursor);
+    const r = await api<Page>(cursor ? `${url}&cursor=${encodeURIComponent(cursor)}` : url);
+    if (!r.ok || !Array.isArray(r.data?.items)) return "failed";
     // To anyone but a chair of the conference the server answers with the real list, whatever
     // was asked. A proposal that is not marked is a real one: nothing is shown as a test then.
-    if (!r.data.items.every((x) => x.test === true)) return NO_TEST_PROPOSALS;
-    all.push(...r.data.items);
-    cursor = r.data.nextCursor;
-  } while (cursor);
-  return { items: all.reverse().slice(0, PAGE_SIZE), total: all.length };
+    if (!r.data.items.every((x) => x?.test === true)) return NO_TEST_PROPOSALS;
+    for (const row of r.data.items) if (!all.has(row.id)) all.set(row.id, row);
+    const next: unknown = r.data.nextCursor;
+    if (next === null || next === undefined) {
+      return { items: [...all.values()].reverse().slice(0, PAGE_SIZE), total: all.size };
+    }
+    const goesOn = typeof next === "string" && next !== "" && !asked.has(next);
+    if (!goesOn || r.data.items.length === 0) return "failed";
+    cursor = next;
+  }
+  return "failed";
 }
 
 /**
  * The test proposals for the page: asked for only when the person is one of the conference's
- * chairs (for anyone else there is nothing to ask), and null until the answer is there.
+ * chairs (for anyone else there is nothing to ask), and null until the answer is there. The
+ * rest of the page does not wait for it.
  */
 function useTestProposals(slug: string, chairs: boolean): TestProposals | "failed" | null {
   const [got, setGot] = useState<{ slug: string; tests: TestProposals | "failed" } | null>(null);
   useEffect(() => {
     if (!chairs) return;
     let live = true;
-    loadTestProposals(slug).then((tests) => {
-      if (live) setGot({ slug, tests });
-    });
+    loadTestProposals(slug)
+      // An answer of a shape nobody foresaw is one that could not be read, too.
+      .catch(() => "failed" as const)
+      .then((tests) => {
+        if (live) setGot({ slug, tests });
+      });
     return () => {
       live = false;
     };
@@ -207,7 +229,8 @@ function useListing(slug: string, query: string) {
  *
  * Above them, for a chair of the conference, the test proposals that were sent in (spec 04):
  * a group of their own, there whenever there are any, with nothing to press. The filters, the
- * count, the paging and the exports are of real proposals only.
+ * count, the paging and the exports are of real proposals only, and never wait for the group:
+ * it is asked for by itself, and takes its place when its answer comes.
  *
  * Who may open it is asked of the server as "Manage conference" asks it (the overview): the
  * list itself answers anyone with what they may see, which for most people is nothing.
@@ -227,9 +250,7 @@ export function SubmissionsPage() {
   if (me && nobodySignedIn(me)) {
     return <SignInHere title={t("submissionsTitle")} why={t("chairsNeedSignIn")} />;
   }
-  // The page is drawn once it is known whether there are test proposals to show above the
-  // list, so that nothing moves the filters down under a finger.
-  if (!conf || !manages || !me || !tests) return <p role="status">{t("loading")}</p>;
+  if (!conf || !manages || !me) return <p role="status">{t("loading")}</p>;
   if (!conf.ok) return <PageHeading>{t("confNotFound")}</PageHeading>;
   if (!manages.ok) {
     return (
@@ -247,7 +268,15 @@ export function SubmissionsPage() {
         <Localized text={config.title} fallback={config.defaultLanguage} />
       </p>
       <ManageMenu slug={slug} me={me.ok ? me.data : null} />
-      <TestProposalsGroup slug={slug} config={config} tests={tests} />
+      {/*
+       * While the test proposals are asked for there is nothing in their place, and the list
+       * below is already in use: a chair's real work is not held up for them. Most
+       * conferences have none, and for those the page then never moves; where there are
+       * some and their answer comes after the page is drawn, the group pushes the filters
+       * and the list down once. (A line that says "loading" here would come and go on every
+       * visit, and move the page each time.)
+       */}
+      {tests && <TestProposalsGroup slug={slug} config={config} tests={tests} />}
       <Filters config={config} onApply={setQuery} />
       {/* What the filters show, as two files. Test proposals are in no export. */}
       <p className="actions">
