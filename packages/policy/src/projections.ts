@@ -10,6 +10,7 @@ import {
   findType,
   isFilledValue,
   type Person,
+  type SelfIdKind,
   type Submission,
   type SubmissionIssue,
 } from "@elochair/schema";
@@ -573,8 +574,9 @@ export function projectManaged(
 
 /**
  * The submission check for its contributors and chairs (human sessions only): blocking issues,
- * where self-identifying details appear (path and kind, never the detail itself), and the
- * viewer's own presenter-cap count. Nothing about other people's other submissions.
+ * where self-identifying details appear (path and kind, each once: never the detail itself,
+ * whose it is, or how many there were; see foundWhere), and the viewer's own presenter-cap
+ * count. Nothing about other people's other submissions.
  */
 export type SubmissionCheck = {
   issues: SubmissionIssue[];
@@ -596,6 +598,19 @@ export type SubmissionCheck = {
   longBios: number[];
 };
 
+/**
+ * What a check says of the authors' details found in anonymized text: in which text, and of
+ * which kind, each once. Not the words that matched, not whose they are, and not how many
+ * there were: some of what is looked for is an account's own (identityHints), which the
+ * person reading the check may never have been shown. All they learn is that words already
+ * in the proposal's own text are a detail of someone on it.
+ */
+function foundWhere(findings: { path: string; kind: SelfIdKind }[]) {
+  const once = new Map<string, { path: string; kind: SelfIdKind }>();
+  for (const { path, kind } of findings) once.set(`${path}|${kind}`, { path, kind });
+  return [...once.values()];
+}
+
 export function projectCheck(
   viewer: Viewer,
   rec: SubmissionRecord,
@@ -609,10 +624,7 @@ export function projectCheck(
   const bioOf = (c: Contribution) => shownIdentity(c, undefined).bio;
   return {
     issues: submissionIssues(config, submission, contributions),
-    selfIdentification: selfIdFindings(config, submission, contributions, people).map((w) => ({
-      path: w.path,
-      kind: w.kind,
-    })),
+    selfIdentification: foundWhere(selfIdFindings(config, submission, contributions, people)),
     presenterCap:
       access !== "chair" && cap && ownCapCount !== null
         ? { count: ownCapCount, max: cap.max }

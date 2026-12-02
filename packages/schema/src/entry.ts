@@ -63,3 +63,48 @@ export function bioOverLimit(
   const count = countWords(bio, language);
   return count > max ? { count, max } : null;
 }
+
+/**
+ * Which saved entry this is: one number made of its four values, the same wherever it is
+ * worked out (the page and the server both ask this), and another as soon as any of the four
+ * is another. It is how a save says what it was typed on (`base` in EntryInput): text that was
+ * typed while the entry said one thing is never saved over an entry that says something else
+ * by then, unless the person has seen what it says now and chosen to (spec 05, §1.4).
+ * - A value that is missing, empty or all spaces is no value, whichever of those it is.
+ * - Someone with no entry at all has the entry with no values.
+ * - The same four values give the same number whoever saved them and whenever: nothing newer
+ *   would be lost by saving over an entry that says the same.
+ *
+ * A number of 53 bits (cyrb53, two 32-bit hashes mixed), so that it is a whole number
+ * everywhere it travels. It is no secret and no proof: it keeps people from overwriting each
+ * other by accident, and whoever may save an entry may also choose to replace it.
+ */
+export function entryRevision(
+  entry:
+    | {
+        name?: string | null;
+        affiliation?: string | null;
+        bio?: string | null;
+        link?: string | null;
+      }
+    | null
+    | undefined,
+): number {
+  const value = (v: string | null | undefined) => (v?.trim() ? v : null);
+  const text = JSON.stringify([
+    value(entry?.name),
+    value(entry?.affiliation),
+    value(entry?.bio),
+    value(entry?.link),
+  ]);
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return 4294967296 * (2097151 & h2) + (h1 >>> 0);
+}

@@ -1,4 +1,10 @@
-import type { ConferenceConfig, CustomField, SelfIdKind, SubmissionType } from "@elochair/schema";
+import type {
+  ConferenceConfig,
+  CustomField,
+  IdentityHint,
+  SelfIdKind,
+  SubmissionType,
+} from "@elochair/schema";
 import {
   addedRole,
   canWithdrawIn,
@@ -34,8 +40,7 @@ import {
   type ReviewerSubmission,
   type Role,
 } from "../api";
-import { PersonEntry } from "../entries";
-import { entryScope } from "../entryForm";
+import { dropEntryText, PersonEntry, sweepEntryTexts } from "../entries";
 import { deadlineText, hasMinimum, numberLimits, ownTime } from "../format";
 import {
   cleanName,
@@ -195,13 +200,20 @@ export function SubmissionPage() {
         clearUnsaved(browserStore(), m.data.person.id, unsavedScope(id));
         // And what a reviewer left unsaved for a proposal that is no longer theirs to read.
         clearUnsaved(browserStore(), m.data.person.id, reviewScope(id));
-        // And what they had typed of their own entry on it.
-        clearUnsaved(browserStore(), m.data.person.id, entryScope(id, m.data.person.id));
+        // And what they had typed into the cards of its people: theirs or, as its owner,
+        // anyone's. The proposal was deleted, or they were removed from it.
+        sweepEntryTexts(m.data.person.id, id, []);
       }
       setMissing(true);
       return;
     }
     setMissing(false);
+    // Read as a chair, as a reviewer or as someone invited: no card on it is theirs to
+    // change, and what they typed into one while it was goes (the owner's and a co-author's
+    // pages say which cards are theirs: People, ReadOnly).
+    if (s.data.view !== "submitter" && m.ok && m.data.kind === "person" && m.data.person) {
+      sweepEntryTexts(m.data.person.id, id, []);
+    }
     setSub(s.data);
     setConf({ ...k.data, test: "test" in s.data && s.data.test === true });
     setMe(m.ok && m.data.kind === "person" ? m.data.person : null);
@@ -255,7 +267,7 @@ export function SubmissionPage() {
   const isOwner = me !== null && sub.ownerPersonId === me.id;
   // A new copy from the server (another proposal, or a reload) starts a fresh editor.
   return isOwner ? (
-    <Editor key={`${sub.id}:${sub.version}`} initial={sub} conf={conf} onGone={load} />
+    <Editor key={`${sub.id}:${sub.version}`} initial={sub} conf={conf} account={me} onGone={load} />
   ) : (
     <ReadOnly
       key={sub.id}
@@ -286,8 +298,19 @@ function Deadline({ config, open }: { config: ConferenceConfig; open: boolean })
   );
 }
 
-/** Live self-identification hints, computed in the browser from what the owner already sees. */
-function useLiveSelfId(form: Form, sub: MySubmission, config: ConferenceConfig) {
+/**
+ * Live self-identification hints, computed in the browser from what the owner already sees:
+ * what the proposal says of each person (their entry), and the owner's own account, whose
+ * name the entry may no longer be. Nobody else's account is known here, and none is sent for
+ * this: the server looks for those when the text is saved (identityHints in packages/policy),
+ * and its findings are on this page as soon as it is.
+ */
+function useLiveSelfId(
+  form: Form,
+  sub: MySubmission,
+  config: ConferenceConfig,
+  account: Profile | null,
+) {
   const [found, setFound] = useState<SelfIdFinding[]>([]);
   useEffect(() => {
     const handle = setTimeout(() => {
@@ -300,16 +323,24 @@ function useLiveSelfId(form: Form, sub: MySubmission, config: ConferenceConfig) 
           .filter((f) => !f.identifying && typeof form.fields[f.key] === "string")
           .map((f) => ({ path: `fields.${f.key}`, text: String(form.fields[f.key]) })),
       ];
-      const people = sub.contributors.map((c) => ({
+      const people: IdentityHint[] = sub.contributors.map((c) => ({
         displayName: c.displayName,
         affiliation: c.affiliation,
         email: c.email ?? "",
         orcid: null,
       }));
+      if (account) {
+        people.push({
+          displayName: account.displayName,
+          affiliation: account.affiliation,
+          email: account.email,
+          orcid: account.orcid,
+        });
+      }
       setFound(selfIdentificationWarnings(texts, people).map(({ path, kind }) => ({ path, kind })));
     }, 800);
     return () => clearTimeout(handle);
-  }, [form, sub, config]);
+  }, [form, sub, config, account]);
   return found;
 }
 
@@ -544,10 +575,13 @@ function FieldInput({
 function Editor({
   initial,
   conf,
+  account,
   onGone,
 }: {
   initial: MySubmission;
   conf: ConfInfo;
+  /** The owner's own account: the live check looks for its name in the text too. */
+  account: Profile | null;
   /** The proposal can no longer be read (deleted, or access lost): let the page say so. */
   onGone: () => void;
 }) {
@@ -592,7 +626,7 @@ function Editor({
   const changed = useMemo(() => new Set(changedPaths(base, form)), [base, form]);
   const dirty = changed.size > 0;
   const unsaved = useMemo(() => unsavedOf(form, changed), [form, changed]);
-  const live = useLiveSelfId(form, sub, config);
+  const live = useLiveSelfId(form, sub, config, account);
 
   // Said after the first render, so that the notice is announced. Changes made on an older
   // version get the same choice as a stale save: keep them on the latest version, or discard.
@@ -758,6 +792,8 @@ function Editor({
       });
       if (res.ok) {
         drop();
+        // And what was typed into the cards of its people.
+        sweepEntryTexts(sub.ownerPersonId, sub.id, []);
         leaving.current = true;
         navigate(`/${lang}/my`);
       } else if (res.error === "stale") setStale(true);
@@ -1239,6 +1275,15 @@ function People({
   const capNote = capSentence(t, lang, config, type);
   const canAdd = editable && inviteRole !== null && (standing?.canAdd ?? true);
 
+  // What the owner typed into a card and did not save goes when the card does, or when it is
+  // no longer theirs to change: someone was removed (here or in another tab), declined or
+  // left, or the proposal can no longer be changed (withdrawn, decided, the call closed).
+  // Every time the page knows who is on the proposal, whatever else is kept for it is ended.
+  const theirs = editable ? people.map((c) => c.personId).join(" ") : "";
+  useEffect(() => {
+    sweepEntryTexts(viewerId, sub.id, theirs ? theirs.split(" ") : []);
+  }, [viewerId, sub.id, theirs]);
+
   // A form that cannot be shown is closed: it does not come back by itself when there is room
   // for someone again.
   useEffect(() => {
@@ -1412,7 +1457,11 @@ function People({
     }
   }
 
-  /** The card goes away: focus moves to the status line, which names who was removed. */
+  /**
+   * The card goes away: focus moves to the status line, which names who was removed. What was
+   * typed into the card and not saved goes with it, a write that was waiting included: the
+   * card's own form ends it, so that nothing is written after.
+   */
   async function remove(c: Contributor, who: string) {
     const ok = await act(
       `/contributors/${c.personId}`,
@@ -1420,7 +1469,9 @@ function People({
       {},
       t("editRemoved", { name: who }),
     );
-    if (ok) statusRef.current?.focus();
+    if (!ok) return;
+    dropEntryText(viewerId, sub.id, c.personId);
+    statusRef.current?.focus();
   }
 
   return (
@@ -1562,18 +1613,23 @@ function People({
           const kept = !offered.includes(c.role);
           return (
             <li key={c.personId} className="card">
-              <p>
+              {/* Who it is and where they stand, on as few lines as it takes. */}
+              <p className="person-head">
                 <strong>{c.displayName ?? t("entryNoName")}</strong>
-                {c.isOwner && <span className="meta"> ({t("editOwnerNote")})</span>}
-                <br />
-                <span className="meta">{[c.affiliation, c.email].filter(Boolean).join(" · ")}</span>
-              </p>
-              <p>
+                {c.isOwner && <span className="meta"> ({t("editOwnerNote")})</span>}{" "}
                 <span className="badge" data-tone={contribTone(c.status)}>
                   {t(contribStatusKey(c.status))}
                 </span>
+                <br />
+                <span className="meta">{[c.affiliation, c.email].filter(Boolean).join(" · ")}</span>
               </p>
-              {/* What the program will print about them, and the form that changes it. */}
+              {editable && kept && (
+                <p className="notice">
+                  {t("editRoleNotOffered", { name: who, role: role(c.role) })}
+                </p>
+              )}
+              {/* What the program will print about them, and the form that changes it. The
+                  card's other controls share a row with "Edit name, bio and link". */}
               <PersonEntry
                 submissionId={sub.id}
                 version={sub.version}
@@ -1592,95 +1648,97 @@ function People({
                 }}
                 onStale={onStale}
                 announce={setStatus}
+                actions={
+                  editable ? (
+                    <>
+                      <select
+                        aria-label={named(t("editRole"))}
+                        aria-disabled={lockedAttr}
+                        value={c.role}
+                        onChange={(e) =>
+                          act(
+                            `/contributors/${c.personId}`,
+                            "PATCH",
+                            { role: e.target.value },
+                            t("editSaved"),
+                          )
+                        }
+                      >
+                        {(kept ? [c.role, ...offered] : offered).map((r) => (
+                          <option key={r} value={r}>
+                            {role(r)}
+                          </option>
+                        ))}
+                      </select>
+                      {i > 0 && (
+                        <button
+                          type="button"
+                          className="secondary"
+                          aria-label={named(t("editMoveUp"))}
+                          aria-disabled={lockedAttr}
+                          onClick={() =>
+                            act(
+                              `/contributors/${c.personId}`,
+                              "PATCH",
+                              { position: i - 1 },
+                              t("editSaved"),
+                            )
+                          }
+                        >
+                          {t("editMoveUp")}
+                        </button>
+                      )}
+                      {i < people.length - 1 && (
+                        <button
+                          type="button"
+                          className="secondary"
+                          aria-label={named(t("editMoveDown"))}
+                          aria-disabled={lockedAttr}
+                          onClick={() =>
+                            act(
+                              `/contributors/${c.personId}`,
+                              "PATCH",
+                              { position: i + 1 },
+                              t("editSaved"),
+                            )
+                          }
+                        >
+                          {t("editMoveDown")}
+                        </button>
+                      )}
+                      {c.status === "invited" && (
+                        <button
+                          type="button"
+                          className="secondary"
+                          aria-label={named(t("editResend"))}
+                          aria-disabled={lockedAttr}
+                          onClick={() =>
+                            act(
+                              `/contributors/${c.personId}/resend`,
+                              "POST",
+                              {},
+                              t("editInviteSent"),
+                            )
+                          }
+                        >
+                          {t("editResend")}
+                        </button>
+                      )}
+                      {!c.isOwner && (
+                        <button
+                          type="button"
+                          className="danger"
+                          aria-label={named(t("editRemove"))}
+                          aria-disabled={lockedAttr}
+                          onClick={() => remove(c, who)}
+                        >
+                          {t("editRemove")}
+                        </button>
+                      )}
+                    </>
+                  ) : undefined
+                }
               />
-              {editable && kept && (
-                <p className="notice">
-                  {t("editRoleNotOffered", { name: who, role: role(c.role) })}
-                </p>
-              )}
-              {editable && (
-                <div className="actions">
-                  <select
-                    aria-label={named(t("editRole"))}
-                    aria-disabled={lockedAttr}
-                    value={c.role}
-                    onChange={(e) =>
-                      act(
-                        `/contributors/${c.personId}`,
-                        "PATCH",
-                        { role: e.target.value },
-                        t("editSaved"),
-                      )
-                    }
-                  >
-                    {(kept ? [c.role, ...offered] : offered).map((r) => (
-                      <option key={r} value={r}>
-                        {role(r)}
-                      </option>
-                    ))}
-                  </select>
-                  {i > 0 && (
-                    <button
-                      type="button"
-                      className="secondary"
-                      aria-label={named(t("editMoveUp"))}
-                      aria-disabled={lockedAttr}
-                      onClick={() =>
-                        act(
-                          `/contributors/${c.personId}`,
-                          "PATCH",
-                          { position: i - 1 },
-                          t("editSaved"),
-                        )
-                      }
-                    >
-                      {t("editMoveUp")}
-                    </button>
-                  )}
-                  {i < people.length - 1 && (
-                    <button
-                      type="button"
-                      className="secondary"
-                      aria-label={named(t("editMoveDown"))}
-                      aria-disabled={lockedAttr}
-                      onClick={() =>
-                        act(
-                          `/contributors/${c.personId}`,
-                          "PATCH",
-                          { position: i + 1 },
-                          t("editSaved"),
-                        )
-                      }
-                    >
-                      {t("editMoveDown")}
-                    </button>
-                  )}
-                  {c.status === "invited" && (
-                    <button
-                      type="button"
-                      className="secondary"
-                      aria-label={named(t("editResend"))}
-                      aria-disabled={lockedAttr}
-                      onClick={() =>
-                        act(`/contributors/${c.personId}/resend`, "POST", {}, t("editInviteSent"))
-                      }
-                    >
-                      {t("editResend")}
-                    </button>
-                  )}
-                  {!c.isOwner && (
-                    <button
-                      type="button"
-                      className="danger"
-                      aria-label={named(t("editRemove"))}
-                      aria-disabled={lockedAttr}
-                      onClick={() => remove(c, who)}
-                    >
-                      {t("editRemove")}
-                    </button>
-                  )}
-                </div>
-              )}
               {!editable && <p className="meta">{role(c.role)}</p>}
             </li>
           );
@@ -1740,6 +1798,14 @@ function ReadOnly({
     openFor(conf) &&
     (sub.status === "draft" || sub.status === "submitted");
 
+  // What this person typed into their own card and did not save goes when the card is no
+  // longer theirs to change: the proposal is withdrawn or decided, the call has closed, or
+  // they are on it as someone invited. Nobody else's card is ever theirs.
+  const mine = entriesOpen && !done && personId !== null;
+  useEffect(() => {
+    sweepEntryTexts(personId, sub.id, mine && personId ? [personId] : []);
+  }, [personId, sub.id, mine]);
+
   /** Say what happened in the status line and move focus there (the buttons may go away). */
   function announce(text: string) {
     setMessage(text);
@@ -1747,6 +1813,8 @@ function ReadOnly({
   }
 
   function finish(final: "declined" | "left") {
+    // No card on it is theirs to change any more: what they typed into one goes.
+    sweepEntryTexts(personId, sub.id, []);
     setDone(final);
     announce(final === "declined" ? t("invDeclined") : t("invLeft"));
   }

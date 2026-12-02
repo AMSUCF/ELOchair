@@ -18,7 +18,7 @@ import { fixtureCall } from "./fixtures";
 import type { MemoryTransport } from "./mail";
 import { RateLimiter } from "./ratelimit";
 import { createApiToken, getConference, grantRole, saveConference } from "./repo";
-import { call, makeTestApp, personId, signIn, type TestApp } from "./testkit";
+import { call, entryBase, makeTestApp, personId, signIn, type TestApp } from "./testkit";
 
 /*
  * The people of a proposal (spec 05, step 1): roles that match the format, and the address
@@ -739,6 +739,7 @@ describe("the address check of “Add a person”", () => {
         cookie: cookies.stranger,
         body: {
           version: filled.json.version,
+          base: await entryBase(t, cookies.stranger, sent.id, ids.stranger ?? ""),
           name: "Sam Stranger",
           affiliation: null,
           bio: null,

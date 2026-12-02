@@ -155,10 +155,15 @@ export const ContributorChangeInput = z
  * - `bio`: one text, in whatever language. Its length in words is the conference's rule
  *   (`rules.bio`), which the server holds it to; the character cap here bounds storage.
  * - `link`: one https address (entryLinkProblem says what is refused).
+ * - `base`: which saved entry the save was typed on (entryRevision of it). The server refuses
+ *   a save whose base is not the entry as it is saved now: what someone typed is never saved
+ *   over a newer entry unless they have seen it and chosen to, which is when the page names
+ *   the newer one here.
  */
 export const EntryInput = z
   .object({
     version: Version,
+    base: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
     name: OneLine(LIMITS.name),
     affiliation: OneLine(LIMITS.affiliation).nullable(),
     bio: Text(LIMITS.bio).nullable(),

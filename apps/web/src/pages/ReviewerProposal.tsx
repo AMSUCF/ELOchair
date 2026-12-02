@@ -130,7 +130,13 @@ export function ReviewerProposal({
                     .filter(Boolean)
                     .join(" · ")}
                 </p>
-                <EntryText bio={c.bio} link={c.link} language={sub.language} />
+                <EntryText
+                  id={`entry-${i}`}
+                  who={c.displayName || "—"}
+                  bio={c.bio}
+                  link={c.link}
+                  language={sub.language}
+                />
               </li>
             ))}
           </ul>

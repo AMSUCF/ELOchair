@@ -8,7 +8,7 @@ export { presenterCapReport } from "./cap";
 export { type DeadlineClock, type StatedDeadline, statedDeadline } from "./deadline";
 export { DECISION_OUTCOMES, type DecisionOutcome } from "./decisions";
 export { dressedAs } from "./dressing";
-export { bioOverLimit, type EntryLinkProblem, entryLinkProblem } from "./entry";
+export { bioOverLimit, type EntryLinkProblem, entryLinkProblem, entryRevision } from "./entry";
 export { hasStrayInvisible, removeStrayInvisible } from "./invisible";
 export { LIMITS, REVIEW_EMAILS, ROLE_INVITATIONS } from "./limits";
 export { effectiveBlindMode, findType } from "./lookup";

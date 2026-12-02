@@ -12,7 +12,7 @@ import {
 import { fixtureCall, seedTestCall } from "./fixtures";
 import { RateLimiter } from "./ratelimit";
 import { grantRole, lockConference, shareConference } from "./repo";
-import { call, makeTestApp, personId, signIn, type TestApp } from "./testkit";
+import { call, entryBase, makeTestApp, personId, signIn, type TestApp } from "./testkit";
 
 /*
  * The lock protocol behind "submitted work stays valid" (spec 02, §1.9). A configuration save
@@ -326,6 +326,7 @@ describe("a settings save and writes to submitted work", () => {
             cookie: owner,
             body: {
               version: await v(),
+              base: await entryBase(w.t, owner, id, await person(coauthor)),
               name: "Cora As Printed",
               affiliation: null,
               bio: "A bio the owner wrote.",
@@ -341,6 +342,7 @@ describe("a settings save and writes to submitted work", () => {
             cookie: coauthorCookie,
             body: {
               version: await v(),
+              base: await entryBase(w.t, coauthorCookie, id, await person(coauthor)),
               name: "Cora In Her Words",
               affiliation: null,
               bio: "A bio the owner wrote.",

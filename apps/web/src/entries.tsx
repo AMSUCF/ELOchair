@@ -1,25 +1,45 @@
 import type { ConferenceConfig } from "@elochair/schema";
 import { entryLinkProblem, LIMITS } from "@elochair/schema/pure";
-import { type FormEvent, type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { type ApiResult, api, type Contributor, type MySubmission } from "./api";
 import {
+  afterSaving,
+  afterTyping,
+  bioPreview,
   bioWords,
+  draftFrom,
   ENTRY_FIELDS,
+  type EntryDraft,
   type EntryField,
   type EntryForm,
   entryChanged,
+  entryConflict,
   entryFormOf,
   entryProblems,
   entryRefusals,
   entryScope,
+  entryScopePerson,
+  entryTextsToEnd,
   entryValuesOf,
-  entryVersion,
-  unsavedOfEntry,
-  withUnsavedEntry,
+  formWith,
+  keepingTyped,
+  keptEntryPeople,
+  keptOf,
+  NOTHING_TYPED,
+  revisionOf,
 } from "./entryForm";
 import { formatDateTime } from "./format";
 import { RestoredNotice, useIssueText } from "./forms";
 import { useT } from "./i18n";
+import { browserStore, clearUnsaved } from "./unsaved";
 import { useUnsaved } from "./useUnsaved";
 
 /*
@@ -47,17 +67,67 @@ function wordsLine(
 }
 
 /**
+ * A bio on a card. One that is short is there whole. A longer one shows its first lines
+ * (bioPreview) and one button, "Show all", which puts the whole bio in their place and
+ * becomes "Show less".
+ * - What is left out is not on the page until the button is pressed: the eye and a screen
+ *   reader are shown the same text, and the button says which of the two it is
+ *   (`aria-expanded`), about the paragraph it controls.
+ * - It is the same button before and after, so the focus stays on it.
+ */
+function Bio({ id, bio, who }: { id: string; bio: string; who: string }) {
+  const { t } = useT();
+  const [all, setAll] = useState(false);
+  const preview = useMemo(() => bioPreview(bio), [bio]);
+  if (preview === null) {
+    return (
+      <p className="entry-bio" id={id}>
+        {bio}
+      </p>
+    );
+  }
+  const action = t(all ? "entryBioLess" : "entryBioAll");
+  return (
+    <>
+      <p className="entry-bio" id={id}>
+        {all ? bio : preview}
+      </p>
+      <p className="entry-more">
+        <button
+          type="button"
+          className="secondary"
+          aria-expanded={all}
+          aria-controls={id}
+          aria-label={t("editActionFor", { action, name: who })}
+          onClick={() => setAll(!all)}
+        >
+          {action}
+        </button>
+      </p>
+    </>
+  );
+}
+
+/**
  * A person's bio and link as they are saved, to read. `counted` adds the bio's length in
- * words against the conference's limit, and who last saved the entry, which are for the
- * proposal's people and its chairs; `asked` says "No bio yet." where there is none.
+ * words against the conference's limit and who last saved the entry, on one quiet line: they
+ * are for the proposal's people and its chairs. `asked` says "No bio yet." where there is
+ * none. The link is two lines at most, however long the address: all of it is the link, and
+ * what does not fit is cut at its end, where a host never is.
  */
 export function EntryText({
+  id,
+  who,
   bio,
   link,
   language,
   counted,
   asked = false,
 }: {
+  /** An id of the page's own for this entry: the bio's paragraph is named by it. */
+  id: string;
+  /** What the page calls the person, for the label of "Show all". */
+  who: string;
   bio: string | null | undefined;
   link: string | null | undefined;
   /** The proposal's language: words are counted in it, as the server counts them. */
@@ -82,35 +152,90 @@ export function EntryText({
   const when = counted?.savedAt
     ? formatDateTime(counted.savedAt, lang, counted.config.timezone)
     : "";
+  const savedLine = !counted?.savedAt
+    ? null
+    : counted.savedBy !== null && counted.savedBy === counted.viewerId
+      ? t("entrySavedByYou", { when })
+      : saver
+        ? t("entrySavedBy", { name: saver.displayName ?? saver.email ?? "—", when })
+        : t("entrySavedAt", { when });
   return (
     <>
       {bio ? (
-        <p className="entry-bio">{bio}</p>
+        <Bio id={`${id}-bio`} bio={bio} who={who} />
       ) : (
-        asked && <p className="meta">{t("entryNoBio")}</p>
+        asked && <p className="meta entry-none">{t("entryNoBio")}</p>
       )}
-      {counted && words && <p className={`word-count${words.over ? " over" : ""}`}>{words.text}</p>}
       {link &&
         (href ? (
           <p className="entry-link">
-            <a className="block-link" href={href} target="_blank" rel="noreferrer">
-              {link}
+            <a className="entry-address" href={href} target="_blank" rel="noreferrer">
+              <span>{link}</span>
             </a>
           </p>
         ) : (
-          <p className="entry-link">{link}</p>
+          <p className="entry-link entry-address">
+            <span>{link}</span>
+          </p>
         ))}
-      {counted?.savedAt && (
-        <p className="meta entry-saved">
-          {counted.savedBy !== null && counted.savedBy === counted.viewerId
-            ? t("entrySavedByYou", { when })
-            : saver
-              ? t("entrySavedBy", { name: saver.displayName ?? saver.email ?? "—", when })
-              : t("entrySavedAt", { when })}
+      {counted && (words || savedLine) && (
+        <p className="meta entry-facts">
+          {words && <span className={`word-count${words.over ? " over" : ""}`}>{words.text}</span>}
+          {words && savedLine && <span aria-hidden="true"> · </span>}
+          {savedLine && <span className="entry-saved">{savedLine}</span>}
         </p>
       )}
     </>
   );
+}
+
+/*
+ * Kept text and the cards it belongs to. What someone typed into a card and did not save is
+ * kept in the browser (entryForm.ts) for as long as that card is theirs to change, and goes
+ * when it is not: the person was removed, declined or left, the proposal was deleted,
+ * withdrawn or decided, the call closed, or the right to change that card ended. A page says
+ * so with dropEntryText (one card, at the moment it goes) and sweepEntryTexts (whenever it
+ * knows which cards the person looking may change now).
+ *
+ * A card that is on the page holds its buffer open (useUnsaved), and may have a write waiting
+ * for a pause in the typing. Ending it is therefore the open form's own to do (`drop`: nothing
+ * is written after it), and the form says here how: clearing the store beside it would let the
+ * write that is waiting bring the text back.
+ */
+const openForms = new Map<string, () => void>();
+const formKey = (viewerId: string, scope: string) => `${viewerId}|${scope}`;
+
+/** Ends what `viewerId` typed and did not save about one person on one proposal. */
+export function dropEntryText(viewerId: string | null, submissionId: string, personId: string) {
+  if (!viewerId) return;
+  const scope = entryScope(submissionId, personId);
+  const drop = openForms.get(formKey(viewerId, scope));
+  if (drop) drop();
+  clearUnsaved(browserStore(), viewerId, scope);
+}
+
+/**
+ * Ends what `viewerId` typed and did not save about anyone on a proposal but those whose card
+ * they may change now (`mayChange`: nobody, once the proposal is not theirs to change at all).
+ * entryTextsToEnd says whose; a form that is open may hold text that is not written yet, and
+ * is asked as well.
+ */
+export function sweepEntryTexts(
+  viewerId: string | null,
+  submissionId: string,
+  mayChange: readonly string[],
+) {
+  if (!viewerId) return;
+  const open = [...openForms.keys()]
+    .filter((key) => key.startsWith(`${viewerId}|`))
+    .flatMap((key) => {
+      const personId = entryScopePerson(submissionId, key.slice(viewerId.length + 1));
+      return personId ? [personId] : [];
+    });
+  const kept = [...keptEntryPeople(browserStore(), viewerId, submissionId), ...open];
+  for (const personId of entryTextsToEnd(kept, mayChange)) {
+    dropEntryText(viewerId, submissionId, personId);
+  }
 }
 
 /** Runs one request at a time for the page it is on; a repeat press while one is pending is ignored. */
@@ -130,6 +255,14 @@ type Exclusive = <T>(work: () => Promise<T>) => Promise<T | null>;
  * - What was typed and not saved is kept in this browser (unsaved.ts) and put back, with a
  *   notice, when the page is opened again.
  * - Text typed while a save is on its way stays in the form, which then stays open.
+ * - **What was typed never replaces a newer save unasked** (entryForm.ts has the rule). While
+ *   the entry as it is saved now is another than the one the text was typed on, the card says
+ *   so, shows what is saved now above the form, and has two buttons: "Use what is saved" and
+ *   "Keep what I typed". Until one is pressed, "Save" sends nothing. It is so every time the
+ *   page is loaded, and the server refuses such a save by itself.
+ *
+ * `actions` are the page's other controls for the person (their role, their place in the
+ * list): they share a row with "Edit name, bio and link", and stay under the form.
  */
 export function PersonEntry({
   submissionId,
@@ -146,6 +279,7 @@ export function PersonEntry({
   onSaved,
   onStale,
   announce,
+  actions,
 }: {
   submissionId: string;
   /** The version of the proposal the page holds: a save names it. */
@@ -166,6 +300,7 @@ export function PersonEntry({
   /** The proposal was changed elsewhere: the page loads it again. What was typed stays here. */
   onStale: () => void;
   announce: (text: string) => void;
+  actions?: ReactNode;
 }) {
   const { t } = useT();
   const issueText = useIssueText();
@@ -177,48 +312,85 @@ export function PersonEntry({
     () => entryFormOf({ displayName, affiliation, bio, link }),
     [displayName, affiliation, bio, link],
   );
-  const savedVersion = entryVersion(person);
-  const { found, keep } = useUnsaved(
-    canEdit ? viewerId : null,
-    entryScope(submissionId, person.personId),
-  );
-  /** What an earlier visit left unsaved in this browser, back on top of the saved entry. */
-  const [restore] = useState(() => {
-    if (!canEdit || !found) return null;
-    const form = withUnsavedEntry(saved, found.values);
-    return Object.keys(unsavedOfEntry(saved, form)).length > 0
-      ? { form, moved: found.version !== savedVersion }
-      : null;
-  });
+  const scope = entryScope(submissionId, person.personId);
+  const { found, keep, drop } = useUnsaved(canEdit ? viewerId : null, scope);
+  /** What an earlier visit left unsaved in this browser, on the entry as it is saved now. */
+  const [restore] = useState(() => (canEdit ? draftFrom(found, saved) : null));
   const [editing, setEditing] = useState(restore !== null);
-  const [form, setForm] = useState<EntryForm>(restore?.form ?? saved);
-  const [restored, setRestored] = useState<"same" | "moved" | null>(null);
+  /** What is typed and not saved, and which saved entry it was typed on (entryForm.ts). */
+  const [draft, setDraft] = useState<EntryDraft>(restore ?? NOTHING_TYPED);
+  /** The form came back from the browser, and has not been saved or given up since. */
+  const [restored, setRestored] = useState(false);
   const [errors, setErrors] = useState<Partial<Record<EntryField, string>>>({});
   /** A save was refused at these fields: the first of them takes the focus, once. */
   const [refused, setRefused] = useState<{ first: EntryField } | null>(null);
   const editRef = useRef<HTMLButtonElement>(null);
+  const saveRef = useRef<HTMLButtonElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const affiliationRef = useRef<HTMLInputElement>(null);
   const bioRef = useRef<HTMLTextAreaElement>(null);
   const linkRef = useRef<HTMLInputElement>(null);
-  /** The form as it is now, for an answer that arrives later. */
-  const latest = useRef(form);
-  latest.current = form;
+  const form = useMemo(() => formWith(saved, draft.typed), [saved, draft.typed]);
+  /** The form and what is saved as they are now, for an answer that arrives later. */
+  const latest = useRef({ form, saved });
+  latest.current = { form, saved };
   const opened = useRef(false);
   const closed = useRef(false);
+  const chose = useRef(false);
+  // The entry as it is saved now is another than the one this was typed on: nothing is saved
+  // until the person has chosen. Worked out from what is on the page, every time it is drawn.
+  const conflict = editing && entryConflict(draft, saved);
 
-  // Said after the first render, so that the notice is announced (RestoredNotice).
+  // Said after the first render, so that the notice is announced (RestoredNotice). So is the
+  // notice that the entry was saved since: its region is on the page before it says anything.
+  // "Save" does not wait for that: it sends nothing from the first moment (`conflict`).
+  const [drawn, setDrawn] = useState(false);
   useEffect(() => {
-    if (restore) setRestored(restore.moved ? "moved" : "same");
+    setDrawn(true);
+    if (restore) setRestored(true);
   }, [restore]);
 
-  // What is typed and not saved is kept in this browser; a closed form keeps nothing.
+  // What is typed and not saved is kept in this browser, with the base it was typed on as
+  // it is: a page that is only loaded changes nothing of it. A closed form keeps nothing.
   useEffect(() => {
-    if (canEdit) keep(editing ? unsavedOfEntry(saved, form) : {}, savedVersion);
-  }, [canEdit, keep, editing, saved, form, savedVersion]);
+    if (!canEdit) return;
+    const kept = keptOf(editing ? draft : NOTHING_TYPED, saved);
+    keep(kept.values, kept.version);
+  }, [canEdit, keep, editing, draft, saved]);
+
+  // This card's text can be ended from outside while it is on the page (dropEntryText): the
+  // person is removed, or the card is no longer this person's to change.
+  useEffect(() => {
+    if (!canEdit || !viewerId) return;
+    const key = formKey(viewerId, scope);
+    openForms.set(key, drop);
+    return () => {
+      if (openForms.get(key) === drop) openForms.delete(key);
+    };
+  }, [canEdit, viewerId, scope, drop]);
+
+  // The right to change this card ended while the card was on the page (the proposal was
+  // withdrawn or decided, the call closed): the form goes, with what it held, and what was
+  // kept of it in the browser is ended here, where a write may still be waiting.
+  const could = useRef(canEdit);
+  useEffect(() => {
+    if (canEdit) {
+      could.current = true;
+      return;
+    }
+    if (!could.current) return;
+    could.current = false;
+    drop();
+    if (viewerId) clearUnsaved(browserStore(), viewerId, scope);
+    setDraft(NOTHING_TYPED);
+    setErrors({});
+    setRestored(false);
+    setEditing(false);
+  }, [canEdit, drop, viewerId, scope]);
 
   // The form takes the place of the button that opened it, and gives it back: the focus goes
-  // with them, to the first field and then to the button again.
+  // with them, to the first field and then to the button again. After "Keep what I typed" the
+  // two buttons are gone, and the focus goes to "Save", which is what that choice is for.
   useEffect(() => {
     if (editing && opened.current) {
       opened.current = false;
@@ -228,7 +400,11 @@ export function PersonEntry({
       closed.current = false;
       editRef.current?.focus();
     }
-  }, [editing]);
+    if (editing && !conflict && chose.current) {
+      chose.current = false;
+      saveRef.current?.focus();
+    }
+  }, [editing, conflict]);
 
   useEffect(() => {
     if (!refused) return;
@@ -239,27 +415,38 @@ export function PersonEntry({
   const id = (part: string) => `entry-${person.personId}-${part}`;
   const lockedAttr = locked ? ("true" as const) : undefined;
   const changed = entryChanged(saved, form);
+  const canSave = changed && !conflict && !locked;
 
   function open() {
     if (locked) return;
-    setForm(saved);
+    setDraft(NOTHING_TYPED);
     setErrors({});
-    setRestored(null);
+    setRestored(false);
     announce("");
     opened.current = true;
     setEditing(true);
   }
 
-  function close() {
-    setForm(saved);
+  /** The form goes, with what was typed into it. `said`: what the status line says of it. */
+  function close(said?: string) {
+    setDraft(NOTHING_TYPED);
     setErrors({});
-    setRestored(null);
+    setRestored(false);
+    if (said !== undefined) announce(said);
     closed.current = true;
     setEditing(false);
   }
 
+  /** "Keep what I typed": from here on it is typed on the entry as it is saved now. */
+  function keepTyped() {
+    setDraft((now) => keepingTyped(now, saved));
+    setRestored(false);
+    announce(t("entryKeptTyped"));
+    chose.current = true;
+  }
+
   function type(field: EntryField, value: string) {
-    setForm((f) => ({ ...f, [field]: value }));
+    setDraft((now) => afterTyping(now, saved, field, value));
     setErrors((e) => {
       if (!e[field]) return e;
       const { [field]: _gone, ...rest } = e;
@@ -276,19 +463,24 @@ export function PersonEntry({
 
   function settle(res: ApiResult<MySubmission>, sent: EntryForm) {
     if (res.ok) {
+      const now = res.data.contributors.find((c) => c.personId === person.personId);
+      // Anything typed while the save was on its way stays, in a form that stays open, as
+      // text typed on the entry that has just been saved.
+      const left = afterSaving(latest.current.form, sent, now ? entryFormOf(now) : sent);
       onSaved(res.data);
       setErrors({});
-      setRestored(null);
+      setRestored(false);
+      setDraft(left);
       announce(t("entrySaved", { name: entryValuesOf(sent).name }));
-      // Anything typed while the save was on its way stays, in a form that stays open.
-      const since = ENTRY_FIELDS.some((f) => latest.current[f] !== sent[f]);
-      if (!since) {
+      if (left.base === null) {
         closed.current = true;
         setEditing(false);
       }
       return;
     }
-    if (res.error === "stale") return onStale();
+    // The proposal has changed, or this entry has: the page loads it again. What was typed
+    // stays here, and is saved over nothing newer until the person has chosen to.
+    if (res.error === "stale" || res.error === "entry_stale") return onStale();
     const refusals = entryRefusals(res.issues);
     if (refusals.length > 0) {
       const said: Partial<Record<EntryField, string>> = {};
@@ -326,7 +518,9 @@ export function PersonEntry({
   }
 
   async function save() {
-    if (locked || !changed) return;
+    // Not while the entry as it is saved is newer than what this was typed on, and the
+    // person has not chosen: the server would refuse it, and nothing is sent.
+    if (!canSave) return;
     const problems = entryProblems(saved, form, config, language);
     if (problems.length > 0) {
       const said: Partial<Record<EntryField, string>> = {};
@@ -343,10 +537,13 @@ export function PersonEntry({
       return refuse(said);
     }
     const sent = form;
+    // Which saved entry this was typed on: the one on the page, unless the person typed it
+    // on an earlier one and has chosen to keep it (then the base is that entry's by now).
+    const base = draft.base ?? revisionOf(saved);
     await run(async () => {
       const res = await api<MySubmission>(
         `/api/submissions/${submissionId}/contributors/${person.personId}/entry`,
-        { method: "PUT", body: { version, ...entryValuesOf(sent) } },
+        { method: "PUT", body: { version, base, ...entryValuesOf(sent) } },
       );
       settle(res, sent);
     });
@@ -361,16 +558,64 @@ export function PersonEntry({
         {errors[field]}
       </p>
     );
+  const whySave = conflict ? id("choose-first") : changed ? undefined : id("no-changes");
 
   return (
     <div className="entry">
       {canEdit && (
         <RestoredNotice
-          shown={editing && restored !== null}
-          text={t(restored === "moved" ? "entryRestoredMoved" : "entryRestored")}
+          shown={editing && restored && !conflict}
+          text={t("entryRestored")}
           disabled={locked}
-          onDiscard={close}
+          onDiscard={() => close()}
         />
+      )}
+      {/* A region that is on the page before it says anything, so that it is announced. */}
+      {canEdit && (
+        <div className="restored" aria-live="polite">
+          {conflict && drawn && (
+            <div className="notice stack entry-newer">
+              <p>{t("entryNewer")}</p>
+              <p className="meta">{t("entrySavedNow")}</p>
+              <p className="entry-newer-name">
+                <strong>{person.displayName ?? t("entryNoName")}</strong>
+                {person.affiliation ? ` · ${person.affiliation}` : ""}
+              </p>
+              <EntryText
+                id={id("saved")}
+                who={who}
+                bio={person.bio}
+                link={person.link}
+                language={language}
+                counted={{
+                  config,
+                  savedBy: person.savedBy,
+                  savedAt: person.savedAt,
+                  people,
+                  viewerId,
+                }}
+              />
+              <div className="actions">
+                <button
+                  type="button"
+                  className="secondary"
+                  aria-disabled={lockedAttr}
+                  onClick={() => !locked && close(t("entryUsedSaved"))}
+                >
+                  {t("entryUseSaved")}
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  aria-disabled={lockedAttr}
+                  onClick={() => !locked && keepTyped()}
+                >
+                  {t("entryKeepTyped")}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       )}
       {editing ? (
         <form
@@ -445,52 +690,62 @@ export function PersonEntry({
           <div className="actions">
             <button
               type="button"
-              aria-disabled={locked || !changed ? "true" : undefined}
-              aria-describedby={changed ? undefined : id("no-changes")}
+              ref={saveRef}
+              aria-disabled={canSave ? undefined : "true"}
+              aria-describedby={whySave}
               onClick={save}
             >
               {t("entrySave")}
             </button>
-            <button type="button" className="secondary" onClick={close}>
+            <button type="button" className="secondary" onClick={() => close()}>
               {t("entryCancel")}
             </button>
           </div>
-          {!changed && (
-            <p className="meta" id={id("no-changes")}>
-              {t("entryNoChanges")}
+          {conflict ? (
+            <p className="meta" id={id("choose-first")}>
+              {t("entryChooseFirst")}
             </p>
+          ) : (
+            !changed && (
+              <p className="meta" id={id("no-changes")}>
+                {t("entryNoChanges")}
+              </p>
+            )
           )}
         </form>
       ) : (
-        <>
-          <EntryText
-            bio={person.bio}
-            link={person.link}
-            language={language}
-            asked={config.rules.bio?.requested === true}
-            counted={{
-              config,
-              savedBy: person.savedBy,
-              savedAt: person.savedAt,
-              people,
-              viewerId,
-            }}
-          />
-          {canEdit && (
-            <p>
-              <button
-                type="button"
-                className="secondary"
-                ref={editRef}
-                aria-label={t("editActionFor", { action: t("entryEdit"), name: who })}
-                aria-disabled={lockedAttr}
-                onClick={open}
-              >
-                {t("entryEdit")}
-              </button>
-            </p>
+        <EntryText
+          id={id("shown")}
+          who={who}
+          bio={person.bio}
+          link={person.link}
+          language={language}
+          asked={config.rules.bio?.requested === true}
+          counted={{
+            config,
+            savedBy: person.savedBy,
+            savedAt: person.savedAt,
+            people,
+            viewerId,
+          }}
+        />
+      )}
+      {((canEdit && !editing) || actions) && (
+        <div className="actions entry-actions">
+          {canEdit && !editing && (
+            <button
+              type="button"
+              className="secondary"
+              ref={editRef}
+              aria-label={t("editActionFor", { action: t("entryEdit"), name: who })}
+              aria-disabled={lockedAttr}
+              onClick={open}
+            >
+              {t("entryEdit")}
+            </button>
           )}
-        </>
+          {actions}
+        </div>
       )}
     </div>
   );

@@ -109,8 +109,17 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   entryLinkTooLong: "Esta dirección es demasiado larga: como máximo {max} caracteres.",
   entryRestored:
     "Lo que escribiste aquí y no guardaste se restauró desde este dispositivo. Revísalo y guarda.",
-  entryRestoredMoved:
-    "Lo que escribiste aquí y no guardaste se restauró desde este dispositivo. Alguien guardó estos datos después: compruébalo antes de guardar.",
+  entryNewer:
+    "Estos datos se guardaron de nuevo después de que escribieras lo que está en el formulario de abajo. Lo que escribiste no ha reemplazado nada. Elige:",
+  entrySavedNow: "Guardado ahora:",
+  entryUseSaved: "Usar lo guardado",
+  entryKeepTyped: "Conservar lo que escribí",
+  entryUsedSaved: "Lo guardado se queda. Lo que habías escrito se ha quitado.",
+  entryKeptTyped:
+    "Lo que escribiste está en el formulario y aún no se ha guardado. Pulsa Guardar para reemplazar con ello lo guardado.",
+  entryChooseFirst: "Elige primero arriba: usar lo guardado o conservar lo que escribiste.",
+  entryBioAll: "Mostrar todo",
+  entryBioLess: "Mostrar menos",
   entryStale:
     "Esta propuesta cambió en otro lugar y se ha vuelto a cargar. Lo que escribiste sigue en el formulario: revísalo y guarda de nuevo.",
   peopleNeedsMore:

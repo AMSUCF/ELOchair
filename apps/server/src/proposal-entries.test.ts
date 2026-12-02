@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findLeaks } from "@elochair/policy/testing";
-import type { ConferenceConfigInput } from "@elochair/schema";
+import { type ConferenceConfigInput, entryRevision } from "@elochair/schema";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { and, eq, inArray, sql } from "drizzle-orm";
@@ -145,7 +145,16 @@ const confirm = (cookie: string, id: string, displayName?: string) =>
       ...(displayName ? { displayName } : {}),
     },
   });
-const save = (
+/** Which saved entry a person's is now (entryRevision): what a save names as its base. */
+const baseOf = async (submissionId: string, target: string) =>
+  /^[0-9a-f-]{36}$/.test(submissionId)
+    ? entryRevision((await rowsOf(submissionId)).find((r) => r.personId === target.toLowerCase()))
+    : entryRevision(null);
+/**
+ * Saves an entry. A save names the version of the proposal and the entry it was typed on
+ * (`base`): the entry as it is saved now, unless the test says another.
+ */
+const save = async (
   opts: { cookie?: string; token?: string; internal?: boolean },
   s: { id: string; version: number },
   target: string,
@@ -159,6 +168,7 @@ const save = (
       ...opts,
       body: {
         version: s.version,
+        base: await baseOf(s.id, target),
         name: "A Name",
         affiliation: null,
         bio: null,
@@ -584,6 +594,84 @@ describe("saving an entry", () => {
     expect(same.json.version).toBe(s.version);
     expect(of(same.json, "co")).toMatchObject({ savedBy: now.savedBy, savedAt: now.savedAt });
     expect(await audits()).toBe(before);
+  });
+
+  it("a save names the entry it was typed on: typed on an older one, it is refused and replaces nothing, however current its page, until it names the entry as it is saved now", async () => {
+    // RC-63-002. The owner types a bio for Cora on the entry as it is saved now...
+    const typedOn = await baseOf(s.id, ids.co);
+    const typed = {
+      name: (of(s, "co") as Person).displayName as string,
+      affiliation: (of(s, "co") as Person).affiliation,
+      bio: "What the owner typed, and did not save in time.",
+      link: (of(s, "co") as Person).link,
+    };
+    // ...and before it is saved, Cora saves a newer one somewhere else.
+    const newer = await save({ cookie: cookies.co }, await read(cookies.co, s.id), ids.co, {
+      ...typed,
+      bio: "Cora's newer bio, saved meanwhile.",
+    });
+    expect(newer.status, JSON.stringify(newer.json)).toBe(200);
+    const stands = await rowOf(s.id, "co");
+    const audits = async () =>
+      (await t.db.select().from(auditLog).where(eq(auditLog.action, "contributor.entry_saved")))
+        .length;
+    const logged = await audits();
+    // The owner's page loads the proposal again, and again: its version is the newest each
+    // time. What was typed still names the entry it was typed on, and is refused each time.
+    for (const load of [1, 2, 3]) {
+      const page = await read(cookies.owner, s.id);
+      expect(page.version).toBe(newer.json.version);
+      const res = await save({ cookie: cookies.owner }, page, ids.co, { ...typed, base: typedOn });
+      expect(res.status, `load ${load}`).toBe(409);
+      expect(res.json, `load ${load}`).toEqual({ error: "entry_stale" });
+    }
+    // Nothing was replaced, nothing is on record, and the proposal is as it was.
+    expect(await rowOf(s.id, "co")).toEqual(stands);
+    expect(await audits()).toBe(logged);
+    expect((await read(cookies.owner, s.id)).version).toBe(newer.json.version);
+    // So is a base that names no entry there ever was, and a save that names none at all.
+    const page = await read(cookies.owner, s.id);
+    for (const base of [0, 1, Number.MAX_SAFE_INTEGER]) {
+      const res = await save({ cookie: cookies.owner }, page, ids.co, { ...typed, base });
+      expect(res.status, String(base)).toBe(409);
+    }
+    for (const base of [undefined, null, -1, 1.5, "1", 2 ** 53]) {
+      const res = await save({ cookie: cookies.owner }, page, ids.co, { ...typed, base });
+      expect(res.status, String(base)).toBe(400);
+      expect((res.json.issues as { path: string }[]).map((i) => i.path)).toContain("base");
+    }
+    // The base is the entry's and nobody's in particular: Cora's own older text is refused
+    // over the owner's newer save in the same way.
+    const corasBase = await baseOf(s.id, ids.co);
+    const byOwner = await save({ cookie: cookies.owner }, page, ids.co, {
+      ...typed,
+      bio: "The owner's newer wording.",
+    });
+    expect(byOwner.status).toBe(200);
+    const late = await save({ cookie: cookies.co }, await read(cookies.co, s.id), ids.co, {
+      ...typed,
+      bio: "Cora's older text, from another tab.",
+      base: corasBase,
+    });
+    expect(late.status).toBe(409);
+    expect(late.json).toEqual({ error: "entry_stale" });
+    expect((await rowOf(s.id, "co"))?.bio).toBe("The owner's newer wording.");
+    // Having seen what is saved now and chosen to keep their text, the save names that
+    // entry, and goes through.
+    const chosen = await save({ cookie: cookies.co }, await read(cookies.co, s.id), ids.co, {
+      ...typed,
+      bio: "Cora's older text, from another tab.",
+      base: await baseOf(s.id, ids.co),
+    });
+    expect(chosen.status, JSON.stringify(chosen.json)).toBe(200);
+    expect(of(chosen.json, "co")).toMatchObject({
+      bio: "Cora's older text, from another tab.",
+      savedBy: ids.co,
+    });
+    // The page works the base out as the server does: from the four values it is shown.
+    const shown = of(chosen.json, "co") as Person;
+    expect(entryRevision({ ...shown, name: shown.displayName })).toBe(await baseOf(s.id, ids.co));
+    s = chosen.json;
   });
 
   it("a bio longer than the conference allows is refused when it is saved, with both numbers; one that was there already keeps nothing else from being saved", async () => {
@@ -1233,7 +1321,7 @@ describe("who reads an entry", () => {
     }
   });
 
-  it("names and affiliations are looked for in anonymized text as the proposal has them, and a missing or long bio is noted by its entries", async () => {
+  it("names and affiliations are looked for in anonymized text as the proposal has them and as the accounts of those who confirmed have them, and a missing or long bio is noted by its entries", async () => {
     let s = await draft(cookies.owner, "talk");
     const entry = await save({ cookie: cookies.owner }, s, ids.owner, {
       name: "Quirina Entryname",
@@ -1264,12 +1352,49 @@ describe("who reads an entry", () => {
       { path: "abstract", kind: "name" },
       { path: "abstract", kind: "affiliation" },
     ]);
-    // The profile's are the account's own, and are not what the proposal names anyone by.
+    // RC-63-001. So are the account's own of whoever has confirmed, the owner among them,
+    // whatever the proposal calls them by now: the text would name its author all the same.
     const profile = await said(`${words(250)} as PROFILE-Owner-Name wrote at PROFILE-Owner-Aff`);
-    expect(profile.selfIdentification).toEqual([]);
+    expect(profile.selfIdentification).toEqual([
+      { path: "abstract", kind: "name" },
+      { path: "abstract", kind: "affiliation" },
+    ]);
+    // What the check says is where and of what kind: never the words, and never whose.
+    expect(findLeaks(profile, ["PROFILE-", "Quirina", "Entry Studies"])).toEqual([]);
     // The conference asks for bios: the owner's entry has none now.
     expect(profile.missingBios).toEqual([0]);
     expect(profile.longBios).toEqual([]);
+
+    // Someone else who has confirmed: their account is looked for, whatever name the owner
+    // keeps for them, and the owner is told the place and the kind and nothing of the account.
+    // Someone who is only invited: what the owner typed, and nothing of their account.
+    s = await invite(cookies.owner, s, "co", { name: "Typed Co" });
+    s = await invite(cookies.owner, s, "invitee", { name: "Typed Invitee" });
+    expect((await confirm(cookies.co, s.id)).status).toBe(200);
+    s = await read(cookies.owner, s.id);
+    const renamed = await save({ cookie: cookies.owner }, s, ids.co, { name: "X" });
+    expect(renamed.status).toBe(200);
+    s = renamed.json;
+    const co = await said(`${words(250)} as PROFILE-Co-Name wrote at PROFILE-Co-Aff`);
+    expect(co.selfIdentification).toEqual([
+      { path: "abstract", kind: "name" },
+      { path: "abstract", kind: "affiliation" },
+    ]);
+    const everything = await call(t.public, "GET", `/api/submissions/${s.id}`, {
+      cookie: cookies.owner,
+    });
+    // The owner's page holds the words of the owner's own abstract, and the co-author's
+    // account nowhere else: not on the proposal, and not in what the check answers.
+    expect(
+      findLeaks({ ...everything.json, abstract: "" }, ["PROFILE-Co-", "PROFILE-Invitee-"]),
+    ).toEqual([]);
+    expect(findLeaks(co, ["PROFILE-"])).toEqual([]);
+    const invited = await said(
+      `${words(250)} as PROFILE-Invitee-Name wrote at PROFILE-Invitee-Aff`,
+    );
+    expect(invited.selfIdentification).toEqual([]);
+    const typedName = await said(`${words(250)} as Typed Invitee wrote`);
+    expect(typedName.selfIdentification).toEqual([{ path: "abstract", kind: "name" }]);
   });
 });
 
@@ -1706,16 +1831,21 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
     const slug = `entries-pg-${run}`;
     const mail = (who: string) => `pe-pg-${run}-${who}@example.org`;
     const who = {} as Record<"owner" | "co" | "other", { cookie: string; id: string }>;
-    const pgSave = (
-      cookie: string,
-      s: { id: string; version: number },
-      target: string,
-      bio: string,
-    ) =>
-      call(pg.public, "PUT", `/api/submissions/${s.id}/contributors/${target}/entry`, {
+    /** A save from a page that holds `s`: it names that version, and the entry `s` shows. */
+    const pgSave = (cookie: string, s: Sub, target: string, bio: string) => {
+      const shown = s.contributors.find((c) => c.personId === target);
+      return call(pg.public, "PUT", `/api/submissions/${s.id}/contributors/${target}/entry`, {
         cookie,
-        body: { version: s.version, name: "A Name", affiliation: null, bio, link: null },
+        body: {
+          version: s.version,
+          base: entryRevision(shown && { ...shown, name: shown.displayName }),
+          name: "A Name",
+          affiliation: null,
+          bio,
+          link: null,
+        },
       });
+    };
     const pgRows = (submissionId: string) =>
       pg.db
         .select()

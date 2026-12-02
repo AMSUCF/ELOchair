@@ -406,6 +406,8 @@ summary {
   list-style: none;
   padding: 0;
   display: grid;
+  /* A card is as wide as the page and no wider, whatever is in it (a link on one line). */
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
@@ -413,30 +415,118 @@ summary {
  * What a proposal holds about a person, in their card (entries.tsx): the bio as it was
  * written, with its line breaks, and the link. A long word or address wraps: nothing in a card
  * makes the page scroll sideways.
+ *
+ * A card is as short as it can be with everything on it (the owner reads eight of them on a
+ * phone): the state sits beside the name, a long bio shows its first lines until "Show all"
+ * is pressed, a link is two lines at most, the length and who saved it share a quiet line, and
+ * the card's controls share rows.
  */
+.people .card {
+  padding: 14px 16px;
+  overflow-wrap: anywhere;
+}
+
 .people .card > p:first-child {
   margin-top: 0;
 }
 
-.people .card {
-  overflow-wrap: anywhere;
+.person-head {
+  margin-bottom: 6px;
+}
+
+.person-head .badge {
+  vertical-align: 1px;
 }
 
 .entry-bio {
   white-space: pre-wrap;
-  margin: 8px 0 4px;
+  margin: 6px 0 2px;
 }
 
+/* "Show all" / "Show less": under the bio it is about, as tall as anything people tap. */
+.entry-more {
+  margin: 0 0 2px;
+}
+
+.entry-more button {
+  min-height: var(--touch);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.entry-more button:hover {
+  box-shadow: none;
+}
+
+/*
+ * The link, on two lines at most: a longer address is cut at its end (its host is at the
+ * start), and all of it is the link. As tall as anything people tap.
+ */
 .entry-link {
-  margin: 4px 0;
+  margin: 0;
 }
 
-.entry-saved {
-  font-size: 0.875rem;
+.entry-address {
+  display: block;
+  padding-block: 9px;
+}
+
+.entry-address > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+.entry-none,
+.entry-facts {
+  margin: 2px 0;
+}
+
+.entry-facts {
+  font-size: 0.8125rem;
+}
+
+.entry-facts .word-count {
+  font-size: inherit;
 }
 
 .entry-form {
   margin: 8px 0 14px;
+}
+
+/* The saved entry beside what was typed, while the person has yet to choose between them. */
+.entry-newer {
+  margin: 8px 0;
+}
+
+.entry-newer > * {
+  margin: 0;
+}
+
+/* On the notice's own ground, in the notice's own ink: its quiet lines stay readable. */
+.entry-newer :is(.meta, .word-count),
+.entry-newer .entry-more button {
+  color: inherit;
+}
+
+/* The card's controls: one row where they fit, with less around their words than elsewhere. */
+.entry-actions {
+  margin-top: 8px;
+  gap: 6px;
+}
+
+.entry-actions :is(button, select) {
+  padding-inline: 14px;
+}
+
+.entry-actions select {
+  padding-inline: 8px;
 }
 
 .agreement {

@@ -104,8 +104,17 @@ export const submissionEn = {
   entryLinkTooLong: "This address is too long: at most {max} characters.",
   entryRestored:
     "What you typed here and did not save was restored from this device. Review it, then save.",
-  entryRestoredMoved:
-    "What you typed here and did not save was restored from this device. Someone has saved these details since: check it before you save.",
+  entryNewer:
+    "These details were saved again after you typed what is in the form below. What you typed has replaced nothing. Choose one:",
+  entrySavedNow: "Saved now:",
+  entryUseSaved: "Use what is saved",
+  entryKeepTyped: "Keep what I typed",
+  entryUsedSaved: "What is saved stays. What you had typed is gone.",
+  entryKeptTyped:
+    "What you typed is in the form and is not saved yet. Press Save to replace what is saved with it.",
+  entryChooseFirst: "Choose above first: use what is saved, or keep what you typed.",
+  entryBioAll: "Show all",
+  entryBioLess: "Show less",
   entryStale:
     "This proposal was changed elsewhere, and has been loaded again. What you typed is still in the form: check it, then save again.",
   peopleNeedsMore:

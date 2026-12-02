@@ -65,23 +65,52 @@ export function shownIdentity(c: Contribution, person: Person | undefined): Show
 const live = (cs: Contribution[]) => cs.filter((c) => c.status !== "declined");
 
 /**
- * Identity details to look for in anonymized text: the names and affiliations the proposal
- * holds for its people (their entries), and for each the address shown with them. An ORCID iD
- * is the account's own, and is looked for once its person has confirmed.
+ * Identity details to look for in anonymized text. Two things are looked for, for everyone who
+ * is on the proposal:
+ * - **what the proposal says of them**: the name and the affiliation of their entry (spec 05,
+ *   §1.4), which is what the program prints;
+ * - **who they are**: what was looked for before there were entries. For someone who has
+ *   confirmed that is their account's own name, affiliation, address and ORCID iD; for
+ *   someone who is invited, what the owner typed when inviting, and nothing of their account.
+ * An entry can be given any name ("X"), and the text would still name its author: so the
+ * account of whoever has confirmed is looked for as it always was, and the scan is never
+ * weaker than it was for any proposal. Whatever the earlier scan found, this one finds.
+ *
+ * The account's values are used here to look, and are handed to nobody: a finding is told to
+ * the proposal's people as the place and the kind of what was found (projectCheck: "the
+ * abstract mentions an author's name"), never as the words that matched or whose they are, and
+ * to chairs and agents as a number. An invited person's account is never looked for, so
+ * nothing about it can be learnt from a finding.
  */
 export function identityHints(
   contributions: Contribution[],
   people: Map<string, Person>,
 ): IdentityHint[] {
-  return live(contributions).map((c) => {
+  return live(contributions).flatMap((c) => {
     const p = people.get(c.personId);
+    const confirmed = c.status === "confirmed" && p !== undefined;
     const shown = shownIdentity(c, p);
-    return {
+    // Who they are, as it was looked for before the entries: the account once confirmed,
+    // what was typed until then.
+    const themself: IdentityHint = confirmed
+      ? { displayName: p.displayName, affiliation: p.affiliation, email: p.email, orcid: p.orcid }
+      : {
+          displayName: c.invitedName,
+          affiliation: c.invitedAffiliation,
+          email: c.invitedEmail ?? "",
+          orcid: null,
+        };
+    // What the proposal says of them, where it says something else: a name and an
+    // affiliation. The address and the ORCID iD are looked for above, once.
+    const entry: IdentityHint = {
       displayName: shown.displayName,
       affiliation: shown.affiliation,
-      email: shown.email ?? "",
-      orcid: c.status === "confirmed" ? (p?.orcid ?? null) : null,
+      email: "",
+      orcid: null,
     };
+    const same =
+      entry.displayName === themself.displayName && entry.affiliation === themself.affiliation;
+    return same ? [themself] : [themself, entry];
   });
 }
 

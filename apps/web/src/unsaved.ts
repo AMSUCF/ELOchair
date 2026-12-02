@@ -249,6 +249,22 @@ export function clearUnsaved(store: Store | null, personId: string, scope: strin
   }
 }
 
+/**
+ * The scopes under `prefix` in which this person has something kept in this browser
+ * ("entry:<proposal>:" gives the cards of one proposal that hold unsaved text). For a page that
+ * has to end the buffers of what is no longer there to edit: it knows what is there now, and
+ * asks what else is kept.
+ */
+export function unsavedScopes(store: Store | null, personId: string, prefix: string): string[] {
+  if (!store) return [];
+  try {
+    const mine = personPrefix(personId);
+    return keysWith(store, `${mine}${prefix}`).map((key) => key.slice(mine.length));
+  } catch {
+    return [];
+  }
+}
+
 /** Every key of ours that starts with `prefix`. Collected first: removing shifts the indexes. */
 function keysWith(store: Store, prefix: string): string[] {
   const keys: string[] = [];

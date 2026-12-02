@@ -2,7 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { elo2027 } from "./conferences/elo2027";
 import { ConferenceConfig } from "./config";
-import { bioOverLimit, entryLinkProblem } from "./entry";
+import { bioOverLimit, entryLinkProblem, entryRevision } from "./entry";
 import { EntryInput } from "./inputs";
 import { LIMITS } from "./limits";
 
@@ -155,6 +155,7 @@ describe("the length of a person's bio", () => {
 describe("the input of an entry's save", () => {
   const entry = {
     version: 3,
+    base: 7,
     name: "Ana Lucía Pérez",
     affiliation: "Universidad Ficticia",
     bio: "Escribe poesía digital.\n\nVive en Barranquilla.",
@@ -163,7 +164,11 @@ describe("the input of an entry's save", () => {
 
   it("takes a whole entry, and one with everything but the name taken away", () => {
     expect(EntryInput.parse(entry)).toEqual(entry);
-    const bare = { version: 1, name: "Ana", affiliation: null, bio: null, link: null };
+    const bare = { version: 1, base: 0, name: "Ana", affiliation: null, bio: null, link: null };
+    // The base is any whole number a revision can be.
+    expect(EntryInput.parse({ ...bare, base: Number.MAX_SAFE_INTEGER }).base).toBe(
+      Number.MAX_SAFE_INTEGER,
+    );
     expect(EntryInput.parse(bare)).toEqual(bare);
     // A link is taken without the spaces around it.
     expect(EntryInput.parse({ ...entry, link: "  https://ana.example/obra " }).link).toBe(
@@ -192,10 +197,17 @@ describe("the input of an entry's save", () => {
       { ...entry, link: "https://localhost/obra" },
       { ...entry, link: ["https://ana.example/obra"] },
       { ...entry, version: 0 },
-      { name: entry.name, affiliation: null, bio: null, link: null },
-      { version: 1, name: entry.name, affiliation: null, bio: null },
-      { version: 1, name: entry.name, bio: null, link: null },
-      { version: 1, name: entry.name, affiliation: null, link: null },
+      { base: 0, name: entry.name, affiliation: null, bio: null, link: null },
+      { version: 1, base: 0, name: entry.name, affiliation: null, bio: null },
+      { version: 1, base: 0, name: entry.name, bio: null, link: null },
+      { version: 1, base: 0, name: entry.name, affiliation: null, link: null },
+      // A save says which saved entry it was typed on: a whole number, and never left out.
+      { version: 1, name: entry.name, affiliation: null, bio: null, link: null },
+      { ...entry, base: null },
+      { ...entry, base: -1 },
+      { ...entry, base: 1.5 },
+      { ...entry, base: "7" },
+      { ...entry, base: 2 ** 53 },
     ]) {
       expect(EntryInput.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
     }
@@ -214,5 +226,84 @@ describe("the input of an entry's save", () => {
         false,
       );
     }
+  });
+});
+
+describe("which saved entry an entry is (entryRevision)", () => {
+  const entry = {
+    name: "Ana Lucía Pérez",
+    affiliation: "Universidad Ficticia",
+    bio: "Escribe poesía digital.\n\nVive en Barranquilla.",
+    link: "https://ana.example/obra",
+  };
+  const text = fc.option(fc.string({ maxLength: 40 }), { nil: null });
+  const anEntry = fc.record({ name: text, affiliation: text, bio: text, link: text });
+  const blank = (v: string | null) => (v?.trim() ? v : null);
+
+  it("is a whole number a save can carry, the same for the same four values wherever it is worked out", () => {
+    const revision = entryRevision(entry);
+    expect(Number.isSafeInteger(revision) && revision >= 0).toBe(true);
+    expect(entryRevision({ ...entry })).toBe(revision);
+    // Pinned: a page that was loaded before a new version of the server went out names its
+    // base as that server works it out. Another way of working it out would have every such
+    // page refused as stale once (which loses nothing), and is a change to make knowingly.
+    expect(revision).toBe(7981941465609228);
+    expect(entryRevision(null)).toBe(4088562090185356);
+    expect(EntryInput.shape.base.safeParse(revision).success).toBe(true);
+    // Who saved it and when, and anything else beside the four values, is no part of it.
+    expect(
+      entryRevision({
+        ...entry,
+        savedAt: "2027-02-01T12:00:00.000Z",
+        savedByPersonId: "x",
+      } as never),
+    ).toBe(revision);
+  });
+
+  it("is another as soon as one of the four values is another, by so much as a letter or a space inside it", () => {
+    const revision = entryRevision(entry);
+    for (const other of [
+      { ...entry, name: "Ana Lucia Pérez" },
+      { ...entry, affiliation: "Universidad Ficticia." },
+      { ...entry, affiliation: null },
+      { ...entry, bio: "Escribe poesía digital.\nVive en Barranquilla." },
+      { ...entry, bio: null },
+      { ...entry, link: "https://ana.example/obras" },
+      { ...entry, link: null },
+      // A value moved to another field is another entry.
+      { ...entry, affiliation: entry.bio, bio: entry.affiliation },
+      { name: entry.affiliation, affiliation: entry.name, bio: entry.bio, link: entry.link },
+    ]) {
+      expect(entryRevision(other), JSON.stringify(other)).not.toBe(revision);
+    }
+  });
+
+  it("takes a value that is missing, empty or all spaces for no value, and nobody's entry for the entry with no values", () => {
+    const none = entryRevision(null);
+    for (const empty of [
+      undefined,
+      {},
+      { name: null, affiliation: null, bio: null, link: null },
+      { name: "", affiliation: "  ", bio: "\n", link: undefined },
+    ]) {
+      expect(entryRevision(empty), JSON.stringify(empty)).toBe(none);
+    }
+    expect(entryRevision({ ...entry, affiliation: "" })).toBe(
+      entryRevision({ ...entry, affiliation: null }),
+    );
+  });
+
+  it("generated: two entries have one revision exactly when their four values are the same", () => {
+    fc.assert(
+      fc.property(anEntry, anEntry, (a, b) => {
+        const same = (["name", "affiliation", "bio", "link"] as const).every(
+          (k) => blank(a[k]) === blank(b[k]),
+        );
+        const [ra, rb] = [entryRevision(a), entryRevision(b)];
+        expect(Number.isSafeInteger(ra) && ra >= 0).toBe(true);
+        expect(ra === rb).toBe(same);
+      }),
+      { numRuns: 2000 },
+    );
   });
 });

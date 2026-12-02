@@ -14,6 +14,7 @@ import {
   bioOverLimit,
   ContributorChangeInput,
   EntryInput,
+  entryRevision,
   findType,
   formatDeadline,
   InviteInput,
@@ -844,6 +845,12 @@ export const submissionRoutes = new Hono<AppEnv>()
         }
         if (!theirs) throw new Refusal(404, "not_found");
         const before = theirs.entry;
+        // What was typed is never saved over a newer entry unasked: the save says which
+        // saved entry it was typed on, and is refused where the entry says something else by
+        // now, whoever saved that and whatever the page has loaded since. The page then shows
+        // what is saved now beside what was typed, and sends the newer base only once the
+        // person has chosen to keep their text.
+        if (input.base !== entryRevision(before)) throw new Refusal(409, "entry_stale");
         const next = {
           name: input.name,
           affiliation: input.affiliation,

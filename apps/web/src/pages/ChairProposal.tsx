@@ -182,6 +182,8 @@ export function ChairProposal({
               </p>
               {c.status !== "declined" && (
                 <EntryText
+                  id={`entry-${c.personId}`}
+                  who={c.displayName ?? c.invitedName ?? c.email ?? t("entryNoName")}
                   bio={c.bio}
                   link={c.link}
                   language={sub.language}
