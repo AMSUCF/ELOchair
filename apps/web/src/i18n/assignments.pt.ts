@@ -10,7 +10,8 @@ export const assignmentsPt: Record<keyof typeof assignmentsEn, string> = {
   reviewersDoes_now: "Quem atribuir aqui poderá ler esta proposta a partir desse momento, {how}.",
   reviewersHow_double: "de forma anónima: sem os nomes das pessoas autoras",
   reviewersHow_single: "com os nomes e as instituições das pessoas autoras",
-  reviewersHow_open: "com os nomes, as instituições e as biografias das pessoas autoras",
+  reviewersHow_open:
+    "com os nomes, as instituições, as biografias e as ligações das pessoas autoras",
   reviewersMail_before:
     "Essa pessoa é avisada por email quando estiver, com a frequência que tiver escolhido. Não é enviado nenhum email quando retira alguém.",
   reviewersMail_now:

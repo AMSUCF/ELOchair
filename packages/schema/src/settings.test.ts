@@ -123,6 +123,7 @@ describe("what the settings screen offers", () => {
       "dates.start",
       "deadlines.submissionsClose",
       "rules.presenterCap.max",
+      "rules.bio.requested",
       "rules.bio.maxWords",
       "submissionTypes.talk.name.es",
       "submissionTypes.talk.abstract.label.en",
@@ -223,7 +224,6 @@ describe("what the settings screen offers", () => {
       "coordinates.lat",
       "rules.presenterCap",
       "rules.presenterCap.countedRoles",
-      "rules.bio.requested",
       // Of an agreement, what it says and its version; not its key, nor the list itself.
       "agreements",
       "agreements.privacy",
@@ -349,6 +349,7 @@ describe("the settings of a configuration", () => {
     expect(rules(settings)).toEqual([]);
     expect(rules(stageOneSettings(fuller))).toEqual([
       "rules.presenterCap.max",
+      "rules.bio.requested",
       "rules.bio.maxWords",
     ]);
   });

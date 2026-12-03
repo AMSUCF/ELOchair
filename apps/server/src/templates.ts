@@ -218,12 +218,19 @@ export function invitationMessage(
     conference: string;
     format: string;
     role: ContributionRole;
+    /**
+     * The format's own name for the role (spec 05, §1.1), in the language of the email or
+     * else the conference's main one, as the format's name beside it is. Absent where the
+     * format has none: the standard word for the role is used then.
+     */
+    roleName?: string | null;
     link: string;
   },
 ): MailMessage {
   return message(wording, "invitation", lang, to, {
     owner: sanitizeName(v.ownerName, UNNAMED_OWNER[lang]),
-    role: ROLE_WORDS[lang][v.role],
+    // The chairs' text, like the format's name; on one line all the same.
+    role: oneLine(v.roleName, ROLE_WORDS[lang][v.role]),
     format: v.format,
     conference: v.conference,
     link: v.link,

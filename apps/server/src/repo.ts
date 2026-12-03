@@ -24,6 +24,7 @@ import {
   conferenceRoles,
   conferences,
   conflicts,
+  contributionEntries,
   contributions,
   decisions,
   people,
@@ -536,6 +537,12 @@ export async function loadSubmissionRecords(
     .select()
     .from(contributions)
     .where(inArray(contributions.submissionId, ids));
+  // What each proposal holds about its people (spec 05, §1.4), by proposal and person.
+  const entryRows = await db
+    .select()
+    .from(contributionEntries)
+    .where(inArray(contributionEntries.submissionId, ids));
+  const entries = new Map(entryRows.map((e) => [`${e.submissionId}:${e.personId}`, e]));
   const personIds = [...new Set(contribs.map((c) => c.personId))];
   const peopleRows = personIds.length
     ? await db.select().from(people).where(inArray(people.id, personIds))
@@ -556,16 +563,31 @@ export async function loadSubmissionRecords(
   const assignsBySub = bySub(assigns);
 
   return subs.map((s) => {
-    const cs: Contribution[] = (contribsBySub.get(s.id) ?? []).map((c) => ({
-      submissionId: c.submissionId,
-      personId: c.personId,
-      role: c.role as Contribution["role"],
-      position: c.position,
-      status: c.status as Contribution["status"],
-      invitedEmail: c.invitedEmail,
-      invitedName: c.invitedName,
-      invitedAffiliation: c.invitedAffiliation,
-    }));
+    const cs: Contribution[] = (contribsBySub.get(s.id) ?? []).map((c) => {
+      const entry = entries.get(`${c.submissionId}:${c.personId}`);
+      return {
+        submissionId: c.submissionId,
+        personId: c.personId,
+        role: c.role as Contribution["role"],
+        position: c.position,
+        status: c.status as Contribution["status"],
+        invitedEmail: c.invitedEmail,
+        invitedName: c.invitedName,
+        invitedAffiliation: c.invitedAffiliation,
+        ...(entry
+          ? {
+              entry: {
+                name: entry.name,
+                affiliation: entry.affiliation,
+                bio: entry.bio,
+                link: entry.link,
+                savedByPersonId: entry.savedByPersonId,
+                savedAt: isoOrNull(entry.savedAt),
+              },
+            }
+          : {}),
+      };
+    });
     const authors = new Set(cs.map((c) => c.personId));
     const submission: Submission = {
       id: s.id,

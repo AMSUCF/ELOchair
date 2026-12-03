@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import type { Hono } from "hono";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AppEnv } from "./context";
-import { auditLog, people, submissions } from "./db/schema";
+import { auditLog, contributionEntries, people, submissions } from "./db/schema";
 import { fixtureCall, type SandboxSummary, seedSandbox } from "./fixtures";
 import { createApiToken, grantRole, saveConference } from "./repo";
 import { call, makeTestApp, personId, type TestApp } from "./testkit";
@@ -53,11 +53,23 @@ beforeAll(async () => {
   ).token;
   const ps = await t.db.select().from(people);
   const subs = await t.db.select().from(submissions);
+  // What each proposal holds about its people (spec 05, §1.4): every one is given a link here,
+  // so that every value of an entry is a marker.
+  await t.db
+    .update(contributionEntries)
+    .set({ link: "https://entry-portfolio-marker.example/work" });
+  const entries = await t.db.select().from(contributionEntries);
+  expect(entries.length).toBeGreaterThan(200);
+  expect(entries.every((e) => e.name && e.bio)).toBe(true);
   markers = [
     ...ps
       .flatMap((p) => [p.email, p.displayName ?? "", p.affiliation ?? ""])
       .filter((x) => x.length > 5),
     ...subs.flatMap((x) => [x.title, x.abstract.slice(0, 60)]),
+    ...entries
+      .flatMap((e) => [e.name ?? "", e.affiliation ?? "", e.bio ?? ""])
+      .filter((x) => x.length > 5),
+    "entry-portfolio-marker",
   ];
 }, 120_000);
 afterAll(() => t.close());

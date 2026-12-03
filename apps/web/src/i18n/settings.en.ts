@@ -28,7 +28,7 @@ export const settingsEn = {
   settingsPoolOwnMode_single:
     "For {format}, reviewers always see the authors' names and affiliations, whatever is chosen below.",
   settingsPoolOwnMode_open:
-    "For {format}, reviewers always see the authors' names, affiliations and bios, whatever is chosen below.",
+    "For {format}, reviewers always see the authors' names, affiliations, bios and links, whatever is chosen below.",
   settingsCriterion: "Criterion: {name}",
   settingsLabel_title: "Title",
   settingsLabel_theme: "Theme",
@@ -50,6 +50,7 @@ export const settingsEn = {
   settingsLabel_dates_end: "Last day of the conference",
   settingsLabel_placeholder: "Say on the conference page that it is provisional",
   settingsLabel_rules_presenterCap_max: "Most lead and presenting roles per person",
+  settingsLabel_rules_bio_requested: "Ask for a bio of each person on a proposal",
   settingsLabel_rules_bio_maxWords: "Most words in a bio",
   settingsLabel_rules_reviewReminderDays: "Reminder to reviewers: days before reviews are due",
   settingsReminderDaysHint:
@@ -62,6 +63,10 @@ export const settingsEn = {
   settingsLabel_type_durationMinutes: "Minutes on the program",
   settingsLabel_type_team_min: "Fewest people",
   settingsLabel_type_team_max: "Most people",
+  settingsLabel_type_role_label: "Name for “{role}”",
+  settingsRoles: "What this format calls the people on a proposal",
+  settingsRolesHint:
+    "The names people choose from and read: on the start form, on the proposal, in invitations and their emails. Each role keeps its place in the rules whatever it is called. Adding or removing a role is done by importing a configuration.",
   settingsLabel_field_label: "Label",
   settingsLabel_field_help: "Help text",
   settingsLabel_field_required: "This field must be filled in",
@@ -101,7 +106,7 @@ export const settingsEn = {
   settingsBlind_double:
     "Anonymized: reviewers do not see who the authors are, or the answers marked as identifying (such as a link to the work)",
   settingsBlind_single: "Reviewers see the authors' names and affiliations",
-  settingsBlind_open: "Reviewers see the authors' names, affiliations and bios",
+  settingsBlind_open: "Reviewers see the authors' names, affiliations, bios and links",
   settingsBlindHint:
     "An anonymized review stays anonymized once a reviewer has been assigned, even if they are removed again: after that, it can no longer be changed to show the authors.",
   settingsGuidelinesHint:
@@ -291,6 +296,8 @@ export const settingsEn = {
   issue_settings_datetime: "Enter a date, a time and an offset such as -05:00.",
   issue_settings_min_over_max: "This must not be more than the largest value beside it.",
   issue_settings_min_not_below_max: "This must be less than the largest score beside it.",
+  issue_settings_roles_lead_only:
+    "This format offers one role only, and nobody is invited to that one: a second person could never be added. Keep it to one person.",
   issue_settings_reviewers_assigned:
     "Reviewers have already been assigned to proposals that are reviewed anonymized here. They and the authors were told that the review is anonymized, so the authors cannot be shown now.",
   issue_settings_no_whole_number:

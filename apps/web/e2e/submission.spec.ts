@@ -3,10 +3,12 @@ import AxeBuilder from "@axe-core/playwright";
 import {
   type APIRequestContext,
   type Browser,
+  type BrowserContext,
   expect,
   type Locator,
   type Page,
   type Request,
+  type Route,
   test,
 } from "@playwright/test";
 
@@ -297,11 +299,14 @@ async function answerByLink(
   );
   if (answer === "confirm") {
     const name = page.getByLabel(/^Your name/);
-    // Never prefilled with what the owner typed; shown only as context.
+    // Never prefilled with what the owner typed: the name asked for here is their account's.
+    // What the proposal calls them is said beside it, with where they can correct it.
     await expect(name).toHaveValue("");
     if (opts.invitedName) {
       await expect(
-        page.getByText(`The proposal's owner wrote your name as “${opts.invitedName}”.`),
+        page.getByText(
+          `This proposal lists you as “${opts.invitedName}”. Once you have confirmed, you can correct that on the proposal's page.`,
+        ),
       ).toBeVisible();
     }
     await expectAccessible(page);
@@ -342,6 +347,16 @@ async function saveDraft(page: Page) {
   await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
 }
 
+/**
+ * "Add a person", near the top of the People section, opens the form people are added with
+ * (spec 05, §1.2). It stays open once pressed, until the page is loaded again.
+ */
+async function addPerson(page: Page) {
+  const add = page.getByRole("button", { name: "Add a person" });
+  if ((await add.getAttribute("aria-expanded")) !== "true") await add.click();
+  await expect(page.getByLabel("Email", { exact: true })).toBeVisible();
+}
+
 /** The owner invites someone, then waits until `listed` people are on the proposal. */
 async function invite(
   page: Page,
@@ -349,6 +364,7 @@ async function invite(
   listed: number,
   opts: { name?: string; role?: string } = {},
 ) {
+  await addPerson(page);
   await page.getByLabel("Email", { exact: true }).fill(email);
   if (opts.name) await page.getByLabel("Name (optional)").fill(opts.name);
   if (opts.role) await page.getByLabel("Role", { exact: true }).selectOption(opts.role);
@@ -365,6 +381,17 @@ const unsavedKeys = (page: Page) =>
 /** Everything this browser's store holds for the app, keys and values, as one text. */
 const wholeStore = (page: Page) =>
   page.evaluate(() => JSON.stringify(Object.entries(localStorage)));
+
+/** What this browser keeps of text typed into people's cards and not saved, as it is stored. */
+const keptEntries = (page: Page) =>
+  page.evaluate(() =>
+    Object.entries(localStorage)
+      .filter(([key]) => key.startsWith("elochair:unsaved:") && key.includes(":entry:"))
+      .map(
+        ([, value]) =>
+          JSON.parse(value) as { version: number; at: number; values: Record<string, string> },
+      ),
+  );
 
 /**
  * Collects what a screen reader would announce: text that arrives in a live region which was
@@ -402,6 +429,297 @@ async function sayFromThisTab(tab: Page, email: string | null) {
 const announcements = (page: Page) =>
   page.evaluate(() => (window as unknown as { heard: string[] }).heard.join("\n"));
 
+/** What a page is told of a format's people (spec 05): its team's size and its own roles. */
+type FormatPeople = {
+  key: string;
+  name: Record<string, string>;
+  team: { min: number; max: number };
+  roles?: { key: string; label: Record<string, string> }[];
+};
+type ToldFormats = { config: { submissionTypes: FormatPeople[] } };
+
+/** A format's own roles, by the names the page was told: the open call's formats have them. */
+function ownRoles(format: FormatPeople) {
+  const roles = format.roles ?? [];
+  expect(roles.length, `${format.key} names its roles`).toBeGreaterThan(0);
+  return roles;
+}
+
+/**
+ * axe in both themes, in the conference's own look and again in the plain one. The look is the
+ * conference's by `data-dressed`; without it the page is as any other conference's, which is
+ * what is checked here without signing anyone in at a second conference.
+ */
+async function expectAccessibleInBothLooks(page: Page) {
+  await expectAccessibleInBothThemes(page);
+  const dressed = await page.evaluate(() => {
+    const marked = [...document.querySelectorAll("[data-dressed]")];
+    for (const el of marked) {
+      el.setAttribute("data-was-dressed", el.getAttribute("data-dressed") ?? "");
+      el.removeAttribute("data-dressed");
+    }
+    return marked.length;
+  });
+  expect(dressed).toBeGreaterThan(0);
+  await expectAccessibleInBothThemes(page);
+  await page.evaluate(() => {
+    for (const el of document.querySelectorAll("[data-was-dressed]")) {
+      el.setAttribute("data-dressed", el.getAttribute("data-was-dressed") ?? "");
+      el.removeAttribute("data-was-dressed");
+    }
+  });
+}
+
+/** Nothing scrolls sideways at either phone width. */
+async function expectFitsBothWidths(page: Page) {
+  await expectNoHorizontalScroll(page);
+  await page.setViewportSize({ width: 360, height: 740 });
+  await expectNoHorizontalScroll(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+}
+
+/**
+ * Nothing scrolls sideways at 320 pixels with the text at twice its size: what does not fit
+ * wraps, or is as wide as the page and no wider.
+ */
+async function expectFitsLargeText(page: Page) {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = "200%";
+  });
+  await expectNoHorizontalScroll(page);
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = "";
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+}
+
+/**
+ * The start form for a chosen format (spec 05, §1.1 and §1.2): the roles are the format's own,
+ * under its own names and in its order, with the first chosen; and a format for more than one
+ * person says how many it takes, and that the others are added on the next page.
+ */
+async function expectStartFormPeople(page: Page, format: FormatPeople) {
+  const roles = ownRoles(format);
+  const role = page.getByLabel("Your role in this proposal");
+  await expect(role.locator("option")).toHaveText(roles.map((r) => r.label.en ?? ""));
+  await expect(role).toHaveValue(roles[0]?.key ?? "");
+  const { min, max } = format.team;
+  expect(max, `${format.key} takes more than one person`).toBeGreaterThan(1);
+  const takes =
+    min === max ? `${max} people` : min <= 1 ? `up to ${max} people` : `${min} to ${max} people`;
+  await expect(
+    page
+      .getByRole("group", { name: "Format" })
+      .getByText(`This format takes ${takes}. You add the others on the next page.`),
+  ).toBeVisible();
+}
+
+/**
+ * Waits until the page has heard of every request it made so far: one more request, there and
+ * back. After it, a request that an earlier key or press would have made has been counted.
+ */
+const settled = (page: Page) => page.evaluate(() => fetch("/healthz").then(() => null));
+
+/**
+ * The address field of "Add a person", by the keyboard and by every way out of it (spec 05,
+ * §1.3), on a proposal with only its owner on it. The rules, each in a step of its own:
+ * Enter in a text field of the form sends nothing, and in the address field asks what "Check
+ * this address" asks; leaving the field asks, whichever way it is left, except for "Send
+ * invitation" (tried where an invitation is sent, in the panel's test), for closing the form,
+ * and for another window taking the focus; and one address is asked about once.
+ */
+async function expectAddressFieldRules(page: Page) {
+  const NO_ACCOUNT =
+    "No account uses this address yet. They will be sent an invitation by email, and make their account when they accept.";
+  const checks: string[] = [];
+  const invites: string[] = [];
+  const note = (r: Request) => {
+    if (r.method() !== "POST") return;
+    if (r.url().endsWith("/address-check")) checks.push(r.postDataJSON().email);
+    if (r.url().endsWith("/contributors")) invites.push(r.url());
+  };
+  page.on("request", note);
+  const section = page.getByRole("region", { name: "People" });
+  const add = section.getByRole("button", { name: "Add a person" });
+  const address = page.getByLabel("Email", { exact: true });
+  const name = page.getByLabel("Name (optional)");
+  const affiliation = page.getByLabel("Affiliation (optional)");
+  const check = page.getByRole("button", { name: "Check this address" });
+  const answer = page.locator("#address-check");
+  await expect(section.locator(".people > li")).toHaveCount(1);
+  await add.click();
+  await expect(address).toBeFocused();
+
+  await test.step("Enter in the address field asks once, and sends no invitation", async () => {
+    await address.pressSequentially("e2e-enter@example.org");
+    await settled(page);
+    expect(checks).toEqual([]);
+    await address.press("Enter");
+    await expect(answer).toHaveText(NO_ACCOUNT);
+    // The focus stays where the person is typing.
+    await expect(address).toBeFocused();
+    expect(checks).toEqual(["e2e-enter@example.org"]);
+    // Enter again, for an address that was answered: nothing more is asked.
+    await address.press("Enter");
+    await address.press("Enter");
+    await settled(page);
+    expect(checks).toHaveLength(1);
+    await expect(answer).toHaveText(NO_ACCOUNT);
+    // Nor does leaving the field for the button, or pressing it.
+    await address.press("Tab");
+    await expect(check).toBeFocused();
+    await check.click();
+    await settled(page);
+    expect(checks).toHaveLength(1);
+    expect(invites).toEqual([]);
+    await expect(section.locator(".people > li")).toHaveCount(1);
+    // Half an address: Enter says what is needed, as the button does, and asks nothing.
+    await address.fill("e2e-enter");
+    await address.press("Enter");
+    await expect(answer).toHaveText("Type a whole email address first, such as name@example.org.");
+    await expect(address).toBeFocused();
+  });
+
+  await test.step("Enter in the name and the affiliation fields does nothing", async () => {
+    await address.fill("e2e-enter-elsewhere@example.org");
+    await name.click();
+    await expect(answer).toHaveText(NO_ACCOUNT);
+    const asked = checks.length;
+    await name.fill("Enid Enter");
+    await name.press("Enter");
+    await expect(name).toBeFocused();
+    await affiliation.fill("Universidad Ficticia");
+    await affiliation.press("Enter");
+    await expect(affiliation).toBeFocused();
+    await settled(page);
+    // Nothing was sent, nothing more was asked, and what was typed is still there.
+    expect(invites).toEqual([]);
+    expect(checks).toHaveLength(asked);
+    await expect(section.locator(".people > li")).toHaveCount(1);
+    await expect(section.getByText("Invitation sent.")).toHaveCount(0);
+    await expect(address).toHaveValue("e2e-enter-elsewhere@example.org");
+    await expect(name).toHaveValue("Enid Enter");
+  });
+
+  await test.step("leaving the field by Shift+Tab asks", async () => {
+    const asked = checks.length;
+    await address.fill("e2e-shift-tab@example.org");
+    await expect(answer).toHaveText("");
+    await address.press("Shift+Tab");
+    // The stop before the field is the button that opened the form, which stays open.
+    await expect(add).toBeFocused();
+    await expect(add).toHaveAttribute("aria-expanded", "true");
+    await expect(answer).toHaveText(NO_ACCOUNT);
+    expect(checks.slice(asked)).toEqual(["e2e-shift-tab@example.org"]);
+  });
+
+  await test.step("leaving the field by a click on another field asks, and once", async () => {
+    const asked = checks.length;
+    await address.fill("e2e-click-away@example.org");
+    await affiliation.click();
+    await expect(answer).toHaveText(NO_ACCOUNT);
+    expect(checks.slice(asked)).toEqual(["e2e-click-away@example.org"]);
+    // The field is entered and left again, three ways: its address was asked about already.
+    await address.click();
+    await name.click();
+    await address.click();
+    await address.press("Tab");
+    await address.focus();
+    await address.press("Shift+Tab");
+    await settled(page);
+    expect(checks).toHaveLength(asked + 1);
+  });
+
+  await test.step("a press on “Check this address” asks once: the leave and the press are one question", async () => {
+    const asked = checks.length;
+    await address.fill("e2e-press-check@example.org");
+    await check.click();
+    await expect(answer).toHaveText(NO_ACCOUNT);
+    await settled(page);
+    expect(checks.slice(asked)).toEqual(["e2e-press-check@example.org"]);
+  });
+
+  await test.step("another window taking the focus is not leaving the field", async () => {
+    const asked = checks.length;
+    await address.fill("e2e-other-window@example.org");
+    // The field loses the focus as it does when another window or tab comes to the front:
+    // the page no longer has it.
+    await address.evaluate((field) => {
+      const real = document.hasFocus;
+      document.hasFocus = () => false;
+      field.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      document.hasFocus = real;
+    });
+    await settled(page);
+    expect(checks).toHaveLength(asked);
+    await expect(answer).toHaveText("");
+    // Back in the page, leaving the field asks, once.
+    await address.press("Tab");
+    await expect(answer).toHaveText(NO_ACCOUNT);
+    expect(checks.slice(asked)).toEqual(["e2e-other-window@example.org"]);
+  });
+
+  await test.step("closing the form asks nothing, and a late answer says nothing", async () => {
+    // By "Close", with an address that was not asked about: nothing is asked for it.
+    await address.fill("e2e-close-unasked@example.org");
+    const asked = checks.length;
+    await page.getByRole("button", { name: "Close" }).click();
+    await expect(add).toBeFocused();
+    await expect(add).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator("#add-person")).toHaveCount(0);
+    await settled(page);
+    expect(checks).toHaveLength(asked);
+    // And by the button that opened it.
+    await add.click();
+    await expect(address).toBeFocused();
+    await address.fill("e2e-close-by-toggle@example.org");
+    await add.click();
+    await expect(page.locator("#add-person")).toHaveCount(0);
+    await settled(page);
+    expect(checks).toHaveLength(asked);
+
+    // An answer that is still on its way when the form is closed: it opens nothing, and the
+    // form, opened again, says nothing of it.
+    let answerNow: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      answerNow = resolve;
+    });
+    const hold = async (route: Route) => {
+      await held;
+      await route.continue();
+    };
+    await page.route("**/address-check", hold);
+    await add.click();
+    await address.fill("e2e-close-late@example.org");
+    await address.press("Enter");
+    await expect(answer).toHaveText("Checking the address…");
+    const late = page.waitForResponse((r) => r.url().endsWith("/address-check"));
+    await page.getByRole("button", { name: "Close" }).click();
+    await expect(page.locator("#add-person")).toHaveCount(0);
+    answerNow();
+    expect((await late).status()).toBe(200);
+    await settled(page);
+    await page.unroute("**/address-check", hold);
+    await expect(page.locator("#add-person")).toHaveCount(0);
+    await expect(add).toHaveAttribute("aria-expanded", "false");
+    await add.click();
+    await expect(address).toHaveValue("e2e-close-late@example.org");
+    await expect(answer).toHaveText("");
+    expect(checks.slice(asked)).toEqual(["e2e-close-late@example.org"]);
+  });
+
+  // Through all of it nobody was invited, and the form is put away as it was found.
+  await settled(page);
+  expect(invites).toEqual([]);
+  await expect(section.locator(".people > li")).toHaveCount(1);
+  await address.fill("");
+  await name.fill("");
+  await affiliation.fill("");
+  await page.getByRole("button", { name: "Close" }).click();
+  page.off("request", note);
+}
+
 test("submit a talk from a phone: word count, self-identification, co-author, agreements, receipt", async ({
   page,
   request,
@@ -437,6 +755,7 @@ test("submit a talk from a phone: word count, self-identification, co-author, ag
   // A draft does not count yet: the note says what submitting would do.
   await expect(page.getByText(/^If you submit this, you will hold 1 of at most 2/)).toBeVisible();
 
+  await addPerson(page);
   await page.getByLabel("Email", { exact: true }).fill("e2e-coauthor@example.org");
   await page.getByLabel("Name (optional)").fill("Bruno Coauthor");
   await page.getByLabel("Language of the invitation email").selectOption("es");
@@ -543,20 +862,157 @@ test("a panel of three: one invitee declines and is replaced", async ({
   const owner = "e2e-panel@example.org";
   await signIn(page, request, owner);
   await setName(page, "Pia Panel Owner");
-  await start(page, "Panel");
+
+  // The start form (spec 05, §1.1 and §1.2). Each format offers its own roles under its own
+  // names, and says how many people it takes. What the page says is held to what it was told
+  // of the call, which the organisers change.
+  await page.goto(`/en/c/${CALL}`);
+  const toldStart = page
+    .waitForResponse((r) => new URL(r.url()).pathname === `/api/conferences/${CALL}` && r.ok())
+    .then((r) => r.json() as Promise<ToldFormats>);
+  await page.getByRole("link", { name: "Start a proposal" }).click();
+  const offered = (await toldStart).config.submissionTypes;
+  const formatNamed = (name: string) => {
+    const found = offered.find((x) => x.name.en === name);
+    if (!found) throw new Error(`the call takes no format named ${name}`);
+    return found;
+  };
+  const formatList = page.getByRole("list", { name: "Format" });
+  const choose = (format: FormatPeople) =>
+    formatList.getByRole("button", { name: new RegExp(`^${format.name.en} · `) }).click();
+  // A work for the exhibition has artists, not authors.
+  const exhibition = formatNamed("Work for the exhibition");
+  await choose(exhibition);
+  await expectStartFormPeople(page, exhibition);
+  expect(ownRoles(exhibition).map((r) => r.label.en)).not.toContain("Lead author");
+  // A panel: its first role is not the lead's, and that is what its owner starts as.
+  await page.getByRole("button", { name: "Choose another format" }).click();
+  const panel = formatNamed("Panel");
+  await choose(panel);
+  await expectStartFormPeople(page, panel);
+  const panelRoles = ownRoles(panel);
+  expect(panelRoles.map((r) => r.key)).not.toContain("lead");
+  await expectTouchTarget(page.getByLabel("Your role in this proposal"));
+  await expectAccessibleInBothLooks(page);
+  await expectFitsBothWidths(page);
+  await page.getByRole("radio", { name: "In person" }).check();
+  // What the proposal's page is told of its conference: the People section is held to it.
+  const toldProposal = page
+    .waitForResponse((r) =>
+      /^\/api\/submissions\/[^/]+\/conference$/.test(new URL(r.url()).pathname),
+    )
+    .then((r) => r.json() as Promise<ToldFormats>);
+  await page.getByRole("button", { name: /^Start: / }).click();
+  await expect(page).toHaveURL(/\/en\/s\/[0-9a-f-]+$/);
+  const mine = (await toldProposal).config.submissionTypes.find((x) => x.key === panel.key);
+  if (!mine) throw new Error("the proposal's conference has no such format");
+  const mineRoles = ownRoles(mine);
+  const { min, max } = mine.team;
+  expect(min).toBeGreaterThan(1);
+
+  // The People section says how many people are on the proposal of how many it needs, and
+  // "Add a person" is a button near its top, above the list (spec 05, §1.2).
+  const section = page.getByRole("region", { name: "People" });
+  const standing = section.locator("#people-standing");
+  await expect(standing).toHaveText(
+    `This proposal has 1 of the ${min} people it needs. Add ${min - 1} more before you submit.`,
+  );
+  const add = section.getByRole("button", { name: "Add a person" });
+  await expectTouchTarget(add);
+  await expect(add).toHaveAttribute("aria-expanded", "false");
+  const top = async (target: Locator) => (await target.boundingBox())?.y ?? 0;
+  expect(await top(add)).toBeLessThan(await top(section.locator(".people")));
+  expect(await top(standing)).toBeLessThan(await top(add));
+  // The owner is what the format's first role is called, and chooses among the format's own.
+  const ownRole = section.getByRole("combobox", { name: "Role: Pia Panel Owner" });
+  await expect(ownRole).toHaveValue(mineRoles[0]?.key ?? "");
+  await expect(ownRole.locator("option")).toHaveText(mineRoles.map((r) => r.label.en ?? ""));
+
+  // "Add a person": the form opens under the button, and the address field takes the focus.
+  const checks: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/address-check")) checks.push(r.postData() ?? "");
+  });
+  await add.click();
+  await expect(add).toHaveAttribute("aria-expanded", "true");
+  const address = page.getByLabel("Email", { exact: true });
+  await expect(address).toBeFocused();
+  // Nobody is invited as the lead: the roles offered are the format's others. The form begins
+  // with the role after the one the proposal was started with: a panel's panelists.
+  const invitable = mineRoles.filter((r) => r.key !== "lead");
+  await expect(page.getByLabel("Role", { exact: true }).locator("option")).toHaveText(
+    invitable.map((r) => r.label.en ?? ""),
+  );
+  await expect(page.getByLabel("Role", { exact: true })).toHaveValue(
+    (invitable.find((r) => r.key !== mineRoles[0]?.key) ?? invitable[0])?.key ?? "",
+  );
+  // The email check (spec 05, §1.3). Its answer is a status that is on the page before
+  // anything is asked, so that it is announced; and nothing is asked while an address is
+  // being typed.
+  const answer = page.locator("#address-check");
+  await expect(answer).toHaveAttribute("role", "status");
+  await expect(answer).toHaveText("");
+  await address.pressSequentially("reviewer-1@example.org");
+  expect(checks).toEqual([]);
+  // Leaving the field asks, by the keyboard too: the next stop is the form's own button.
+  // A seeded account's address: an account uses it.
+  const said = page
+    .waitForResponse((r) => r.url().endsWith("/address-check"))
+    .then((r) => r.json());
+  await address.press("Tab");
+  await expect(page.getByRole("button", { name: "Check this address" })).toBeFocused();
+  await expect(answer).toHaveText(
+    "This address already has an ELOchair account. They will get the invitation by email and see it when they sign in.",
+  );
+  // Pressing the button for an address that was answered asks nothing again.
+  await page.getByRole("button", { name: "Check this address" }).click();
+  await expect(answer).toHaveText(/^This address already has an ELOchair account\./);
+  // The whole answer: one word, and nothing of the person.
+  expect(await said).toEqual({ view: "address_check", answer: "account" });
+  expect(checks).toEqual([JSON.stringify({ email: "reviewer-1@example.org" })]);
+  // Another address: what was said goes, and the form's own button asks about the new one.
+  await address.fill("e2e-nobody-has-this@example.org");
+  await expect(answer).toHaveText("");
+  const check = page.getByRole("button", { name: "Check this address" });
+  await expectTouchTarget(check);
+  await check.click();
+  await expect(answer).toHaveText(
+    "No account uses this address yet. They will be sent an invitation by email, and make their account when they accept.",
+  );
+  expect(checks).toHaveLength(2);
+  await expectAccessibleInBothLooks(page);
+  await expectFitsBothWidths(page);
+  // Half an address is not asked about: the button says what it needs.
+  await address.fill("e2e-nobody");
+  await check.click();
+  await expect(answer).toHaveText("Type a whole email address first, such as name@example.org.");
+  expect(checks).toHaveLength(2);
+  await address.fill("");
+
   await page.getByLabel("Title").fill("Panel on platforms");
   // A panel is a rationale of up to 150 words and an abstract for each of its papers.
   await page.getByLabel("Rationale for the panel (anonymized)").fill(words(120));
   await page.getByLabel("Abstract of each paper or talk (anonymized)").fill(words(420));
   await page.getByRole("button", { name: "Save draft" }).click();
   await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+  // With too few people it cannot be submitted, and the list of what is missing says so in
+  // the submit check's own numbers, as the People section did.
+  await acceptAgreements(page);
+  await page.getByRole("button", { name: "Submit proposal" }).click();
+  await expect(page.locator(".error-summary")).toContainText(
+    `This format needs between ${min} and ${max} people (1 now).`,
+  );
   const invites: string[] = [];
   page.on("request", (r) => {
     if (r.method() === "POST" && r.url().endsWith("/contributors")) invites.push(r.url());
   });
+  const asked = checks.length;
   for (const who of ["one", "two"]) {
-    await page.getByLabel("Email", { exact: true }).fill(`e2e-panelist-${who}@example.org`);
+    await addPerson(page);
+    // The role first, so that the address is the last thing typed before the invitation goes:
+    // leaving the address field for "Send invitation" asks nothing about it (spec 05, §1.3).
     await page.getByLabel("Role", { exact: true }).selectOption("panelist");
+    await page.getByLabel("Email", { exact: true }).fill(`e2e-panelist-${who}@example.org`);
     const send = page.getByRole("button", { name: "Send invitation", exact: true });
     // A double tap sends one invitation, not a second (stale) request.
     if (who === "two") await send.dblclick();
@@ -565,7 +1021,13 @@ test("a panel of three: one invitee declines and is replaced", async ({
     await expect(page.getByText("Invitation sent.")).toBeVisible();
   }
   expect(invites).toHaveLength(2);
+  await settled(page);
+  expect(checks).toHaveLength(asked);
   await expect(page.getByText("This proposal was changed elsewhere")).toHaveCount(0);
+  // Three people are on it now, invited ones among them: the section says how many it can have.
+  expect(min).toBeLessThanOrEqual(3);
+  expect(max).toBeGreaterThan(3);
+  await expect(standing).toHaveText(`This proposal has 3 of the ${max} people it can have.`);
 
   await answerByLink(browser, request, "e2e-panelist-one@example.org", "decline");
   // The owner hears about the decline at once.
@@ -576,10 +1038,17 @@ test("a panel of three: one invitee declines and is replaced", async ({
   expect((await latestMail(request, owner)).subject).toContain("confirmed your proposal");
 
   await page.reload();
+  await addPerson(page);
   await page.getByLabel("Email", { exact: true }).fill("e2e-panelist-three@example.org");
   await page.getByLabel("Role", { exact: true }).selectOption("panelist");
-  await page.getByRole("button", { name: "Send invitation", exact: true }).click();
+  // By the keyboard the invitation is sent by its own button, with Enter while it has the
+  // focus, and once.
+  await page.getByRole("button", { name: "Send invitation", exact: true }).focus();
+  await page.keyboard.press("Enter");
   await expect(page.getByText("Invitation sent.")).toBeVisible();
+  await expect(page.locator(".people > li")).toHaveCount(3);
+  await settled(page);
+  expect(invites).toHaveLength(3);
   await answerByLink(browser, request, "e2e-panelist-three@example.org", "confirm", {
     name: "Panelist Three",
     flaky: true,
@@ -601,6 +1070,8 @@ test("an exhibition work submitted by URL, on a phone whose clock is wrong", asy
   await setName(page, "Ada Artist");
   await start(page, "Work for the exhibition");
   const editor = page.url();
+  // The address field of "Add a person", by the keyboard and by every way out of it.
+  await expectAddressFieldRules(page);
   await page.getByLabel("Title").fill("A garden of forking links");
   await page.getByLabel("Abstract", { exact: true }).fill(words(280));
   await page
@@ -895,11 +1366,36 @@ test("invitees answer in the app: asked for their own name, one confirms then le
     ["e2e-inapp-co@example.org", "Typed By Owner"],
     ["e2e-inapp-no@example.org", ""],
   ] as const) {
+    await addPerson(page);
     await page.getByLabel("Email", { exact: true }).fill(email);
     if (name) await page.getByLabel("Name (optional)").fill(name);
     await page.getByRole("button", { name: "Send invitation", exact: true }).click();
     await expect(page.getByText("Invitation sent.")).toBeVisible();
   }
+  // The invitation that fills the format leaves nobody to add (spec 05, §1.2): the form and
+  // its button go, the focus is on the line that says the invitation was sent, and the
+  // section says the proposal has everyone it can have. How many that is, is the call's.
+  const id = new URL(page.url()).pathname.split("/").at(-1);
+  const itsCall = (await (await page.request.get(`/api/submissions/${id}/conference`)).json()) as {
+    config: { submissionTypes: FormatPeople[] };
+  };
+  const most = itsCall.config.submissionTypes.find((x) => x.name.en === "Paper")?.team.max ?? 0;
+  expect(most).toBeGreaterThan(3);
+  expect(most).toBeLessThanOrEqual(6);
+  const people = page.getByRole("region", { name: "People" });
+  for (let n = 4; n <= most; n++) {
+    await addPerson(page);
+    await page.getByLabel("Email", { exact: true }).fill(`e2e-inapp-more-${n}@example.org`);
+    await page.getByRole("button", { name: "Send invitation", exact: true }).click();
+    await expect(people.locator(".people > li")).toHaveCount(n);
+  }
+  await expect(people.getByText("Invitation sent.")).toBeFocused();
+  await expect(people.getByRole("button", { name: "Add a person" })).toHaveCount(0);
+  await expect(page.getByLabel("Email", { exact: true })).toHaveCount(0);
+  await expect(people.locator("#people-standing")).toHaveText(
+    `This proposal has all ${most} people it can have.`,
+  );
+  await expectAccessible(page);
 
   const co = await newPhone(browser);
   await signIn(co, request, "e2e-inapp-co@example.org");
@@ -949,7 +1445,7 @@ test("invitees answer in the app: asked for their own name, one confirms then le
   await no.context().close();
 });
 
-test("a new invitee must give their own name to confirm by link, and the owner then sees it", async ({
+test("a new invitee must give their own name to confirm by link: it is their account's, and the proposal's where its owner typed none", async ({
   page,
   request,
   browser,
@@ -970,8 +1466,11 @@ test("a new invitee must give their own name to confirm by link, and the owner t
   await expect(name).toHaveValue("");
   await expect(name).toHaveAttribute("aria-required", "true");
   await expect(
-    invitee.getByText("The proposal's owner wrote your name as “Typed By The Owner”."),
+    invitee.getByText(
+      "This proposal lists you as “Typed By The Owner”. Once you have confirmed, you can correct that on the proposal's page.",
+    ),
   ).toBeVisible();
+  await expect(invitee.getByText("Your own name, for your account.")).toBeVisible();
   await acceptAgreements(invitee);
   await invitee.getByRole("button", { name: "Confirm my participation" }).click();
   await expect(invitee.locator("#inv-name-error")).toHaveText("Enter your name to confirm.");
@@ -998,12 +1497,28 @@ test("a new invitee must give their own name to confirm by link, and the owner t
   await expectAnswered(invitee, "Thank you: you are confirmed.");
   await invitee.context().close();
 
-  // The owner sees the name the invitee gave, never the one the owner typed.
+  // What a proposal shows of a person is its own entry for them (spec 05, §1.4), which began
+  // as what its owner typed: it stands, confirmed, until the owner or that person changes it.
+  // The name the invitee gave is their account's, and is not on the proposal.
   await page.reload();
-  const row = page.locator(".people > li").filter({ hasText: "Nora Ownwords" });
+  const row = page.locator(".people > li").filter({ hasText: "Typed By The Owner" });
   await expect(row.locator(".badge")).toHaveText("Confirmed");
-  expect(await row.locator("strong").textContent()).toBe("Nora Ownwords");
-  await expect(page.getByText("Typed By The Owner")).toHaveCount(0);
+  expect(await row.locator("strong").textContent()).toBe("Typed By The Owner");
+  await expect(page.getByRole("main")).not.toContainText("Nora Ownwords");
+
+  // Someone invited by their address alone has no name on the proposal, and the card says so.
+  // Confirmed, it takes the name they confirmed under: nobody else typed one.
+  await invite(page, "e2e-unnamed@example.org", 3);
+  const unnamed = page.locator(".people > li").filter({ hasText: "e2e-unnamed@example.org" });
+  await expect(unnamed.locator("strong")).toHaveText("No name yet");
+  await answerByLink(browser, request, "e2e-unnamed@example.org", "confirm", {
+    name: "Una Unnamed",
+  });
+  await page.reload();
+  const named = page.locator(".people > li").filter({ hasText: "Una Unnamed" });
+  await expect(named.locator(".badge")).toHaveText("Confirmed");
+  await expect(named.locator("strong")).toHaveText("Una Unnamed");
+  await expect(page.getByText("No name yet")).toHaveCount(0);
 });
 
 test("withdrawn work: a pending invitee can only decline by link, and a co-author can leave", async ({
@@ -1031,10 +1546,30 @@ test("withdrawn work: a pending invitee can only decline by link, and a co-autho
   await acceptAgreements(page);
   await page.getByRole("button", { name: "Submit proposal" }).click();
   await expect(page.getByText("Submitted. A receipt is on its way")).toBeVisible();
+  // The owner has typed a bio into a card and not saved it. Once the proposal is withdrawn no
+  // card on it can be changed: the form goes, and so does what the browser kept of the text.
+  await page.getByRole("button", { name: "Edit name, bio and link: Pat Pending" }).click();
+  await page
+    .getByRole("form", { name: "Name, affiliation, bio and link: Pat Pending" })
+    .getByLabel("Bio (optional)")
+    .fill("TYPED before the proposal was withdrawn.");
+  await expect.poll(() => keptEntries(page)).toHaveLength(1);
+  // More is typed, and is still waiting to be written when the proposal is withdrawn.
+  await page
+    .getByRole("form", { name: "Name, affiliation, bio and link: Pat Pending" })
+    .getByLabel("Bio (optional)")
+    .fill("TYPED before the proposal was withdrawn, and more.");
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Withdraw", exact: true }).click();
   await expect(page.locator(".badge.status-withdrawn")).toHaveText("Withdrawn");
   await expect(page.getByRole("button", { name: "Withdraw", exact: true })).toHaveCount(0);
+  await expect(page.locator(".entry-form")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Edit name, bio and link/ })).toHaveCount(0);
+  await expect.poll(() => keptEntries(page)).toEqual([]);
+  // Longer than a write waits (400 ms): none comes after the right to change the card ended.
+  await page.waitForTimeout(700);
+  expect(await keptEntries(page)).toEqual([]);
+  expect(await wholeStore(page)).not.toContain("TYPED before");
 
   // The pending invitee is told without the title; their link now offers only Decline.
   const notice = await latestMail(request, "e2e-withdraw-pending@example.org");
@@ -1123,43 +1658,711 @@ test("reordering around a declined panelist: Move down changes the order, which 
   await answerByLink(browser, request, "e2e-order-c@example.org", "decline", { link: thirdLink });
 });
 
-test("a co-author's bio longer than the call's limit gets a note in the owner's editor", async ({
+/**
+ * What a proposal holds about each of its people (spec 05, §1.4): the name as it should
+ * appear, an affiliation, a bio and a link, kept by its owner on the proposal's page and
+ * corrected by a co-author for themself. (It was a test of a note about a co-author's long
+ * profile bio: bios are the proposal's own now, and one that is too long is refused where it
+ * is written. Its two sign-ins are this test's.)
+ */
+/**
+ * The sessions of the two people of the next test, for the one after it: it needs the same two
+ * people signed in, and signing them in again would be two more of the sign-in links the
+ * server rations (as in "an unsaved bio survives a reload" below, which puts a session back).
+ */
+let bioSessions: Record<"owner" | "co", Awaited<ReturnType<BrowserContext["cookies"]>>> | null =
+  null;
+
+test("the owner keeps each person's name, bio and link on the proposal, and a co-author corrects their own", async ({
   page,
   request,
   browser,
 }) => {
-  // elo2027-open keeps ELO 2027's rules.bio.maxWords (300).
+  // elo2027-open keeps ELO 2027's rule for bios: asked for, 300 words at most.
+  await listenForAnnouncements(page);
   await signIn(page, request, "e2e-bio-owner@example.org");
   await setName(page, "Bianca Bio Owner");
   await start(page, "Paper");
   await page.getByLabel("Title").fill("Bios at length");
+  await page.getByLabel("Abstract (anonymized)").fill(words(260));
   await saveDraft(page);
-  await invite(page, "e2e-bio-co@example.org", 2, { name: "Typed Bio Person" });
-  await answerByLink(browser, request, "e2e-bio-co@example.org", "confirm", {
-    name: "Leo Longbio",
+  const path = new URL(page.url()).pathname;
+  const people = page.getByRole("region", { name: "People" });
+  const card = (name: string) =>
+    people.locator(".people > li").filter({ has: page.locator("strong", { hasText: name }) });
+  const edit = (name: string) =>
+    people.getByRole("button", { name: `Edit name, bio and link: ${name}` });
+  const form = (name: string) =>
+    page.getByRole("form", { name: `Name, affiliation, bio and link: ${name}` });
+  const entryKeys = async () => (await unsavedKeys(page)).filter((k) => k.includes(":entry:"));
+  /** Every save of an entry that leaves the page. */
+  let saves = 0;
+  page.on("request", (r) => {
+    if (r.method() === "PUT" && r.url().endsWith("/entry")) saves += 1;
   });
 
-  const longNote = page.getByText(/^Some bios are longer than 300 words\./);
-  await page.reload();
+  // One sentence says what the cards are, and who can change them.
   await expect(
-    page.locator(".people > li").filter({ hasText: "Leo Longbio" }).locator(".badge"),
-  ).toHaveText("Confirmed");
-  // The check has loaded (nobody has a bio yet), and no bio is too long.
-  await expect(page.getByText("Some people have not added a bio yet")).toBeVisible();
-  await expect(longNote).toHaveCount(0);
+    people.getByText(
+      "This is what the program will print about each person: you keep it here, and someone who has confirmed can correct their own.",
+    ),
+  ).toBeVisible();
+  // "Add a person" stays short: the bio and the link are added on the card afterwards.
+  await addPerson(page);
+  await expect(page.locator("#add-person label")).toHaveText([
+    "Email",
+    "Name (optional)",
+    "Affiliation (optional)",
+    "Role",
+    "Language of the invitation email",
+  ]);
+  await invite(page, "e2e-bio-co@example.org", 2, { name: "Typed Bio Person" });
+  await page.locator("#add-person").getByRole("button", { name: "Close" }).click();
 
+  // The owner's card began as their profile: their name, and no bio yet. The page notes it,
+  // and says where to add one.
+  const own = card("Bianca Bio Owner");
+  await expect(own.getByText("No bio yet.")).toBeVisible();
+  await expect(
+    page.getByText(
+      "Some people have no bio yet. Add one under People, with “Edit name, bio and link” beside that person.",
+    ),
+  ).toBeVisible();
+
+  // The form opens in the card, and its first field takes the focus.
+  await expectTouchTarget(edit("Bianca Bio Owner"));
+  await edit("Bianca Bio Owner").click();
+  const mine = form("Bianca Bio Owner");
+  const name = mine.getByLabel("Name, as it should appear in the program *");
+  const bio = mine.getByLabel("Bio (optional)");
+  const link = mine.getByLabel("Link to a portfolio or website (optional)");
+  const save = mine.getByRole("button", { name: "Save" });
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue("Bianca Bio Owner");
+  // With nothing to save the button is there, marked as unavailable, and says why.
+  await expect(save).toHaveAttribute("aria-disabled", "true");
+  await expect(mine.getByText("There are no changes to save.")).toBeVisible();
+  await expectTouchTarget(save);
+
+  // A bio over the conference's limit: the count says so while it is typed, and a save is
+  // refused at the bio, which takes the focus and is described by what is wrong.
+  await bio.fill(words(301));
+  await expect(mine.locator(".word-count")).toHaveText("301 words: at most 300 allowed");
+  await save.click();
+  const refused = mine.locator(".field-error");
+  await expect(refused).toHaveText("At most 300 words allowed (301 now).");
+  await expect(bio).toBeFocused();
+  await expect(bio).toHaveAttribute("aria-invalid", "true");
+  expect((await bio.getAttribute("aria-describedby"))?.split(" ")).toContain(
+    await refused.getAttribute("id"),
+  );
+  await bio.fill(`${words(150)}\n\n${words(150)}`);
+  await expect(mine.locator(".word-count")).toHaveText("300 of at most 300 words");
+  await expect(refused).toHaveCount(0);
+  // A link that is no https address is refused at the link, before anything is sent.
+  await link.fill("bianca.example/portfolio");
+  await save.click();
+  await expect(refused).toHaveText(
+    "Enter one whole web address that starts with https://, such as https://example.org/portfolio, with no user name or password in it.",
+  );
+  await expect(link).toBeFocused();
+  await expect(link).toHaveAttribute("aria-invalid", "true");
+  expect((await link.getAttribute("aria-describedby"))?.split(" ")).toContain(
+    await refused.getAttribute("id"),
+  );
+  await expectAccessibleInBothThemes(page);
+  await expectFitsBothWidths(page);
+  await link.fill("https://bianca.example/portfolio");
+  await expect(refused).toHaveCount(0);
+  // Enter in a one-line field saves nothing: the entry is saved by "Save" alone.
+  await link.press("Enter");
+  await name.press("Enter");
+  await settled(page);
+  expect(saves).toBe(0);
+  await expect(mine).toBeVisible();
+
+  await save.click();
+  const saved = (who: string) => `Saved what the program will print about ${who}.`;
+  await expect(people.getByText(saved("Bianca Bio Owner"))).toBeVisible();
+  // The form gives its place back to the card, and the focus to the button it opened with.
+  await expect(edit("Bianca Bio Owner")).toBeFocused();
+  await expect(mine).toHaveCount(0);
+  expect(saves).toBe(1);
+  // A bio of 300 words is long for a card: its first lines are there, to the end of a word,
+  // and one button shows all of it and less again. It says which (aria-expanded) about the
+  // paragraph it controls, and keeps the focus. What is not shown is not on the page.
+  const whole = `${words(150)} ${words(150)}`;
+  const ownBio = own.locator(".entry-bio");
+  await expect(ownBio).toHaveCSS("white-space", "pre-wrap");
+  const first = ((await ownBio.textContent()) ?? "").trim();
+  expect(first.endsWith("…")).toBe(true);
+  expect(first.length).toBeLessThanOrEqual(101);
+  expect(first.length).toBeGreaterThan(50);
+  expect(words(150).startsWith(first.slice(0, -1))).toBe(true);
+  expect(words(150)[first.length - 1]).toBe(" ");
+  const more = own.getByRole("button", { name: "Show all: Bianca Bio Owner" });
+  await expect(more).toHaveText("Show all");
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  expect(await more.getAttribute("aria-controls")).toBe(await ownBio.getAttribute("id"));
+  await expectTouchTarget(more);
+  await expect(own.getByRole("button", { name: /^Show / })).toHaveCount(1);
+  await more.focus();
+  await page.keyboard.press("Enter");
+  await expect(ownBio).toHaveText(whole);
+  const less = own.getByRole("button", { name: "Show less: Bianca Bio Owner" });
+  await expect(less).toHaveAttribute("aria-expanded", "true");
+  await expect(less).toBeFocused();
+  await expectAccessible(page);
+  await page.keyboard.press("Enter");
+  await expect(ownBio).toHaveText(first);
+  await expect(more).toBeFocused();
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  // A link is two lines at most, however long the address, and all of it is the link.
+  await expect(own.locator(".entry-link a > span")).toHaveCSS("-webkit-line-clamp", "2");
+  await expectTouchTarget(own.locator(".entry-link a"));
+  // The length and who saved it share one quiet line.
+  await expect(own.locator(".entry-facts")).toHaveText(
+    /^300 of at most 300 words · Last saved by you on .+\.$/,
+  );
+  await expect(own.locator(".word-count")).toHaveText("300 of at most 300 words");
+  await expect(own.getByRole("link", { name: "https://bianca.example/portfolio" })).toHaveAttribute(
+    "href",
+    "https://bianca.example/portfolio",
+  );
+  await expect(own.getByText(/^Last saved by you on /)).toBeVisible();
+  // The save was said once, in a status line that was on the page before it.
+  expect(
+    (await announcements(page)).split("\n").filter((line) => line.startsWith("Saved what")),
+  ).toEqual([saved("Bianca Bio Owner")]);
+
+  // "Cancel" puts the saved entry back, and the focus on the button. Nothing is sent.
+  await edit("Typed Bio Person").click();
+  const theirs = form("Typed Bio Person");
+  await theirs.getByLabel("Bio (optional)").fill("Typed, and then thought better of.");
+  await theirs.getByRole("button", { name: "Cancel" }).click();
+  await expect(edit("Typed Bio Person")).toBeFocused();
+  await expect(card("Typed Bio Person").getByText("No bio yet.")).toBeVisible();
+  expect(saves).toBe(1);
+
+  // What is typed and not saved survives a reload: the form is back, open, with the text and
+  // a notice. Only what was typed is kept in the browser, nothing of the saved entry.
+  await edit("Typed Bio Person").click();
+  await theirs.getByLabel("Bio (optional)").fill("Leo writes long bios. This one is short.");
+  await expect.poll(entryKeys).toHaveLength(1);
+  expect(await wholeStore(page)).not.toContain("Typed Bio Person");
+  await page.reload();
+  await expect(theirs.getByLabel("Bio (optional)")).toHaveValue(
+    "Leo writes long bios. This one is short.",
+  );
+  await expect(
+    card("Typed Bio Person").getByText(
+      "What you typed here and did not save was restored from this device. Review it, then save.",
+    ),
+  ).toBeVisible();
+  // The owner keeps everyone's entry: this bio and this link are for someone still invited.
+  await theirs.getByLabel("Link to a portfolio or website (optional)").fill("https://leo.example/");
+  await theirs.getByRole("button", { name: "Save" }).click();
+  await expect(people.getByText(saved("Typed Bio Person"))).toBeVisible();
+  await expect(edit("Typed Bio Person")).toBeFocused();
+  await expect.poll(entryKeys).toEqual([]);
+  // Everyone has a bio now: the note is gone.
+  await expect(page.getByText(/^Some people have no bio yet\./)).toHaveCount(0);
+
+  // A save is on its way and the owner goes on typing: what they typed since stays in the
+  // form, which stays open, and is saved by the next press.
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(/\/entry$/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await edit("Bianca Bio Owner").click();
+  const affiliation = mine.getByLabel("Affiliation (optional)");
+  await affiliation.fill("Institute of Long Bios");
+  await save.click();
+  await affiliation.fill("Institute of Longer Bios");
+  release();
+  await expect(people.getByText(saved("Bianca Bio Owner"))).toBeVisible();
+  await expect(affiliation).toHaveValue("Institute of Longer Bios");
+  await page.unroute(/\/entry$/);
+  await save.click();
+  await expect(edit("Bianca Bio Owner")).toBeFocused();
+  await expect(own.getByText(/^Institute of Longer Bios · /)).toBeVisible();
+
+  // The co-author confirms by the emailed link, under a name of their own for their account.
+  // The proposal goes on naming them as its owner typed.
+  await answerByLink(browser, request, "e2e-bio-co@example.org", "confirm", {
+    name: "Leo Longbio",
+    invitedName: "Typed Bio Person",
+  });
+  await page.reload();
+  await expect(card("Typed Bio Person").locator(".badge")).toHaveText("Confirmed");
+  await expect(page.getByRole("main")).not.toContainText("Leo Longbio");
   const co = await newPhone(browser);
   await signIn(co, request, "e2e-bio-co@example.org");
-  await co.getByLabel("Bio in English").fill(words(320));
-  await co.getByRole("button", { name: "Save profile" }).click();
-  await expect(co.getByText("Profile saved.")).toBeVisible();
+  await co.goto(path);
+  await expect(
+    co.getByText(
+      "Only the owner can edit this proposal. Under People, you can correct what it will print about you.",
+    ),
+  ).toBeVisible();
+  await expect(
+    co.getByText(
+      "This is what the program will print about each person: the proposal's owner keeps it, and you can correct your own.",
+    ),
+  ).toBeVisible();
+  const coCard = (who: string) =>
+    co.locator(".people > li").filter({ has: co.locator("strong", { hasText: who }) });
+  await expect(coCard("Typed Bio Person").locator(".entry-bio")).toHaveText(
+    "Leo writes long bios. This one is short.",
+  );
+  // A bio that fits is shown whole, with nothing to press; the owner's long one is not.
+  await expect(coCard("Typed Bio Person").getByRole("button", { name: /^Show / })).toHaveCount(0);
+  await expect(
+    coCard("Bianca Bio Owner").getByRole("button", { name: "Show all: Bianca Bio Owner" }),
+  ).toHaveAttribute("aria-expanded", "false");
+  await expect(
+    coCard("Typed Bio Person").getByText(/^Last saved by Bianca Bio Owner on /),
+  ).toBeVisible();
+  await expect(co.getByRole("main")).not.toContainText("Leo Longbio");
+  // They read everyone's entry, and have one form: their own.
+  await expect(coCard("Bianca Bio Owner").locator(".entry-bio")).toBeVisible();
+  const coEdit = co.getByRole("button", { name: /^Edit name, bio and link/ });
+  await expect(coEdit).toHaveCount(1);
+  await expect(coEdit).toHaveAccessibleName("Edit name, bio and link: Typed Bio Person");
+  await coEdit.click();
+  const coForm = co.getByRole("form", {
+    name: "Name, affiliation, bio and link: Typed Bio Person",
+  });
+  const coName = coForm.getByLabel("Name, as it should appear in the program *");
+  await expect(coName).toBeFocused();
+  await coName.fill("Leo Longbio");
+  // The owner changes the proposal meanwhile, so the co-author's save was made on an older
+  // version of it. The page loads the proposal again by itself, and what they typed is still
+  // in the form.
+  await page.getByLabel("Title").fill("Bios at length, revised");
+  await saveDraft(page);
+  await coForm.getByRole("button", { name: "Save" }).click();
+  await expect(
+    co.getByText(
+      "This proposal was changed elsewhere, and has been loaded again. What you typed is still in the form: check it, then save again.",
+    ),
+  ).toBeVisible();
+  await expect(
+    co.getByRole("heading", { level: 1, name: "Bios at length, revised" }),
+  ).toBeVisible();
+  await expect(coName).toHaveValue("Leo Longbio");
+  await expect(co.getByRole("main")).toContainText("Typed Bio Person");
+  await coForm.getByRole("button", { name: "Save" }).click();
+  await expect(co.getByText(saved("Leo Longbio"))).toBeVisible();
+  await expect(
+    co.getByRole("button", { name: "Edit name, bio and link: Leo Longbio" }),
+  ).toBeFocused();
+  await expect(coCard("Leo Longbio").getByText(/^Last saved by you on /)).toBeVisible();
+  await expect(co.getByRole("main")).not.toContainText("Typed Bio Person");
+  await expectAccessibleInBothThemes(co);
+  await expectFitsBothWidths(co);
+  const coSession = await co.context().cookies();
   await co.context().close();
 
+  // The owner reads the correction, and whose it was: the last save stands.
   await page.reload();
-  await expect(longNote).toHaveText(
-    "Some bios are longer than 300 words. Each person can shorten their own in Your account.",
-  );
+  await expect(card("Leo Longbio").locator(".badge")).toHaveText("Confirmed");
+  await expect(card("Leo Longbio").getByText(/^Last saved by Leo Longbio on /)).toBeVisible();
+  await expect(page.getByRole("main")).not.toContainText("Typed Bio Person");
+  await expectAccessibleInBothThemes(page);
+  await expectFitsBothWidths(page);
+  // Nor at 320 pixels with the text at twice its size, in any of the three languages: a
+  // role's name that is wider than the card does not push the page sideways.
+  await expectFitsLargeText(page);
+
+  // In Spanish and in Portuguese nothing of it is left in English.
+  await page.goto(path.replace("/en/", "/es/"));
+  const personas = page.getByRole("region", { name: "Personas" });
+  await expect(
+    personas.getByText(
+      "Esto es lo que el programa imprimirá sobre cada persona: lo mantienes aquí, y quien haya confirmado puede corregir lo suyo.",
+    ),
+  ).toBeVisible();
+  await expect(personas.getByText("300 palabras, de 300 como máximo")).toBeVisible();
+  await expect(personas.getByText(/^Guardado por última vez por Leo Longbio el /)).toBeVisible();
+  await expectFitsLargeText(page);
+  await personas
+    .getByRole("button", { name: "Editar nombre, biografía y enlace: Leo Longbio" })
+    .click();
+  const es = page.getByRole("form", {
+    name: "Nombre, institución, biografía y enlace: Leo Longbio",
+  });
+  await expect(es.locator("label")).toHaveText([
+    "Nombre, tal como debe aparecer en el programa *",
+    "Institución (opcional)",
+    "Biografía (opcional)",
+    "Enlace a un portafolio o sitio web (opcional)",
+  ]);
+  await expect(es.locator("p.meta")).toHaveText([
+    "Una sola biografía, en el idioma en que la escribas, de 300 palabras como máximo.",
+    "Una sola dirección web que empiece por https://",
+    "No hay cambios que guardar.",
+  ]);
+  await expect(es.getByRole("button")).toHaveText(["Guardar", "Cancelar"]);
   await expectAccessible(page);
+  await es.getByRole("button", { name: "Cancelar" }).click();
+  await page.goto(path.replace("/en/", "/pt/"));
+  const pessoas = page.getByRole("region", { name: "Pessoas" });
+  await expect(
+    pessoas.getByText(
+      "Isto é o que o programa vai imprimir sobre cada pessoa: é mantido aqui por si, e quem tiver confirmado pode corrigir o que é seu.",
+    ),
+  ).toBeVisible();
+  await expect(pessoas.getByText("300 palavras, de 300 no máximo")).toBeVisible();
+  await expect(pessoas.getByText(/^Guardado pela última vez por Leo Longbio em /)).toBeVisible();
+  await expectFitsLargeText(page);
+  await pessoas
+    .getByRole("button", { name: "Editar nome, biografia e ligação: Leo Longbio" })
+    .click();
+  const pt = page.getByRole("form", {
+    name: "Nome, instituição, biografia e ligação: Leo Longbio",
+  });
+  await expect(pt.locator("label")).toHaveText([
+    "Nome, tal como deve aparecer no programa *",
+    "Instituição (opcional)",
+    "Biografia (opcional)",
+    "Ligação para um portefólio ou sítio web (opcional)",
+  ]);
+  await expect(pt.getByRole("button")).toHaveText(["Guardar", "Cancelar"]);
+  await pt.getByRole("button", { name: "Cancelar" }).click();
+
+  // Sent in, with its entries: its chair reads them below (the last test of this file).
+  await page.goto(path);
+  await acceptAgreements(page);
+  await page.getByRole("button", { name: "Submit proposal" }).click();
+  await expect(page.getByText("Submitted. A receipt is on its way")).toBeVisible();
+  // Submitted work is still its people's to keep: the form is still offered.
+  await expect(edit("Leo Longbio")).toBeVisible();
+  // The two of them stay signed in for the test below: sign-in links are rationed.
+  bioSessions = { owner: await page.context().cookies(), co: coSession };
+});
+
+test("text typed into a person's card never replaces a newer save unasked, and goes when the card or the session goes", async ({
+  page,
+  request,
+  browser,
+}) => {
+  // Two people on two phones, three people invited, and the page loaded many times.
+  test.slow();
+  await listenForAnnouncements(page);
+  const co = await newPhone(browser);
+  if (bioSessions) {
+    // The two people of the test above, on the sessions they have.
+    await page.context().addCookies(bioSessions.owner);
+    await co.context().addCookies(bioSessions.co);
+  } else {
+    // Run by itself (or tried again): they sign in.
+    await signIn(page, request, "e2e-bio-owner@example.org");
+    await setName(page, "Bianca Bio Owner");
+    await signIn(co, request, "e2e-bio-co@example.org");
+    await setName(co, "Leo Longbio");
+  }
+  await start(page, "Paper");
+  await page.getByLabel("Title").fill("Typed and not saved");
+  await saveDraft(page);
+  const path = new URL(page.url()).pathname;
+  await invite(page, "e2e-bio-co@example.org", 2, { name: "Leo As Typed" });
+  await invite(page, "e2e-bio-gone@example.org", 3, { name: "Gone Soon" });
+  await invite(page, "e2e-bio-no@example.org", 4, { name: "Declines Later" });
+  const people = page.getByRole("region", { name: "People" });
+  const card = (name: string) =>
+    people.locator(".people > li").filter({ has: page.locator("strong", { hasText: name }) });
+  const edit = (name: string) =>
+    people.getByRole("button", { name: `Edit name, bio and link: ${name}` });
+  const form = (on: Page, name: string) =>
+    on.getByRole("form", { name: `Name, affiliation, bio and link: ${name}` });
+  const saved = (who: string) => `Saved what the program will print about ${who}.`;
+  const NEWER =
+    "These details were saved again after you typed what is in the form below. What you typed has replaced nothing. Choose one:";
+
+  // Leo confirms in the app. The proposal goes on naming him as its owner typed.
+  await co.goto(path);
+  await acceptAgreements(co);
+  await co.getByRole("button", { name: "Confirm my participation" }).click();
+  await expect(co.getByText("You are confirmed. The owner has been told.")).toBeVisible();
+  // His card became his to change there and then, with no page load in between. What he types
+  // into it at once is kept like any other text: it is in the browser a moment later, and a
+  // page load brings it back, typed on the entry as it was saved.
+  await co.getByRole("button", { name: "Edit name, bio and link: Leo As Typed" }).click();
+  const coBio = form(co, "Leo As Typed").getByLabel("Bio (optional)");
+  await coBio.fill("LEO typed right after confirming.");
+  await expect.poll(() => keptEntries(co)).toHaveLength(1);
+  const [atOnce] = await keptEntries(co);
+  expect(atOnce?.values).toEqual({ bio: "LEO typed right after confirming." });
+  await co.reload();
+  await expect(coBio).toHaveValue("LEO typed right after confirming.");
+  await expect(
+    co.getByText(
+      "What you typed here and did not save was restored from this device. Review it, then save.",
+    ),
+  ).toBeVisible();
+  await expect(co.locator(".entry-newer")).toHaveCount(0);
+  expect(await keptEntries(co)).toEqual([atOnce]);
+  // The rule for a newer save holds for it as for any kept text. The owner saves a bio for
+  // him meanwhile: one unbroken word, longer than a card shows of a bio.
+  const WORD = "pneumonoultramicroscopicsilicovolcanoconiosis".repeat(4);
+  await page.reload();
+  await expect(card("Leo As Typed").locator(".badge")).toHaveText("Confirmed");
+  await edit("Leo As Typed").click();
+  await form(page, "Leo As Typed").getByLabel("Bio (optional)").fill(WORD);
+  await form(page, "Leo As Typed").getByRole("button", { name: "Save" }).click();
+  await expect(people.getByText(saved("Leo As Typed"))).toBeVisible();
+  await co.reload();
+  const coAsks = co.locator(".entry-newer");
+  await expect(coAsks).toContainText(NEWER);
+  await expect(coBio).toHaveValue("LEO typed right after confirming.");
+  expect(await keptEntries(co)).toEqual([atOnce]);
+  // A word that long is cut where the card's first lines end, since it has to be cut
+  // somewhere, and it wraps: it widens neither the notice nor the card.
+  await expect(coAsks.locator(".entry-bio")).toHaveText(`${WORD.slice(0, 100)}…`);
+  await expectFitsBothWidths(co);
+  await coAsks.getByRole("button", { name: "Use what is saved" }).click();
+  await expect.poll(() => keptEntries(co)).toEqual([]);
+  await expect(co.locator(".people .entry-bio").last()).toHaveText(`${WORD.slice(0, 100)}…`);
+  await expectFitsBothWidths(co);
+  await expectFitsLargeText(co);
+  await co.getByRole("button", { name: "Show all: Leo As Typed" }).click();
+  await expect(co.locator(".people .entry-bio").last()).toHaveText(WORD);
+  await expectFitsBothWidths(co);
+  await expectFitsBothWidths(page);
+  await page.reload();
+
+  /** Every save of an entry that leaves the owner's page, and what it was answered. */
+  const answers: number[] = [];
+  page.on("response", (r) => {
+    if (r.request().method() === "PUT" && r.url().endsWith("/entry")) answers.push(r.status());
+  });
+  await expect(card("Leo As Typed").locator(".badge")).toHaveText("Confirmed");
+
+  // RC-63-002, the reviewer's sequence. The owner types a bio for Leo, and does not save it.
+  await edit("Leo As Typed").click();
+  const leo = form(page, "Leo As Typed");
+  const leoBio = leo.getByLabel("Bio (optional)");
+  const leoSave = leo.getByRole("button", { name: "Save" });
+  await leoBio.fill("TYPED by the owner, and not saved.");
+  await expect.poll(() => keptEntries(page)).toHaveLength(1);
+  const [typed] = await keptEntries(page);
+  expect(typed?.values).toEqual({ bio: "TYPED by the owner, and not saved." });
+  // Somewhere else, Leo saves a newer bio of his own.
+  await co.reload();
+  await co.getByRole("button", { name: "Edit name, bio and link: Leo As Typed" }).click();
+  await form(co, "Leo As Typed").getByLabel("Bio (optional)").fill("NEWER, saved by Leo himself.");
+  await form(co, "Leo As Typed").getByRole("button", { name: "Save" }).click();
+  await expect(co.getByText(saved("Leo As Typed"))).toBeVisible();
+  // The owner's page is loaded, and loaded again, and again. Every time the card says the
+  // entry was saved since, shows what is saved now beside what was typed, and offers the two
+  // choices. "Save" is there, marked as unavailable, and says why; pressed all the same, by
+  // touch and by the keyboard, it sends nothing. And what the browser keeps of the text still
+  // says which entry it was typed on.
+  const asks = card("Leo As Typed").locator(".entry-newer");
+  for (const load of [1, 2, 3]) {
+    await page.reload();
+    await expect(asks, `load ${load}`).toContainText(NEWER);
+    await expect(asks.getByText("Saved now:")).toBeVisible();
+    await expect(asks.locator(".entry-bio")).toHaveText("NEWER, saved by Leo himself.");
+    await expect(asks.getByText(/^Last saved by Leo As Typed on /)).toBeVisible();
+    await expect(asks.getByRole("button")).toHaveText(["Use what is saved", "Keep what I typed"]);
+    await expect(leoBio, `load ${load}`).toHaveValue("TYPED by the owner, and not saved.");
+    await expect(leoSave, `load ${load}`).toHaveAttribute("aria-disabled", "true");
+    await expect(leoSave).toHaveAccessibleDescription(
+      "Choose above first: use what is saved, or keep what you typed.",
+    );
+    await leoSave.click({ force: true });
+    await leoSave.focus();
+    await page.keyboard.press("Enter");
+    await settled(page);
+    expect(answers, `load ${load}`).toEqual([]);
+    expect(await keptEntries(page), `load ${load}`).toEqual([typed]);
+  }
+  // It is said aloud when it arrives, and takes no focus: nothing was pressed.
+  await expect.poll(() => announcements(page)).toContain(NEWER);
+  for (const choice of await asks.getByRole("button").all()) await expectTouchTarget(choice);
+  await expectAccessibleInBothThemes(page);
+  await expectFitsBothWidths(page);
+  // Leo's bio is as he saved it: on his phone, and for the owner.
+  await co.reload();
+  await expect(co.locator(".people .entry-bio").last()).toHaveText("NEWER, saved by Leo himself.");
+
+  // "Use what is saved": what was typed is dropped, here and in what the browser keeps.
+  await asks.getByRole("button", { name: "Use what is saved" }).click();
+  await expect(leo).toHaveCount(0);
+  await expect(edit("Leo As Typed")).toBeFocused();
+  await expect(people.getByText("What is saved stays. What you had typed is gone.")).toBeVisible();
+  await expect(card("Leo As Typed").locator(".entry-bio")).toHaveText(
+    "NEWER, saved by Leo himself.",
+  );
+  await expect.poll(() => keptEntries(page)).toEqual([]);
+  expect(await wholeStore(page)).not.toContain("TYPED by the owner");
+  await page.reload();
+  await expect(card("Leo As Typed").locator(".entry-bio")).toHaveText(
+    "NEWER, saved by Leo himself.",
+  );
+  await expect(leo).toHaveCount(0);
+  expect(answers).toEqual([]);
+
+  // Two tabs of one person. The owner types in this tab; a second tab of theirs opens on the
+  // same text, changes it and saves it.
+  await edit("Leo As Typed").click();
+  await leoBio.fill("TYPED in the first tab.");
+  await expect.poll(() => keptEntries(page)).toHaveLength(1);
+  const [inFirstTab] = await keptEntries(page);
+  const second = await page.context().newPage();
+  await second.goto(path);
+  const secondBio = form(second, "Leo As Typed").getByLabel("Bio (optional)");
+  await expect(secondBio).toHaveValue("TYPED in the first tab.");
+  await secondBio.fill("SAVED from the second tab.");
+  await form(second, "Leo As Typed").getByRole("button", { name: "Save" }).click();
+  await expect(second.getByText(saved("Leo As Typed"))).toBeVisible();
+  await second.close();
+  // The first tab still holds its text, typed on the older entry. Its save is refused: the
+  // page says the proposal changed, and once it has loaded it the card asks, as above.
+  await leoSave.click();
+  await expect(page.getByText(/^This proposal was changed elsewhere/)).toBeVisible();
+  expect(answers).toEqual([409]);
+  await page.getByRole("button", { name: "Load the latest version" }).click();
+  await expect(asks).toContainText(NEWER);
+  await expect(asks.locator(".entry-bio")).toHaveText("SAVED from the second tab.");
+  await expect(asks.getByText(/^Last saved by you on /)).toBeVisible();
+  await expect(leoBio).toHaveValue("TYPED in the first tab.");
+  await expect(leoSave).toHaveAttribute("aria-disabled", "true");
+  await leoSave.click({ force: true });
+  await settled(page);
+  expect(answers).toEqual([409]);
+  // What it keeps names the entry the text was typed on (the second tab's save had emptied
+  // the store: it is written again as it was), and the page asks again when loaded.
+  const text = async () =>
+    (await keptEntries(page)).map(({ version, values }) => ({ version, values }));
+  const typedInFirstTab = { version: inFirstTab?.version, values: inFirstTab?.values };
+  await expect.poll(text).toEqual([typedInFirstTab]);
+  await page.reload();
+  await expect(asks).toContainText(NEWER);
+  await expect(leoBio).toHaveValue("TYPED in the first tab.");
+  await expect(leoSave).toHaveAttribute("aria-disabled", "true");
+  expect(await text()).toEqual([typedInFirstTab]);
+
+  // "Keep what I typed": only now can "Save" send it. The focus goes to "Save".
+  await asks.getByRole("button", { name: "Keep what I typed" }).click();
+  await expect(asks).toHaveCount(0);
+  await expect(leoSave).toBeFocused();
+  await expect(leoSave).not.toHaveAttribute("aria-disabled", "true");
+  await expect(
+    people.getByText(
+      "What you typed is in the form and is not saved yet. Press Save to replace what is saved with it.",
+    ),
+  ).toBeVisible();
+  await expect(leoBio).toHaveValue("TYPED in the first tab.");
+  expect(answers).toEqual([409]);
+  // The choice is kept with the text: loaded again, the page does not ask again.
+  await expect
+    .poll(async () => (await keptEntries(page))[0]?.version)
+    .not.toBe(inFirstTab?.version);
+  await page.reload();
+  await expect(leoBio).toHaveValue("TYPED in the first tab.");
+  await expect(asks).toHaveCount(0);
+  await leoSave.click();
+  await expect(people.getByText(saved("Leo As Typed"))).toBeVisible();
+  expect(answers).toEqual([409, 200]);
+  await expect(card("Leo As Typed").locator(".entry-bio")).toHaveText("TYPED in the first tab.");
+  await expect(card("Leo As Typed").getByText(/^Last saved by you on /)).toBeVisible();
+  await expect.poll(() => keptEntries(page)).toEqual([]);
+
+  // RC-63-003. Kept text goes when its card goes. Someone is removed while what was typed
+  // about them is kept, and more of it is still waiting to be written.
+  await edit("Gone Soon").click();
+  const gone = form(page, "Gone Soon").getByLabel("Bio (optional)");
+  await gone.fill("ABOUT someone who is removed.");
+  await expect.poll(() => keptEntries(page)).toHaveLength(1);
+  await gone.fill("ABOUT someone who is removed, and more that is not written yet.");
+  await people.getByRole("button", { name: "Remove: Gone Soon" }).click();
+  await expect(people.getByText("You removed Gone Soon from this proposal.")).toBeFocused();
+  await expect(people.locator(".people > li")).toHaveCount(3);
+  // Longer than a write waits (400 ms): none comes after the card has gone.
+  await page.waitForTimeout(700);
+  expect(await keptEntries(page)).toEqual([]);
+  expect(await wholeStore(page)).not.toContain("ABOUT someone");
+  await page.reload();
+  await expect(people.locator(".people > li")).toHaveCount(3);
+  expect(await wholeStore(page)).not.toContain("ABOUT someone");
+
+  // Someone declines while what was typed about them is kept: the page finds out when it
+  // is loaded, and ends it.
+  await edit("Declines Later").click();
+  await form(page, "Declines Later")
+    .getByLabel("Bio (optional)")
+    .fill("ABOUT someone who says no.");
+  await expect.poll(() => keptEntries(page)).toHaveLength(1);
+  await answerByLink(browser, request, "e2e-bio-no@example.org", "decline");
+  await page.reload();
+  await expect(people.locator(".people > li")).toHaveCount(2);
+  await expect.poll(() => keptEntries(page)).toEqual([]);
+  expect(await wholeStore(page)).not.toContain("ABOUT someone");
+
+  // The proposal is deleted with text typed into one of its cards: that goes with it.
+  await start(page, "Paper");
+  const scratch = page.getByRole("region", { name: "People" });
+  await scratch.getByRole("button", { name: "Edit name, bio and link: Bianca Bio Owner" }).click();
+  await form(page, "Bianca Bio Owner")
+    .getByLabel("Bio (optional)")
+    .fill("ABOUT a draft that goes.");
+  await expect.poll(() => keptEntries(page)).toHaveLength(1);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Delete draft" }).click();
+  await expect(page).toHaveURL(/\/en\/my$/);
+  await page.waitForTimeout(700);
+  expect(await keptEntries(page)).toEqual([]);
+  expect(await wholeStore(page)).not.toContain("ABOUT a draft");
+
+  // A sign-out, and whoever uses this browser next. The owner types about Leo and about
+  // themself, saves neither, and signs out: nothing of it is left in the browser.
+  await page.goto(path);
+  await edit("Leo As Typed").click();
+  await leoBio.fill("OWNER typed about Leo, unsaved.");
+  await edit("Bianca Bio Owner").click();
+  await form(page, "Bianca Bio Owner")
+    .getByLabel("Bio (optional)")
+    .fill("OWNER typed about herself.");
+  await expect.poll(() => keptEntries(page)).toHaveLength(2);
+  await page.goto("/en/me");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/en\/$/);
+  expect(await keptEntries(page)).toEqual([]);
+  expect(await wholeStore(page)).not.toContain("OWNER typed");
+  // Signed out, the proposal's address has the sign-in form on it, and nothing else.
+  await page.goto(path);
+  await expect(page.getByLabel("Email address")).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("OWNER typed");
+  await expect(page.locator("body")).not.toContainText("Leo As Typed");
+  // Leo is the next to use this browser, on the session he has. His page of the proposal
+  // shows what is saved, with no form open and no word of what the owner typed; and the
+  // browser's store holds none either.
+  await page.context().addCookies(await co.context().cookies());
+  await page.goto(path);
+  await expect(
+    page.getByText(
+      "Only the owner can edit this proposal. Under People, you can correct what it will print about you.",
+    ),
+  ).toBeVisible();
+  await expect(page.locator(".people > li")).toHaveCount(2);
+  await expect(page.locator(".entry-form")).toHaveCount(0);
+  await expect(page.locator(".entry-newer")).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText("OWNER typed");
+  await expect(page.locator(".people .entry-bio").last()).toHaveText("TYPED in the first tab.");
+  expect(await keptEntries(page)).toEqual([]);
+  expect(await wholeStore(page)).not.toContain("OWNER typed");
+  // What he types is kept for him, and is his own card's.
+  await page.getByRole("button", { name: "Edit name, bio and link: Leo As Typed" }).click();
+  await form(page, "Leo As Typed").getByLabel("Bio (optional)").fill("LEO types about himself.");
+  await expect.poll(() => keptEntries(page)).toHaveLength(1);
+  expect((await keptEntries(page))[0]?.values).toEqual({ bio: "LEO types about himself." });
+  await co.context().close();
 });
 
 test("unsaved text in a proposal survives a reload or a lost tab, until it is saved or discarded", async ({
@@ -2041,6 +3244,50 @@ test("a chair finds the submissions, opens one and downloads both CSV files", as
   await expect(page).toHaveURL(new RegExp(`/en/c/${CALL}/submissions$`));
   await expect(page.getByRole("heading", { level: 1, name: "Submissions" })).toBeVisible();
 
+  // What a proposal shows of its people is what it holds about them (spec 05, §1.4): the
+  // name as it should appear, the affiliation, the bio and the link its owner keeps, with who
+  // last saved each. The talk above ("the owner keeps each person's name, bio and link") is
+  // read here by its chair. (A second attempt of that test leaves a second such talk.)
+  await page.getByRole("link", { name: "Bios at length, revised" }).first().click();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Bios at length, revised" }),
+  ).toBeVisible();
+  await expect(
+    proposal.getByText(
+      "This is what the program will print about each person: the proposal's owner keeps it, and someone who has confirmed can correct their own.",
+    ),
+  ).toBeVisible();
+  const person = (name: string) =>
+    proposal.locator(".people > li").filter({ has: page.locator("strong", { hasText: name }) });
+  await expect(person("Leo Longbio").locator(".entry-bio")).toHaveText(
+    "Leo writes long bios. This one is short.",
+  );
+  await expect(
+    person("Leo Longbio").getByRole("link", { name: "https://leo.example/" }),
+  ).toBeVisible();
+  await expect(person("Leo Longbio").getByText(/^Last saved by Leo Longbio on /)).toBeVisible();
+  await expect(person("Leo Longbio")).toContainText("e2e-bio-co@example.org");
+  await expect(person("Bianca Bio Owner").locator(".word-count")).toHaveText(
+    "300 of at most 300 words",
+  );
+  // A long bio shows its first lines to a chair too, and all of it when asked.
+  const all = person("Bianca Bio Owner").getByRole("button", {
+    name: "Show all: Bianca Bio Owner",
+  });
+  await expect(all).toHaveAttribute("aria-expanded", "false");
+  await all.click();
+  await expect(person("Bianca Bio Owner").locator(".entry-bio")).toHaveText(
+    `${words(150)} ${words(150)}`,
+  );
+  await expect(person("Leo Longbio").getByRole("button", { name: /^Show / })).toHaveCount(0);
+  await expect(person("Bianca Bio Owner")).toContainText("Institute of Longer Bios");
+  // To read, not to change: an entry is its proposal's people's to keep.
+  await expect(proposal.getByRole("button", { name: /^Edit name, bio and link/ })).toHaveCount(0);
+  await expectAccessibleInBothThemes(page);
+  await expectFitsBothWidths(page);
+  await proposal.getByRole("link", { name: "Back to the submissions" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Submissions" })).toBeVisible();
+
   const csv = async (link: string) => {
     const [download] = await Promise.all([
       page.waitForEvent("download"),
@@ -2057,6 +3304,11 @@ test("a chair finds the submissions, opens one and downloads both CSV files", as
   const people = await csv("Download people (CSV)");
   expect(people.name).toBe(`${CALL}-contributors.csv`);
   expect(people.text).toContain("Panelist Three");
+  // The export has each person as the proposal has them, with the bio and the link.
+  expect(people.text.split("\r\n")[0]).toContain('"has_bio","bio","link"');
+  expect(people.text).toContain(
+    '"Leo Longbio","e2e-bio-co@example.org","","","","yes","Leo writes long bios. This one is short.","https://leo.example/"',
+  );
 
   // Format names follow the interface language.
   await page.goto(`/es/c/${CALL}/submissions`);

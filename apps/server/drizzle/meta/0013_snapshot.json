@@ -1,5 +1,5 @@
 {
-  "id": "ca627b2f-9b62-4200-b010-fe3b99a0bbea",
+  "id": "9b8db03c-74a5-4fc0-8807-792186024ac7",
   "prevId": "820476d7-93a1-4e33-b895-128ee5e92133",
   "version": "7",
   "dialect": "postgresql",
@@ -902,6 +902,111 @@
           "value": "\"conflicts\".\"submission_id\" is not null or \"conflicts\".\"other_person_id\" is not null"
         }
       },
+      "isRLSEnabled": false
+    },
+    "public.contribution_entries": {
+      "name": "contribution_entries",
+      "schema": "",
+      "columns": {
+        "submission_id": {
+          "name": "submission_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "affiliation": {
+          "name": "affiliation",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "bio": {
+          "name": "bio",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "link": {
+          "name": "link",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "saved_at": {
+          "name": "saved_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "saved_by_person_id": {
+          "name": "saved_by_person_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "contribution_entries_saved_by_person_id_people_id_fk": {
+          "name": "contribution_entries_saved_by_person_id_people_id_fk",
+          "tableFrom": "contribution_entries",
+          "tableTo": "people",
+          "columnsFrom": [
+            "saved_by_person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "contribution_entries_contribution_fk": {
+          "name": "contribution_entries_contribution_fk",
+          "tableFrom": "contribution_entries",
+          "tableTo": "contributions",
+          "columnsFrom": [
+            "submission_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "submission_id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "contribution_entries_submission_id_person_id_pk": {
+          "name": "contribution_entries_submission_id_person_id_pk",
+          "columns": [
+            "submission_id",
+            "person_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.contributions": {
@@ -2540,25 +2645,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "invited_affiliation": {
-          "name": "invited_affiliation",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "invited_country": {
-          "name": "invited_country",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "invited_languages": {
-          "name": "invited_languages",
-          "type": "text[]",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::text[]"
         },
         "lang": {
           "name": "lang",

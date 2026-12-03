@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clearUnsaved,
   expireUnsaved,
   forgetPerson,
+  keepUnsaved,
   MAX_AGE_MS,
   openUnsaved,
   readUnsaved,
@@ -826,5 +827,189 @@ describe("changes kept with the saved value they were made on", () => {
       conflicts: {},
     });
     expect(sortUnsaved(null, { pronouns: "" })).toEqual({ restore: {}, conflicts: {} });
+  });
+});
+
+/*
+ * What useUnsaved does, without the page: the hook holds one keeper for as long as its form is
+ * on the page, tells it whose the form is each time that may have changed (`follow`), and
+ * passes `keep` and `drop` on to it. A form can become someone's while it is on the page (a
+ * person's card on a proposal, the moment they confirm in the app), and stop being theirs
+ * (the proposal is withdrawn): nobody's, then someone's, then nobody's again.
+ */
+describe("a form's kept text follows whose the form is, while it is on the page", () => {
+  const DELAY = 400;
+  const SCOPE = "entry:5ub:ana";
+  const TEXT = { bio: "Typed right after confirming." };
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  function form(store: MemoryStore, signOuts: Map<string, number> = new Map()) {
+    return keepUnsaved({
+      store: () => store,
+      delayMs: DELAY,
+      signOutsOf: (personId) => signOuts.get(personId) ?? 0,
+    });
+  }
+  /** What the store holds of this person's text in the scope, or null. */
+  const kept = (store: MemoryStore, personId = ANA, scope = SCOPE) =>
+    readUnsaved(store, personId, scope)?.values ?? null;
+  const later = () => vi.advanceTimersByTime(10 * DELAY);
+
+  it("nobody's, then someone's, then nobody's again: kept from the moment it is theirs, and nothing is written from the moment it is not", () => {
+    const store = new MemoryStore();
+    const card = form(store);
+    // Nobody's when it is first drawn (someone who is only invited): nothing is kept, and
+    // nothing waits to be.
+    expect(card.follow(null, SCOPE)).toBeNull();
+    card.keep(TEXT, 7);
+    later();
+    card.flush();
+    expect(store.items.size).toBe(0);
+    // It becomes Ana's, with no page load in between (she confirms in the app): what she types
+    // is kept, a moment after she typed it, with what it was typed on.
+    expect(card.follow(ANA, SCOPE)).toBeNull();
+    later();
+    expect(kept(store)).toBeNull();
+    card.keep(TEXT, 7);
+    expect(kept(store)).toBeNull();
+    vi.advanceTimersByTime(DELAY);
+    expect(kept(store)).toEqual(TEXT);
+    expect(readUnsaved(store, ANA, SCOPE)?.version).toBe(7);
+    // She types on, and before that is written the form stops being hers (the proposal is
+    // withdrawn): what was waiting is dropped, and nothing is written after, whatever is
+    // typed or flushed.
+    card.keep({ bio: "More, not written yet." }, 7);
+    expect(card.follow(null, SCOPE)).toBeNull();
+    later();
+    card.keep({ bio: "Typed once it was nobody's." }, 7);
+    later();
+    card.flush();
+    expect(kept(store)).toEqual(TEXT);
+    // What it held already is the form's to remove (a card whose right has ended does).
+    clearUnsaved(store, ANA, SCOPE);
+    later();
+    expect(bufferKeys(store)).toEqual([]);
+    // Dropping a form that is nobody's removes nobody's text.
+    writeUnsaved(store, ANA, SCOPE, 7, TEXT);
+    card.drop();
+    expect(kept(store)).toEqual(TEXT);
+  });
+
+  it("hers again after it was not: what she types is kept again, and what an earlier visit left is found", () => {
+    const store = new MemoryStore();
+    const card = form(store);
+    card.follow(ANA, SCOPE);
+    card.keep(TEXT, 7);
+    later();
+    card.follow(null, SCOPE);
+    // The buffer that was opened for her has ended. A new one is opened when it is hers again.
+    expect(card.follow(ANA, SCOPE)?.values).toEqual(TEXT);
+    card.keep({ bio: "Typed the second time it was hers." }, 8);
+    later();
+    expect(kept(store)).toEqual({ bio: "Typed the second time it was hers." });
+    expect(readUnsaved(store, ANA, SCOPE)?.version).toBe(8);
+    // No changes left: the buffer goes at once, as before.
+    card.keep({}, 8);
+    expect(kept(store)).toBeNull();
+  });
+
+  it("another person's, or another record's: nothing of the first is written under the second, and nothing more under the first", () => {
+    const store = new MemoryStore();
+    const card = form(store);
+    card.follow(ANA, SCOPE);
+    card.keep(TEXT, 7);
+    later();
+    card.keep({ bio: "Ana's, still waiting." }, 7);
+    expect(card.follow(BRUNO, SCOPE)).toBeNull();
+    later();
+    expect(kept(store, ANA)).toEqual(TEXT);
+    expect(kept(store, BRUNO)).toBeNull();
+    card.keep({ bio: "Bruno's own." }, 1);
+    later();
+    expect(kept(store, BRUNO)).toEqual({ bio: "Bruno's own." });
+    expect(kept(store, ANA)).toEqual(TEXT);
+    // Another record of the same person.
+    card.keep({ bio: "Bruno's, still waiting." }, 1);
+    card.follow(BRUNO, "entry:5ub:other");
+    later();
+    expect(kept(store, BRUNO)).toEqual({ bio: "Bruno's own." });
+    card.keep({ bio: "About the other record." }, 1);
+    later();
+    expect(kept(store, BRUNO, "entry:5ub:other")).toEqual({ bio: "About the other record." });
+    expect(kept(store, BRUNO)).toEqual({ bio: "Bruno's own." });
+  });
+
+  it("told again that it is the same person's, it goes on as it was: also once a sign-out or a drop has ended it", () => {
+    const store = new MemoryStore();
+    const signOuts = new Map<string, number>();
+    const card = form(store, signOuts);
+    card.follow(ANA, SCOPE);
+    card.keep(TEXT, 7);
+    // Drawn again, and again, while she types: nothing is opened anew, and the write still comes.
+    card.follow(ANA, SCOPE);
+    card.follow(ANA, SCOPE);
+    vi.advanceTimersByTime(DELAY);
+    expect(kept(store)).toEqual(TEXT);
+    // She signs out in another tab: this form's buffer has ended, and being drawn again as
+    // hers does not open another.
+    forgetPerson(store, ANA);
+    card.follow(ANA, SCOPE);
+    card.keep({ bio: "After the sign-out." }, 7);
+    later();
+    expect(bufferKeys(store)).toEqual([]);
+    // In this tab, where the store may not have taken the new token: the count ends it too.
+    const tab = new MemoryStore();
+    const here = form(tab, signOuts);
+    here.follow(BRUNO, SCOPE);
+    here.keep(TEXT, 1);
+    later();
+    expect(kept(tab, BRUNO)).toEqual(TEXT);
+    signOuts.set(BRUNO, 1);
+    here.keep({ bio: "After his sign-out in this tab." }, 1);
+    later();
+    here.follow(BRUNO, SCOPE);
+    here.keep({ bio: "And drawn again as his." }, 1);
+    later();
+    expect(kept(tab, BRUNO)).toEqual(TEXT);
+    // Dropped (the record can no longer be edited): what was kept goes, and nothing is
+    // written after, drawn again or not.
+    const other = new MemoryStore();
+    const dropped = form(other);
+    dropped.follow(ANA, SCOPE);
+    dropped.keep(TEXT, 7);
+    later();
+    dropped.keep({ bio: "Waiting when it was dropped." }, 7);
+    dropped.drop();
+    later();
+    expect(bufferKeys(other)).toEqual([]);
+    dropped.follow(ANA, SCOPE);
+    dropped.keep(TEXT, 7);
+    later();
+    expect(bufferKeys(other)).toEqual([]);
+  });
+
+  it("leaving the page writes what waits at once, and another tab's sign-out of its person drops it", () => {
+    const store = new MemoryStore();
+    const card = form(store);
+    card.follow(ANA, SCOPE);
+    card.keep(TEXT, 7);
+    card.flush();
+    expect(kept(store)).toEqual(TEXT);
+    // Someone else's sign-out is not hers: her text goes on being kept.
+    card.keep({ bio: "Typed on." }, 7);
+    forgetPerson(store, BRUNO);
+    card.changedElsewhere(tokenKey(BRUNO));
+    later();
+    expect(kept(store)).toEqual({ bio: "Typed on." });
+    // Her own, in another tab: what waits is dropped as soon as this tab hears of it.
+    card.keep({ bio: "Waiting when she signed out elsewhere." }, 7);
+    forgetPerson(store, ANA);
+    card.changedElsewhere(tokenKey(ANA));
+    later();
+    expect(bufferKeys(store)).toEqual([]);
   });
 });

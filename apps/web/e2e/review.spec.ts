@@ -316,6 +316,17 @@ test.describe("a reviewer's screens", () => {
       page.getByText((await abstractOf(anonymized.submissionId)).slice(0, 60)),
     ).toBeVisible();
     await expect(page.getByRole("heading", { name: "People" })).toHaveCount(0);
+    // Nothing the proposal holds about its people (spec 05, §1.4) arrives at all: no list of
+    // them in what the page was given, and so no name, no bio and no link on it. (Every
+    // person of the sandbox has a bio on their proposals, which says they are fictional.)
+    const given = (await (
+      await page.request.get(`/api/submissions/${anonymized.submissionId}`)
+    ).json()) as Record<string, unknown>;
+    expect(given).toMatchObject({ view: "reviewer", blindMode: "double" });
+    expect(Object.keys(given)).not.toContain("contributors");
+    expect(JSON.stringify(given)).not.toContain("fictional participant");
+    await expect(page.locator(".people, .entry-bio, .entry-link")).toHaveCount(0);
+    await expect(page.locator("main")).not.toContainText("fictional participant");
     // Nobody's address, and under the proposal the reviewer's own form, which is theirs to fill.
     await expect(page.locator("main")).not.toContainText("@example.org");
     await expect(page.getByRole("heading", { level: 2, name: "Your review" })).toBeVisible();
@@ -337,6 +348,11 @@ test.describe("a reviewer's screens", () => {
     await expect(page.getByRole("heading", { name: "People" })).toBeVisible();
     await expect(page.locator("main li").first()).toContainText("Lead author");
     await expect(page.locator("main")).not.toContainText("@example.org");
+    // Names and affiliations, as the proposal has them; the bios and the links are for a
+    // committee whose review is open, which this one is not.
+    await expect(page.locator(".people > li").first()).toBeVisible();
+    await expect(page.locator(".entry-bio, .entry-link")).toHaveCount(0);
+    await expect(page.locator("main")).not.toContainText("fictional participant");
     await expectAccessible(page);
     await expectNoHorizontalScroll(page);
 

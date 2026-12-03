@@ -820,6 +820,7 @@ describe("test reviewers", () => {
         "assignment_releases",
         "assignments",
         "conflicts",
+        "contribution_entries",
         "contributions",
         "invitation_sends",
         "notifications",

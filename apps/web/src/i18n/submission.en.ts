@@ -13,7 +13,13 @@ export const submissionEn = {
   startLanguage: "Language of your abstract",
   startMode: "How do you plan to take part?",
   startOwnRole: "Your role in this proposal",
+  startPeopleRange: "This format takes {min} to {max} people. You add the others on the next page.",
+  startPeopleUpTo: "This format takes up to {max} people. You add the others on the next page.",
+  startPeopleExactly: "This format takes {max} people. You add the others on the next page.",
   startCounts: "Lead and presenting roles count toward the limit of {max} per person.",
+  capRolesNamed: "These roles count toward the limit of {max} per person: {roles}.",
+  capFormatNot:
+    "Proposals in this format do not count toward the limit of {max} lead or presenting roles per person.",
   startButton: "Start: {format}",
   startClosed: "This call is not open for submissions.",
 
@@ -55,7 +61,84 @@ export const submissionEn = {
   editNone: "None",
   editPeople: "People",
   editOwnerNote: "owner",
-  editInvite: "Invite someone",
+  // What a proposal holds about each of its people (spec 05, §1.4): the guideline, the card
+  // and the form.
+  entryGuideOwner:
+    "This is what the program will print about each person: you keep it here, and someone who has confirmed can correct their own.",
+  entryGuideCoauthor:
+    "This is what the program will print about each person: the proposal's owner keeps it, and you can correct your own.",
+  entryGuideInvitee:
+    "This is what the program will print about each person: the proposal's owner keeps it, and you can correct your own once you have confirmed.",
+  entryGuideChair:
+    "This is what the program will print about each person: the proposal's owner keeps it, and someone who has confirmed can correct their own.",
+  entryGuideClosed:
+    "This is what the program will print about each person. It can no longer be changed here.",
+  entryNoName: "No name yet",
+  entryNoBio: "No bio yet.",
+  entryWords: "{count} words",
+  entryWordsOfMax: "{count} of at most {max} words",
+  entrySavedBy: "Last saved by {name} on {when}.",
+  entrySavedByYou: "Last saved by you on {when}.",
+  entrySavedAt: "Last saved on {when}.",
+  entryEdit: "Edit name, bio and link",
+  entryFormFor: "Name, affiliation, bio and link: {name}",
+  entryName: "Name, as it should appear in the program",
+  entryBio: "Bio (optional)",
+  entryBioHelp: "One bio, in whichever language you write it.",
+  entryBioHelpMax: "One bio, in whichever language you write it, of at most {max} words.",
+  entryLink: "Link to a portfolio or website (optional)",
+  entryLinkHelp: "One web address that starts with https://",
+  entrySave: "Save",
+  entryCancel: "Cancel",
+  entryNoChanges: "There are no changes to save.",
+  entrySaved: "Saved what the program will print about {name}.",
+  entryNameRequired: "Enter the name as it should appear.",
+  entryNameInvalid:
+    "This name cannot be saved as written. Use one line with at least one letter or digit, at most {max} characters, without hidden formatting characters.",
+  entryAffiliationInvalid:
+    "This affiliation cannot be saved as written. Use one line with at least one letter or digit, at most {max} characters, without hidden formatting characters.",
+  entryBioInvalid:
+    "This bio cannot be saved as written. Use plain text of at most {max} characters.",
+  entryLinkInvalid:
+    "Enter one whole web address that starts with https://, such as https://example.org/portfolio, with no user name or password in it.",
+  entryLinkTooLong: "This address is too long: at most {max} characters.",
+  entryRestored:
+    "What you typed here and did not save was restored from this device. Review it, then save.",
+  entryNewer:
+    "These details were saved again after you typed what is in the form below. What you typed has replaced nothing. Choose one:",
+  entrySavedNow: "Saved now:",
+  entryUseSaved: "Use what is saved",
+  entryKeepTyped: "Keep what I typed",
+  entryUsedSaved: "What is saved stays. What you had typed is gone.",
+  entryKeptTyped:
+    "What you typed is in the form and is not saved yet. Press Save to replace what is saved with it.",
+  entryChooseFirst: "Choose above first: use what is saved, or keep what you typed.",
+  entryBioAll: "Show all",
+  entryBioLess: "Show less",
+  entryStale:
+    "This proposal was changed elsewhere, and has been loaded again. What you typed is still in the form: check it, then save again.",
+  peopleNeedsMore:
+    "This proposal has {count} of the {min} people it needs. Add {missing} more before you submit.",
+  peopleOfMax: "This proposal has {count} of the {max} people it can have.",
+  peopleFull: "This proposal has all {max} people it can have.",
+  peopleOnlyOne: "This format is for one person.",
+  editAddPerson: "Add a person",
+  editAddPersonHow:
+    "Type their email address. They get an invitation by email, and are on the proposal once they confirm.",
+  editAddClose: "Close",
+  editCheckAddress: "Check this address",
+  addressChecking: "Checking the address…",
+  addressCheck_account:
+    "This address already has an ELOchair account. They will get the invitation by email and see it when they sign in.",
+  addressCheck_no_account:
+    "No account uses this address yet. They will be sent an invitation by email, and make their account when they accept.",
+  addressCheck_test_person:
+    "This is one of this conference's test users. No email is sent: the invitation is kept on the page “Test users”.",
+  addressCheckInvalid: "Type a whole email address first, such as name@example.org.",
+  addressCheckLimited:
+    "Too many checks for now. Try again in a few minutes; you can send the invitation without checking.",
+  editRoleNotOffered:
+    "{name} has the role “{role}”, which this format does not offer. Choose one of the roles in the list.",
   editEmail: "Email",
   editName: "Name (optional)",
   editAffiliation: "Affiliation (optional)",
@@ -105,6 +188,8 @@ export const submissionEn = {
   editRead: "Read",
   editErrors: "Please fix the following before submitting:",
   editReadOnly: "Only the owner can edit this proposal.",
+  editReadOnlyCoauthor:
+    "Only the owner can edit this proposal. Under People, you can correct what it will print about you.",
   editInviteeIntro: "You have been invited to take part in this proposal.",
   reviewIntro: "You are reading this proposal as one of its reviewers.",
   reviewNamesHidden: "The review is anonymized: the authors' names are not shown.",
@@ -137,9 +222,10 @@ export const submissionEn = {
     "If you submit this, you will hold {count} of at most {max} lead or presenting roles in submitted proposals.",
   capOverDraft:
     "If you submit this, you will hold {count} lead or presenting roles; at most {max} can be on the program. If more are accepted, the chairs will ask you to choose.",
-  missingBios: "Some people have not added a bio yet (see Your account).",
+  missingBios:
+    "Some people have no bio yet. Add one under People, with “Edit name, bio and link” beside that person.",
   longBios:
-    "Some bios are longer than {max} words. Each person can shorten their own in Your account.",
+    "Some bios are longer than {max} words. Shorten each under People, with “Edit name, bio and link” beside that person.",
 
   issue_too_few_words: "At least {min} words needed ({count} now).",
   issue_too_many_words: "At most {max} words allowed ({count} now).",
@@ -149,8 +235,12 @@ export const submissionEn = {
   issue_no_lead: "Someone must be the lead author.",
   issue_multiple_leads: "Only one person can be the lead author.",
   issue_lead_unconfirmed: "The lead author must have confirmed.",
+  issue_no_lead_as: "Someone must have the role “{role}”.",
+  issue_multiple_leads_as: "Only one person can have the role “{role}”.",
+  issue_lead_unconfirmed_as: "The person with the role “{role}” must have confirmed.",
+  issue_role_not_offered: "This format does not offer that role. Choose one from the list.",
   issue_contributor_name_missing:
-    "Every person needs a name. A co-author who has not added one must add it in Your account.",
+    "Every person needs a name. Add it under People, with “Edit name, bio and link” beside that person.",
   issue_unknown_language: "Choose one of the conference's languages.",
   issue_too_long: "Too long (at most {max} characters).",
   issue_locked: "The format can only change while this is a draft.",
@@ -197,7 +287,8 @@ export const submissionEn = {
   profilePronouns: "Pronouns (optional)",
   profileOrcid: "ORCID iD (optional)",
   profileBio: "Bio in {lang}",
-  profileBioHelp: "Seen by chairs, never by anonymous reviewers.",
+  profileBioHelp:
+    "A proposal you start takes the bio in its own language as the start of yours. After that the proposal keeps its own, which is changed on the proposal's page.",
   profileSave: "Save profile",
   profileSaving: "Saving…",
   profileNoChanges: "There are no changes to save.",
@@ -217,8 +308,9 @@ export const submissionEn = {
     "This role counts toward the limit of {max} lead or presenting roles. Confirming would make it {count} for you.",
   invCapNot: "This role does not count toward the limit of presenting roles.",
   invYourName: "Your name",
-  invNameHelp: "Your own name, as it should appear on the program.",
-  invNameOwnerTyped: "The proposal's owner wrote your name as “{name}”.",
+  invNameHelp: "Your own name, for your account.",
+  invNameOwnerTyped:
+    "This proposal lists you as “{name}”. Once you have confirmed, you can correct that on the proposal's page.",
   invNameRequired: "Enter your name to confirm.",
   invNameInvalid:
     "Use letters or digits, at most {max} characters, without hidden formatting characters.",
@@ -312,9 +404,10 @@ export const submissionEn = {
   issueLabel_wrong_kind: "An answer of the wrong kind",
   issueLabel_unknown_option: "Unknown option",
   issueLabel_team_size: "Wrong number of people",
-  issueLabel_no_lead: "No lead author",
-  issueLabel_multiple_leads: "More than one lead author",
-  issueLabel_lead_unconfirmed: "Lead author not confirmed",
+  issueLabel_no_lead: "No lead",
+  issueLabel_multiple_leads: "More than one lead",
+  issueLabel_lead_unconfirmed: "Lead not confirmed",
+  issueLabel_role_not_offered: "A role the format does not offer",
   issueLabel_contributor_name_missing: "Someone's name is missing",
   issueLabel_unknown_language: "Unknown language",
   issueLabel_too_long: "Too long",

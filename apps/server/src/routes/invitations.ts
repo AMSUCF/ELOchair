@@ -1,4 +1,4 @@
-import { type PersonViewer, timingAllows } from "@elochair/policy";
+import { type PersonViewer, shownIdentity, timingAllows } from "@elochair/policy";
 import {
   AnswerByTokenInput,
   type AnswerInvitationInput,
@@ -6,6 +6,7 @@ import {
   InvitationTokenInput,
   isCallOpen,
   localize,
+  roleLabel,
   type SubmissionIssue,
 } from "@elochair/schema";
 import { and, eq, isNull, or, sql } from "drizzle-orm";
@@ -18,7 +19,8 @@ import { agreementAcks, contributions, people, submissions } from "../db/schema"
 import { findInvitationToken, useInvitationTokens } from "../invitations";
 import { deliverPending, enqueueProposalMail } from "../mail";
 import { loadSubmission, loadSubmissionRecords, shareConference, whichOf } from "../repo";
-import { mailContext, personLang } from "../services/mutations";
+import { dropEntry, giveEntries, nameWhoConfirmed } from "../services/entries";
+import { mailContext, ownerName, personLang } from "../services/mutations";
 import { ownCapCount } from "../services/submissions";
 import { answeredMessage } from "../templates";
 import { Refusal } from "./common";
@@ -29,8 +31,11 @@ type Answer = z.infer<typeof AnswerInvitationInput>;
  * Answer one's own invitation, by link token or by session.
  * - Declining is always possible, whatever the submission's status or the phase.
  * - Confirming needs live (not withdrawn) work, an open call and the conference's agreements.
- *   It also needs a name for the person's profile, since confirmed contributors are shown by it:
- *   their own words (`displayName`), never the name the owner typed.
+ *   It also needs a name for the person's profile, in their own words (`displayName`), never
+ *   the name the owner typed: the account is theirs, and where the owner typed no name for
+ *   them, that name is the one the proposal takes (spec 05, §1.4).
+ * - What the proposal holds about them stays as it is when they confirm: nothing of their
+ *   profile is put into it, except that name where there is none. When they decline, it goes.
  * - Someone with no contribution on the submission gets 404, as if it did not exist.
  */
 export async function answerInvitation(
@@ -140,12 +145,19 @@ export async function answerInvitation(
         }
       }
     }
+    // While they are still invited: whoever has no entry yet (an older version of the app
+    // invited them) gets one from what the owner typed, never from the profile.
+    if (confirm) await giveEntries(tx, { submissionId: v.submissionId });
     await tx
       .update(contributions)
       .set({ status: confirm ? "confirmed" : "declined" })
       .where(
         and(eq(contributions.submissionId, v.submissionId), eq(contributions.personId, v.personId)),
       );
+    // Confirmed: an entry the owner gave no name takes the person's own. Declined: the entry
+    // goes, and the chairs are left with what the owner typed when inviting.
+    if (confirm) await nameWhoConfirmed(tx, { submissionId: v.submissionId, personId: v.personId });
+    else await dropEntry(tx, v.submissionId, v.personId);
     await useInvitationTokens(tx, v.submissionId, v.personId, now);
     await tx
       .update(submissions)
@@ -162,9 +174,10 @@ export async function answerInvitation(
         "invitation_answered",
         answeredMessage(conference.config, lang, owner.email, {
           conference: ctx.conference,
-          // The name as the owner typed it, else the address they invited: nothing the owner
-          // has not seen, so answeredMessage() shows it as typed (on one line).
-          who: mine.invitedName ?? mine.invitedEmail ?? "—",
+          // The name the proposal has for them, as the owner typed it or kept it since, else
+          // the address they invited: nothing the owner has not seen, so answeredMessage()
+          // shows it as typed (on one line).
+          who: shownIdentity(mine, undefined).displayName ?? mine.invitedEmail ?? "—",
           answer: confirm ? "confirmed" : "declined",
           link: ctx.link,
         }),
@@ -242,15 +255,21 @@ export const invitationRoutes = new Hono<AppEnv>()
       conference: {
         slug: conference.slug,
         title: config.title,
+        /** The language a text of the conference falls back to (the role's name below). */
+        defaultLanguage: config.defaultLanguage,
         timezone: config.timezone,
         submissionsClose: config.deadlines.submissionsClose,
         callOpen: isCallOpen(config, conference.phase, deps.now()),
       },
       format: type ? localize(type.name, lang, config.defaultLanguage) : rec.submission.typeKey,
       title: rec.submission.title,
-      ownerName: rec.people.get(rec.submission.ownerPersonId)?.displayName ?? null,
+      // Who invites, and what they call the person invited: as the proposal has both (its
+      // entries, spec 05, §1.4), which is what its page shows. Nothing of either's account.
+      ownerName: ownerName(rec),
       role: mine.role,
-      invitedName: mine.invitedName,
+      /** The format's own name for the role (spec 05, §1.1), where it has one. */
+      roleLabel: roleLabel(type, mine.role) ?? null,
+      invitedName: shownIdentity(mine, undefined).displayName,
       /** Confirming needs a name in the invitee's own words: their profile has none yet. */
       nameNeeded: !rec.people.get(row.personId)?.displayName?.trim(),
       presenterCap: config.rules.presenterCap

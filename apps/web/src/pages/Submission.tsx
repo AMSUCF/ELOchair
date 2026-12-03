@@ -1,14 +1,31 @@
-import type { ConferenceConfig, CustomField, SelfIdKind, SubmissionType } from "@elochair/schema";
+import type {
+  ConferenceConfig,
+  CustomField,
+  IdentityHint,
+  SelfIdKind,
+  SubmissionType,
+} from "@elochair/schema";
 import {
+  addedRole,
   canWithdrawIn,
   countWords,
   dressedAs,
   effectiveBlindMode,
+  invitableRoles,
   LIMITS,
   localize,
+  rolesOffered,
   selfIdentificationWarnings,
 } from "@elochair/schema/pure";
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Link, useBlocker, useNavigate, useParams } from "react-router";
 import {
   type ApiResult,
@@ -23,6 +40,7 @@ import {
   type ReviewerSubmission,
   type Role,
 } from "../api";
+import { dropEntryText, PersonEntry, sweepEntryTexts } from "../entries";
 import { deadlineText, hasMinimum, numberLimits, ownTime } from "../format";
 import {
   cleanName,
@@ -34,7 +52,8 @@ import {
   RestoredNotice,
 } from "../forms";
 import { LANG_NAMES, useT } from "../i18n";
-import { contribStatusKey, contribTone, modeKey, roleKey, selfIdKey } from "../labels";
+import { contribStatusKey, contribTone, modeKey, selfIdKey } from "../labels";
+import { capSentence, peopleStanding, roleName, withLeadName } from "../roles";
 import { nobodySignedIn, SignInHere } from "../signIn";
 import { Localized, PageHeading, StatusBadge } from "../ui";
 import { browserStore, clearUnsaved, type UnsavedValues } from "../unsaved";
@@ -62,8 +81,23 @@ type SelfIdFinding = { path: string; kind: SelfIdKind };
 /** Runs one request at a time for the whole editor; a repeat tap while one is pending is ignored. */
 type Exclusive = <T>(work: () => Promise<T>) => Promise<T | null>;
 
-const INVITE_ROLES: Exclude<Role, "lead">[] = ["presenter", "coauthor", "panelist", "moderator"];
-const ALL_ROLES: Role[] = ["lead", ...INVITE_ROLES];
+/** A role someone can be invited as: any but the lead's (invitableRoles). */
+type InviteRole = Exclude<Role, "lead">;
+/** A whole address, as far as the page can tell: the server decides what it accepts. */
+const WHOLE_ADDRESS = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** What the address check answers (packages/policy, AddressAnswer). */
+type AddressAnswer =
+  | "account"
+  | "no_account"
+  | "cannot_be_invited"
+  | "test_person"
+  | "test_people_only";
+/** Where the check of the address in "Add a person" stands, and for which address. */
+type AddressCheck =
+  | { state: "idle" }
+  | { state: "checking"; email: string }
+  /** `final`: the server's answer for that address, which asking again would not change. */
+  | { state: "answered"; email: string; text: string; final: boolean };
 const PLAIN_KEYS = [
   "title",
   "abstract",
@@ -166,11 +200,20 @@ export function SubmissionPage() {
         clearUnsaved(browserStore(), m.data.person.id, unsavedScope(id));
         // And what a reviewer left unsaved for a proposal that is no longer theirs to read.
         clearUnsaved(browserStore(), m.data.person.id, reviewScope(id));
+        // And what they had typed into the cards of its people: theirs or, as its owner,
+        // anyone's. The proposal was deleted, or they were removed from it.
+        sweepEntryTexts(m.data.person.id, id, []);
       }
       setMissing(true);
       return;
     }
     setMissing(false);
+    // Read as a chair, as a reviewer or as someone invited: no card on it is theirs to
+    // change, and what they typed into one while it was goes (the owner's and a co-author's
+    // pages say which cards are theirs: People, ReadOnly).
+    if (s.data.view !== "submitter" && m.ok && m.data.kind === "person" && m.data.person) {
+      sweepEntryTexts(m.data.person.id, id, []);
+    }
     setSub(s.data);
     setConf({ ...k.data, test: "test" in s.data && s.data.test === true });
     setMe(m.ok && m.data.kind === "person" ? m.data.person : null);
@@ -224,14 +267,16 @@ export function SubmissionPage() {
   const isOwner = me !== null && sub.ownerPersonId === me.id;
   // A new copy from the server (another proposal, or a reload) starts a fresh editor.
   return isOwner ? (
-    <Editor key={`${sub.id}:${sub.version}`} initial={sub} conf={conf} onGone={load} />
+    <Editor key={`${sub.id}:${sub.version}`} initial={sub} conf={conf} account={me} onGone={load} />
   ) : (
     <ReadOnly
       key={sub.id}
       sub={sub}
       conf={conf}
+      personId={me?.id ?? null}
       needsName={!me?.displayName?.trim()}
       onChanged={load}
+      onSaved={setSub}
     />
   );
 }
@@ -253,8 +298,19 @@ function Deadline({ config, open }: { config: ConferenceConfig; open: boolean })
   );
 }
 
-/** Live self-identification hints, computed in the browser from what the owner already sees. */
-function useLiveSelfId(form: Form, sub: MySubmission, config: ConferenceConfig) {
+/**
+ * Live self-identification hints, computed in the browser from what the owner already sees:
+ * what the proposal says of each person (their entry), and the owner's own account, whose
+ * name the entry may no longer be. Nobody else's account is known here, and none is sent for
+ * this: the server looks for those when the text is saved (identityHints in packages/policy),
+ * and its findings are on this page as soon as it is.
+ */
+function useLiveSelfId(
+  form: Form,
+  sub: MySubmission,
+  config: ConferenceConfig,
+  account: Profile | null,
+) {
   const [found, setFound] = useState<SelfIdFinding[]>([]);
   useEffect(() => {
     const handle = setTimeout(() => {
@@ -267,16 +323,24 @@ function useLiveSelfId(form: Form, sub: MySubmission, config: ConferenceConfig) 
           .filter((f) => !f.identifying && typeof form.fields[f.key] === "string")
           .map((f) => ({ path: `fields.${f.key}`, text: String(form.fields[f.key]) })),
       ];
-      const people = sub.contributors.map((c) => ({
+      const people: IdentityHint[] = sub.contributors.map((c) => ({
         displayName: c.displayName,
         affiliation: c.affiliation,
         email: c.email ?? "",
         orcid: null,
       }));
+      if (account) {
+        people.push({
+          displayName: account.displayName,
+          affiliation: account.affiliation,
+          email: account.email,
+          orcid: account.orcid,
+        });
+      }
       setFound(selfIdentificationWarnings(texts, people).map(({ path, kind }) => ({ path, kind })));
     }, 800);
     return () => clearTimeout(handle);
-  }, [form, sub, config]);
+  }, [form, sub, config, account]);
   return found;
 }
 
@@ -511,10 +575,13 @@ function FieldInput({
 function Editor({
   initial,
   conf,
+  account,
   onGone,
 }: {
   initial: MySubmission;
   conf: ConfInfo;
+  /** The owner's own account: the live check looks for its name in the text too. */
+  account: Profile | null;
   /** The proposal can no longer be read (deleted, or access lost): let the page say so. */
   onGone: () => void;
 }) {
@@ -559,7 +626,7 @@ function Editor({
   const changed = useMemo(() => new Set(changedPaths(base, form)), [base, form]);
   const dirty = changed.size > 0;
   const unsaved = useMemo(() => unsavedOf(form, changed), [form, changed]);
-  const live = useLiveSelfId(form, sub, config);
+  const live = useLiveSelfId(form, sub, config, account);
 
   // Said after the first render, so that the notice is announced. Changes made on an older
   // version get the same choice as a stale save: keep them on the latest version, or discard.
@@ -725,6 +792,8 @@ function Editor({
       });
       if (res.ok) {
         drop();
+        // And what was typed into the cards of its people.
+        sweepEntryTexts(sub.ownerPersonId, sub.id, []);
         leaving.current = true;
         navigate(`/${lang}/my`);
       } else if (res.error === "stale") setStale(true);
@@ -781,6 +850,12 @@ function Editor({
       : [];
   const longBios = (check?.data.longBios?.length ?? 0) > 0 ? config.rules.bio?.maxWords : undefined;
   const locked = busy || stale;
+  // The list of problems names the lead as the format does ("Lead artist"). One list for as
+  // long as the problems are the same, so that it takes the focus once.
+  const shownIssues = useMemo(
+    () => withLeadName(issues, lang, config.defaultLanguage, type),
+    [issues, lang, config.defaultLanguage, type],
+  );
 
   return (
     <article className="editor" data-dressed={dressedAs(config.slug)}>
@@ -822,7 +897,7 @@ function Editor({
       <p className="status-line" role="status" tabIndex={-1} ref={statusRef}>
         {message}
       </p>
-      <ErrorSummary issues={issues} title={t("editErrors")} />
+      <ErrorSummary issues={shownIssues} title={t("editErrors")} />
 
       <form onSubmit={save} className="stack wide" noValidate>
         <label htmlFor={fieldId("title")}>{t("editTitleLabel")}</label>
@@ -964,6 +1039,7 @@ function Editor({
       <People
         sub={sub}
         config={config}
+        type={type}
         editable={editable}
         locked={locked}
         run={exclusive}
@@ -1120,9 +1196,15 @@ function StalePanel({
   );
 }
 
+/**
+ * The people on a proposal, for its owner (spec 05, §1.1 to §1.3): how many are on it of how
+ * many its format needs, "Add a person" near the top, and each person with their role under
+ * the format's own name.
+ */
 function People({
   sub,
   config,
+  type,
   editable,
   locked,
   run,
@@ -1132,6 +1214,8 @@ function People({
 }: {
   sub: MySubmission;
   config: ConferenceConfig;
+  /** The proposal's format, if the call still has it. */
+  type: SubmissionType | undefined;
   editable: boolean;
   /** A request is pending or the copy is stale: controls stay focusable but do nothing. */
   locked: boolean;
@@ -1141,20 +1225,174 @@ function People({
   onStale: () => void;
 }) {
   const { lang, t } = useT();
+  // The owner is the one looking: their own unsaved text is kept in this browser under their id.
+  const viewerId = sub.ownerPersonId;
+  /** "Add a person" was pressed: its form is open under the button. */
+  const [adding, setAdding] = useState(false);
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [affiliation, setAffiliation] = useState("");
-  const [role, setRole] = useState<Exclude<Role, "lead">>("presenter");
+  const [chosenRole, setChosenRole] = useState<InviteRole | null>(null);
   const [inviteLang, setInviteLang] = useState<"en" | "es" | "pt">(lang);
   const [status, setStatus] = useState("");
+  const [address, setAddress] = useState<AddressCheck>({ state: "idle" });
   const emailRef = useRef<HTMLInputElement>(null);
+  const addRef = useRef<HTMLButtonElement>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
+  /** The address the field holds now: an answer about any other is about nothing on the page. */
+  const typed = useRef("");
+  /** The check that is on its way, so that one address is asked about once. */
+  const asking = useRef<{ address: string } | null>(null);
+  /** Counts the times the form was closed: an answer for a form that has gone is dropped. */
+  const closed = useRef(0);
+  /**
+   * A press began on a button that ends a stay in the address field without a question:
+   * "Send invitation" (the address is on its way), or one that closes the form. A press begins
+   * before the field loses the focus, whether or not the browser gives the button the focus.
+   */
+  const pressed = useRef(false);
+  // Every press begins as a press on nothing in particular; those buttons note theirs after
+  // this (their handlers run later). So a press that was begun on one of them and let go
+  // elsewhere does not outlast the next press.
+  useEffect(() => {
+    const begin = () => {
+      pressed.current = false;
+    };
+    document.addEventListener("pointerdown", begin, true);
+    return () => document.removeEventListener("pointerdown", begin, true);
+  }, []);
   const people = useMemo(
     () => [...sub.contributors].sort((a, b) => a.position - b.position),
     [sub.contributors],
   );
   // aria-disabled rather than disabled, so focus stays on the control that was used.
   const lockedAttr = locked ? ("true" as const) : undefined;
+  const role = (r: Role) => roleName(t, lang, config.defaultLanguage, type, r);
+  // The roles are the format's own; nobody is invited as the lead.
+  const invitable = invitableRoles(type);
+  const inviteRole = chosenRole && invitable.includes(chosenRole) ? chosenRole : addedRole(type);
+  const standing = type ? peopleStanding(t, type, people.length) : null;
+  const capNote = capSentence(t, lang, config, type);
+  const canAdd = editable && inviteRole !== null && (standing?.canAdd ?? true);
+
+  // What the owner typed into a card and did not save goes when the card does, or when it is
+  // no longer theirs to change: someone was removed (here or in another tab), declined or
+  // left, or the proposal can no longer be changed (withdrawn, decided, the call closed).
+  // Every time the page knows who is on the proposal, whatever else is kept for it is ended.
+  const theirs = editable ? people.map((c) => c.personId).join(" ") : "";
+  useEffect(() => {
+    sweepEntryTexts(viewerId, sub.id, theirs ? theirs.split(" ") : []);
+  }, [viewerId, sub.id, theirs]);
+
+  // A form that cannot be shown is closed: it does not come back by itself when there is room
+  // for someone again.
+  useEffect(() => {
+    if (!canAdd) setAdding(false);
+  }, [canAdd]);
+
+  // Opening the form puts something new under the button that was pressed: the address field
+  // takes the focus, since the address is what is asked first.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!adding || !opened.current) return;
+    opened.current = false;
+    emailRef.current?.focus();
+  }, [adding]);
+
+  function typeEmail(value: string) {
+    setEmail(value);
+    typed.current = value.trim();
+    // What was said was about the address as it was: it does not describe another.
+    setAddress((now) =>
+      now.state !== "idle" && now.email !== value.trim() ? { state: "idle" } : now,
+    );
+  }
+
+  /**
+   * Asks whether an account uses the address in the field (spec 05, §1.3). Never while it is
+   * typed: when the field is left (`asked` false), or when it is asked for, by the form's own
+   * button or by Enter in the field. Leaving the field with half an address says nothing;
+   * asking says what is needed.
+   */
+  async function checkAddress(asked: boolean) {
+    const now = email.trim();
+    if (!WHOLE_ADDRESS.test(now)) {
+      if (asked) {
+        setAddress({ state: "answered", email: now, text: t("addressCheckInvalid"), final: false });
+      }
+      return;
+    }
+    // One address is asked about once: not again while its answer is on its way, and not again
+    // once the server has answered. Asking for it asks again where the answer did not arrive.
+    if (asking.current?.address === now) return;
+    const answered = address.state === "answered" && address.email === now;
+    if (answered && (address.final || !asked)) return;
+    const mine = { address: now };
+    const form = closed.current;
+    asking.current = mine;
+    setAddress({ state: "checking", email: now });
+    const res = await api<{ answer: AddressAnswer }>(`/api/submissions/${sub.id}/address-check`, {
+      method: "POST",
+      body: { email: now },
+    });
+    if (asking.current === mine) asking.current = null;
+    // The form was closed meanwhile, or the field has moved on (another address, or the
+    // invitation went out and it is empty): the answer is about nothing on the page.
+    if (closed.current !== form || typed.current !== now) return;
+    const text = res.ok
+      ? res.data.answer === "cannot_be_invited" || res.data.answer === "test_people_only"
+        ? t(`issue_${res.data.answer}`)
+        : t(`addressCheck_${res.data.answer}`)
+      : res.error === "rate_limited"
+        ? t("addressCheckLimited")
+        : res.error === "call_closed"
+          ? t("editClosed")
+          : // An address the page took for whole and the server does not take for one.
+            res.error === "invalid"
+            ? t("signInInvalid")
+            : t(res.status === 0 ? "verifyNetwork" : "errorGeneric");
+    setAddress({ state: "answered", email: now, text, final: res.ok });
+  }
+
+  /**
+   * Leaving the address field asks, whichever way it is left: Tab, Shift+Tab, a tap or a click
+   * on anything else. (Leaving it for "Check this address" asks too, and the press that follows
+   * finds the address asked about.) Two ways out ask nothing:
+   * - a press on "Send invitation", or on what closes the form: the address is on its way, or
+   *   the form is going;
+   * - another window or tab taking the focus: the field has not been left, and is where the
+   *   person comes back to.
+   */
+  function leftEmail() {
+    if (!document.hasFocus()) return;
+    const ending = pressed.current;
+    pressed.current = false;
+    if (!ending) checkAddress(false);
+  }
+
+  /**
+   * Enter in a text field of this form sends nothing: in the address field it asks what
+   * "Check this address" asks, and in the others it does nothing. The invitation is sent by
+   * its own button alone, pressed or with Enter while it has the focus.
+   */
+  function keyInForm(e: KeyboardEvent<HTMLFormElement>) {
+    const inAddress = e.target === emailRef.current;
+    // A key in the address field is no press on a button: what it leads to is a leave.
+    if (inAddress) pressed.current = false;
+    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+    if (!(e.target instanceof HTMLInputElement)) return;
+    e.preventDefault();
+    if (inAddress) checkAddress(true);
+  }
+
+  /** Closes the form. Nothing is asked for it, and an answer still on its way is dropped. */
+  function closeForm() {
+    pressed.current = false;
+    closed.current += 1;
+    asking.current = null;
+    setAddress({ state: "idle" });
+    setAdding(false);
+  }
 
   async function act(
     path: string,
@@ -1187,15 +1425,15 @@ function People({
     return done === true;
   }
 
-  async function invite(e: FormEvent) {
-    e.preventDefault();
-    if (!email.trim()) return;
+  async function invite() {
+    pressed.current = false;
+    if (!email.trim() || !inviteRole) return;
     const ok = await act(
       "/contributors",
       "POST",
       {
         email,
-        role,
+        role: inviteRole,
         lang: inviteLang,
         ...(name.trim() ? { name: name.trim() } : {}),
         ...(affiliation.trim() ? { affiliation: affiliation.trim() } : {}),
@@ -1203,16 +1441,27 @@ function People({
       t("editInviteSent"),
     );
     if (ok) {
-      setEmail("");
+      typeEmail("");
       setName("");
       setAffiliation("");
-      // "Send invitation" is disabled once the field is empty: focus goes back to the field,
-      // ready for the next address, instead of being lost.
-      emailRef.current?.focus();
+      if (type && people.length + 1 >= type.team.max) {
+        // That was the last person the format takes: the form and its button go, and the
+        // focus goes to the line that says the invitation was sent.
+        setAdding(false);
+        statusRef.current?.focus();
+      } else {
+        // "Send invitation" is disabled once the field is empty: focus goes back to the
+        // field, ready for the next address, instead of being lost.
+        emailRef.current?.focus();
+      }
     }
   }
 
-  /** The card goes away: focus moves to the status line, which names who was removed. */
+  /**
+   * The card goes away: focus moves to the status line, which names who was removed. What was
+   * typed into the card and not saved goes with it, a write that was waiting included: the
+   * card's own form ends it, so that nothing is written after.
+   */
   async function remove(c: Contributor, who: string) {
     const ok = await act(
       `/contributors/${c.personId}`,
@@ -1220,123 +1469,54 @@ function People({
       {},
       t("editRemoved", { name: who }),
     );
-    if (ok) statusRef.current?.focus();
+    if (!ok) return;
+    dropEntryText(viewerId, sub.id, c.personId);
+    statusRef.current?.focus();
   }
 
   return (
     <section aria-labelledby="people-heading" className="stack wide">
       <h2 id="people-heading">{t("editPeople")}</h2>
-      <ol className="people" id={fieldId("contributions")} tabIndex={-1}>
-        {people.map((c: Contributor, i) => {
-          const who = c.displayName ?? c.email ?? "—";
-          const named = (action: string) => t("editActionFor", { action, name: who });
-          return (
-            <li key={c.personId} className="card">
-              <p>
-                <strong>{who}</strong>
-                {c.isOwner && <span className="meta"> ({t("editOwnerNote")})</span>}
-                <br />
-                <span className="meta">{[c.affiliation, c.email].filter(Boolean).join(" · ")}</span>
-              </p>
-              <p>
-                <span className="badge" data-tone={contribTone(c.status)}>
-                  {t(contribStatusKey(c.status))}
-                </span>
-              </p>
-              {editable && (
-                <div className="actions">
-                  <select
-                    aria-label={named(t("editRole"))}
-                    aria-disabled={lockedAttr}
-                    value={c.role}
-                    onChange={(e) =>
-                      act(
-                        `/contributors/${c.personId}`,
-                        "PATCH",
-                        { role: e.target.value },
-                        t("editSaved"),
-                      )
-                    }
-                  >
-                    {(c.status === "confirmed" ? ALL_ROLES : INVITE_ROLES).map((r) => (
-                      <option key={r} value={r}>
-                        {t(roleKey(r))}
-                      </option>
-                    ))}
-                  </select>
-                  {i > 0 && (
-                    <button
-                      type="button"
-                      className="secondary"
-                      aria-label={named(t("editMoveUp"))}
-                      aria-disabled={lockedAttr}
-                      onClick={() =>
-                        act(
-                          `/contributors/${c.personId}`,
-                          "PATCH",
-                          { position: i - 1 },
-                          t("editSaved"),
-                        )
-                      }
-                    >
-                      {t("editMoveUp")}
-                    </button>
-                  )}
-                  {i < people.length - 1 && (
-                    <button
-                      type="button"
-                      className="secondary"
-                      aria-label={named(t("editMoveDown"))}
-                      aria-disabled={lockedAttr}
-                      onClick={() =>
-                        act(
-                          `/contributors/${c.personId}`,
-                          "PATCH",
-                          { position: i + 1 },
-                          t("editSaved"),
-                        )
-                      }
-                    >
-                      {t("editMoveDown")}
-                    </button>
-                  )}
-                  {c.status === "invited" && (
-                    <button
-                      type="button"
-                      className="secondary"
-                      aria-label={named(t("editResend"))}
-                      aria-disabled={lockedAttr}
-                      onClick={() =>
-                        act(`/contributors/${c.personId}/resend`, "POST", {}, t("editInviteSent"))
-                      }
-                    >
-                      {t("editResend")}
-                    </button>
-                  )}
-                  {!c.isOwner && (
-                    <button
-                      type="button"
-                      className="danger"
-                      aria-label={named(t("editRemove"))}
-                      aria-disabled={lockedAttr}
-                      onClick={() => remove(c, who)}
-                    >
-                      {t("editRemove")}
-                    </button>
-                  )}
-                </div>
-              )}
-              {!editable && <p className="meta">{t(roleKey(c.role))}</p>}
-            </li>
-          );
-        })}
-      </ol>
-      <p className="status-line" role="status" tabIndex={-1} ref={statusRef}>
-        {status}
-      </p>
-      {editable && (
-        <form onSubmit={invite} className="stack" noValidate>
-          <h3>{t("editInvite")}</h3>
+      {/* What each card is, and who can change it (spec 05, §1.4): one sentence. */}
+      <p className="meta">{t(editable ? "entryGuideOwner" : "entryGuideClosed")}</p>
+      {/* How many people are on it, of how many the format needs or takes: said plainly, and
+          as a notice while there are too few to submit. */}
+      {editable && standing && (
+        <p id="people-standing" className={standing.blocks ? "notice" : undefined}>
+          {standing.text}
+        </p>
+      )}
+      {canAdd && (
+        <p>
+          <button
+            type="button"
+            ref={addRef}
+            aria-expanded={adding}
+            aria-controls="add-person"
+            onPointerDown={() => {
+              if (adding) pressed.current = true;
+            }}
+            onClick={() => {
+              if (adding) return closeForm();
+              opened.current = true;
+              setAdding(true);
+            }}
+          >
+            {t("editAddPerson")}
+          </button>
+        </p>
+      )}
+      {canAdd && adding && (
+        <form
+          id="add-person"
+          // Nothing submits this form: the invitation is sent by its button (keyInForm).
+          onSubmit={(e: FormEvent) => e.preventDefault()}
+          onKeyDown={keyInForm}
+          className="stack card"
+          noValidate
+        >
+          <h3>{t("editAddPerson")}</h3>
+          <p className="meta">{t("editAddPersonHow")}</p>
           <label htmlFor={fieldId("email")}>{t("editEmail")}</label>
           <input
             id={fieldId("email")}
@@ -1345,8 +1525,24 @@ function People({
             inputMode="email"
             autoComplete="off"
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => typeEmail(e.target.value)}
+            onFocus={() => {
+              pressed.current = false;
+            }}
+            onBlur={leftEmail}
+            aria-describedby="address-check"
           />
+          <button type="button" className="secondary" onClick={() => checkAddress(true)}>
+            {t("editCheckAddress")}
+          </button>
+          {/* The answer is words, and a live region that is there before it arrives. */}
+          <p className="status-line" role="status" id="address-check">
+            {address.state === "checking"
+              ? t("addressChecking")
+              : address.state === "answered"
+                ? address.text
+                : ""}
+          </p>
           <label htmlFor="invite-name">{t("editName")}</label>
           <input id="invite-name" value={name} onChange={(e) => setName(e.target.value)} />
           <label htmlFor="invite-affiliation">{t("editAffiliation")}</label>
@@ -1358,12 +1554,12 @@ function People({
           <label htmlFor="invite-role">{t("editRole")}</label>
           <select
             id="invite-role"
-            value={role}
-            onChange={(e) => setRole(e.target.value as Exclude<Role, "lead">)}
+            value={inviteRole ?? ""}
+            onChange={(e) => setChosenRole(e.target.value as InviteRole)}
           >
-            {INVITE_ROLES.map((r) => (
+            {invitable.map((r) => (
               <option key={r} value={r}>
-                {t(roleKey(r))}
+                {role(r)}
               </option>
             ))}
           </select>
@@ -1379,14 +1575,179 @@ function People({
               </option>
             ))}
           </select>
-          <button type="submit" disabled={!email.trim()} aria-disabled={lockedAttr}>
+          <button
+            type="button"
+            disabled={!email.trim()}
+            aria-disabled={lockedAttr}
+            onPointerDown={() => {
+              pressed.current = true;
+            }}
+            onClick={invite}
+          >
             {t("editInviteSend")}
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            onPointerDown={() => {
+              pressed.current = true;
+            }}
+            onClick={() => {
+              closeForm();
+              addRef.current?.focus();
+            }}
+          >
+            {t("editAddClose")}
           </button>
         </form>
       )}
-      {config.rules.presenterCap && (
-        <p className="meta">{t("startCounts", { max: config.rules.presenterCap.max })}</p>
-      )}
+      <ol className="people" id={fieldId("contributions")} tabIndex={-1}>
+        {people.map((c: Contributor, i) => {
+          const who = c.displayName ?? c.email ?? t("entryNoName");
+          const named = (action: string) => t("editActionFor", { action, name: who });
+          // The roles to choose from are the format's: all of them for someone who confirmed,
+          // without the lead's for someone who has not. A role the format does not offer (kept
+          // from before it had its own, or from another format) stays, is shown under the
+          // catalog's name, and the card says to choose one that is offered.
+          const offered: Role[] = c.status === "confirmed" ? rolesOffered(type) : invitable;
+          const kept = !offered.includes(c.role);
+          return (
+            <li key={c.personId} className="card">
+              {/* Who it is and where they stand, on as few lines as it takes. */}
+              <p className="person-head">
+                <strong>{c.displayName ?? t("entryNoName")}</strong>
+                {c.isOwner && <span className="meta"> ({t("editOwnerNote")})</span>}{" "}
+                <span className="badge" data-tone={contribTone(c.status)}>
+                  {t(contribStatusKey(c.status))}
+                </span>
+                <br />
+                <span className="meta">{[c.affiliation, c.email].filter(Boolean).join(" · ")}</span>
+              </p>
+              {editable && kept && (
+                <p className="notice">
+                  {t("editRoleNotOffered", { name: who, role: role(c.role) })}
+                </p>
+              )}
+              {/* What the program will print about them, and the form that changes it. The
+                  card's other controls share a row with "Edit name, bio and link". */}
+              <PersonEntry
+                submissionId={sub.id}
+                version={sub.version}
+                language={sub.language}
+                config={config}
+                person={c}
+                who={who}
+                people={people}
+                viewerId={viewerId}
+                canEdit={editable}
+                locked={locked}
+                run={run}
+                onSaved={(s) => {
+                  onChange(s);
+                  onIssues([]);
+                }}
+                onStale={onStale}
+                announce={setStatus}
+                actions={
+                  editable ? (
+                    <>
+                      <select
+                        aria-label={named(t("editRole"))}
+                        aria-disabled={lockedAttr}
+                        value={c.role}
+                        onChange={(e) =>
+                          act(
+                            `/contributors/${c.personId}`,
+                            "PATCH",
+                            { role: e.target.value },
+                            t("editSaved"),
+                          )
+                        }
+                      >
+                        {(kept ? [c.role, ...offered] : offered).map((r) => (
+                          <option key={r} value={r}>
+                            {role(r)}
+                          </option>
+                        ))}
+                      </select>
+                      {i > 0 && (
+                        <button
+                          type="button"
+                          className="secondary"
+                          aria-label={named(t("editMoveUp"))}
+                          aria-disabled={lockedAttr}
+                          onClick={() =>
+                            act(
+                              `/contributors/${c.personId}`,
+                              "PATCH",
+                              { position: i - 1 },
+                              t("editSaved"),
+                            )
+                          }
+                        >
+                          {t("editMoveUp")}
+                        </button>
+                      )}
+                      {i < people.length - 1 && (
+                        <button
+                          type="button"
+                          className="secondary"
+                          aria-label={named(t("editMoveDown"))}
+                          aria-disabled={lockedAttr}
+                          onClick={() =>
+                            act(
+                              `/contributors/${c.personId}`,
+                              "PATCH",
+                              { position: i + 1 },
+                              t("editSaved"),
+                            )
+                          }
+                        >
+                          {t("editMoveDown")}
+                        </button>
+                      )}
+                      {c.status === "invited" && (
+                        <button
+                          type="button"
+                          className="secondary"
+                          aria-label={named(t("editResend"))}
+                          aria-disabled={lockedAttr}
+                          onClick={() =>
+                            act(
+                              `/contributors/${c.personId}/resend`,
+                              "POST",
+                              {},
+                              t("editInviteSent"),
+                            )
+                          }
+                        >
+                          {t("editResend")}
+                        </button>
+                      )}
+                      {!c.isOwner && (
+                        <button
+                          type="button"
+                          className="danger"
+                          aria-label={named(t("editRemove"))}
+                          aria-disabled={lockedAttr}
+                          onClick={() => remove(c, who)}
+                        >
+                          {t("editRemove")}
+                        </button>
+                      )}
+                    </>
+                  ) : undefined
+                }
+              />
+              {!editable && <p className="meta">{role(c.role)}</p>}
+            </li>
+          );
+        })}
+      </ol>
+      <p className="status-line" role="status" tabIndex={-1} ref={statusRef}>
+        {status}
+      </p>
+      {capNote && <p className="meta">{capNote}</p>}
     </section>
   );
 }
@@ -1395,14 +1756,20 @@ function People({
 function ReadOnly({
   sub,
   conf,
+  personId,
   needsName,
   onChanged,
+  onSaved,
 }: {
   sub: MySubmission;
   conf: ConfInfo;
+  /** The person looking: one of the proposal's people. */
+  personId: string | null;
   /** The person's profile has no name yet: confirming asks for one. */
   needsName: boolean;
   onChanged: () => void;
+  /** The proposal as it is after this person saved their own entry. */
+  onSaved: (s: MySubmission) => void;
 }) {
   const { lang, t } = useT();
   const config = conf.config;
@@ -1424,6 +1791,20 @@ function ReadOnly({
   const withdrawn = sub.status === "withdrawn";
   // Confirming needs an open call and live work; declining and leaving are always possible.
   const canConfirm = openFor(conf) && !withdrawn;
+  // Someone who has confirmed can correct what the proposal holds about them, and nobody
+  // else's (spec 05, §1.4), while the proposal can still be changed.
+  const entriesOpen =
+    sub.view === "submitter" &&
+    openFor(conf) &&
+    (sub.status === "draft" || sub.status === "submitted");
+
+  // What this person typed into their own card and did not save goes when the card is no
+  // longer theirs to change: the proposal is withdrawn or decided, the call has closed, or
+  // they are on it as someone invited. Nobody else's card is ever theirs.
+  const mine = entriesOpen && !done && personId !== null;
+  useEffect(() => {
+    sweepEntryTexts(personId, sub.id, mine && personId ? [personId] : []);
+  }, [personId, sub.id, mine]);
 
   /** Say what happened in the status line and move focus there (the buttons may go away). */
   function announce(text: string) {
@@ -1432,6 +1813,8 @@ function ReadOnly({
   }
 
   function finish(final: "declined" | "left") {
+    // No card on it is theirs to change any more: what they typed into one goes.
+    sweepEntryTexts(personId, sub.id, []);
     setDone(final);
     announce(final === "declined" ? t("invDeclined") : t("invLeft"));
   }
@@ -1522,7 +1905,9 @@ function ReadOnly({
             )}
           </p>
           <p className="notice">
-            {sub.view === "invitee" ? t("editInviteeIntro") : t("editReadOnly")}
+            {sub.view === "invitee"
+              ? t("editInviteeIntro")
+              : t(entriesOpen ? "editReadOnlyCoauthor" : "editReadOnly")}
           </p>
           {/* For a co-author who confirmed, once the chairs have sent the decision. */}
           {sub.view === "submitter" && (
@@ -1533,13 +1918,59 @@ function ReadOnly({
             {sub.abstract}
           </p>
           <h2>{t("editPeople")}</h2>
-          <ul>
-            {people.map((c) => (
-              <li key={c.personId}>
-                {c.displayName ?? c.email ?? "—"} · {t(roleKey(c.role))} ·{" "}
-                {t(contribStatusKey(c.status))}
-              </li>
-            ))}
+          <p className="meta">
+            {t(
+              sub.view === "invitee"
+                ? canConfirm
+                  ? "entryGuideInvitee"
+                  : "entryGuideClosed"
+                : entriesOpen
+                  ? "entryGuideCoauthor"
+                  : "entryGuideClosed",
+            )}
+          </p>
+          <ul className="people">
+            {people.map((c) => {
+              const who = c.displayName ?? c.email ?? t("entryNoName");
+              return (
+                <li key={c.personId} className="card">
+                  <p>
+                    <strong>{c.displayName ?? t("entryNoName")}</strong>
+                    {c.isOwner && <span className="meta"> ({t("editOwnerNote")})</span>}
+                    <br />
+                    <span className="meta">
+                      {[
+                        c.affiliation,
+                        roleName(t, lang, config.defaultLanguage, type, c.role),
+                        t(contribStatusKey(c.status)),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  </p>
+                  <PersonEntry
+                    submissionId={sub.id}
+                    version={sub.version}
+                    language={sub.language}
+                    config={config}
+                    person={c}
+                    who={who}
+                    people={people}
+                    viewerId={personId}
+                    canEdit={entriesOpen && personId !== null && c.personId === personId}
+                    locked={busy}
+                    run={exclusive}
+                    onSaved={onSaved}
+                    onStale={() => {
+                      // Loaded again by itself: what was typed stays in the form.
+                      setMessage(t("entryStale"));
+                      onChanged();
+                    }}
+                    announce={setMessage}
+                  />
+                </li>
+              );
+            })}
           </ul>
         </>
       )}

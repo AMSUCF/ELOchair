@@ -112,6 +112,11 @@ export type EmailChoices = {
 
 export type Role = ContributionRole;
 
+/**
+ * Someone on a proposal, as the proposal's own entry has them (spec 05, §1.4): the name as it
+ * should appear, an affiliation, a bio and a link. It is what the program will print; nothing
+ * here is from the person's profile.
+ */
 export type Contributor = {
   personId: string;
   role: Role;
@@ -120,7 +125,20 @@ export type Contributor = {
   isOwner: boolean;
   displayName: string | null;
   affiliation: string | null;
+  bio: string | null;
+  link: string | null;
+  /** Who last saved the entry (the owner, or the person themself), and when. */
+  savedBy: string | null;
+  savedAt: string | null;
   email: string | null;
+};
+
+/** What a save of a person's entry sends: all of it, every time. */
+export type EntryValues = {
+  name: string;
+  affiliation: string | null;
+  bio: string | null;
+  link: string | null;
 };
 
 /** The submitter or invitee view of a submission (see packages/policy projections). */
@@ -180,12 +198,16 @@ export type ReviewerSubmission = {
   abstract: string;
   /** Without the answers marked as identifying, in anonymized (double-blind) review. */
   fields: Record<string, string | string[] | boolean | number>;
-  /** Confirmed contributors; absent in anonymized review. */
+  /**
+   * Confirmed contributors, by the proposal's entries; absent in anonymized review. The bio
+   * and the link are there in open review alone.
+   */
   contributors?: {
     displayName: string;
     affiliation: string | null;
     role: Role;
-    bios?: Record<string, string>;
+    bio?: string | null;
+    link?: string | null;
   }[];
 };
 
@@ -193,8 +215,9 @@ export type Check = {
   issues: Issue[];
   selfIdentification: { path: string; kind: SelfIdKind }[];
   presenterCap: { count: number; max: number } | null;
+  /** The people on the proposal whose entry has no bio, where the conference asks for one. */
   missingBios: number[];
-  /** Confirmed contributors whose bio (in any language) is over the conference's word limit. */
+  /** The people on the proposal whose entry's bio is over the conference's word limit. */
   longBios?: number[];
 };
 

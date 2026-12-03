@@ -15,8 +15,10 @@ import {
   findType,
   isCallOpen,
   OneLine,
+  offersRole,
   SubmissionQuery,
   SubmissionStatus,
+  startingRole,
 } from "@elochair/schema";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
@@ -40,6 +42,7 @@ import {
 } from "../repo";
 import { everAssigned } from "../services/assignments";
 import { decisionColumns } from "../services/decisions";
+import { giveEntries } from "../services/entries";
 import { capReportFor, chairsOf, conferenceOverview } from "../services/reports";
 import { stillChair } from "../services/roles";
 import { configToken, reviewConfig } from "../services/settings";
@@ -277,8 +280,13 @@ export const conferenceRoutes = new Hono<AppEnv>()
       });
       if (!inTime) throw new Refusal(409, "call_closed");
       const issues = [];
-      if (!findType(live.config, input.typeKey)) {
-        issues.push({ path: "typeKey", code: "unknown_type" });
+      const type = findType(live.config, input.typeKey);
+      if (!type) issues.push({ path: "typeKey", code: "unknown_type" });
+      // The role is one the format offers (spec 05, §1.1); where none was chosen it is the
+      // format's first, read here from the configuration in force.
+      const ownRole = input.ownRole ?? startingRole(type);
+      if (type && !offersRole(type, ownRole)) {
+        issues.push({ path: "ownRole", code: "role_not_offered" });
       }
       if (!live.config.languages.includes(input.language)) {
         issues.push({ path: "language", code: "unknown_language" });
@@ -305,10 +313,13 @@ export const conferenceRoutes = new Hono<AppEnv>()
       await tx.insert(contributions).values({
         submissionId: row.id,
         personId: viewer.personId,
-        role: input.ownRole,
+        role: ownRole,
         position: 0,
         status: "confirmed",
       });
+      // What the proposal holds about its owner begins as the owner's own profile (spec 05,
+      // §1.4): the name, the affiliation and one bio. From here on it is the proposal's.
+      await giveEntries(tx, { submissionId: row.id });
       await audit(tx, viewer, {
         action: "submission.created",
         conferenceId: k.id,

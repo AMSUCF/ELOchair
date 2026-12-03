@@ -31,7 +31,7 @@ export const settingsPt: Record<keyof typeof settingsEn, string> = {
   settingsPoolOwnMode_single:
     "Em {format}, quem revê vê sempre os nomes e as instituições das pessoas autoras, seja qual for a escolha abaixo.",
   settingsPoolOwnMode_open:
-    "Em {format}, quem revê vê sempre os nomes, as instituições e as biografias das pessoas autoras, seja qual for a escolha abaixo.",
+    "Em {format}, quem revê vê sempre os nomes, as instituições, as biografias e as ligações das pessoas autoras, seja qual for a escolha abaixo.",
   settingsCriterion: "Critério: {name}",
   settingsLabel_title: "Título",
   settingsLabel_theme: "Tema",
@@ -53,6 +53,7 @@ export const settingsPt: Record<keyof typeof settingsEn, string> = {
   settingsLabel_dates_end: "Último dia do congresso",
   settingsLabel_placeholder: "Indicar na página do congresso que é provisória",
   settingsLabel_rules_presenterCap_max: "Máximo de papéis principais e de apresentação por pessoa",
+  settingsLabel_rules_bio_requested: "Pedir uma biografia de cada pessoa de uma proposta",
   settingsLabel_rules_bio_maxWords: "Máximo de palavras de uma biografia",
   settingsLabel_rules_reviewReminderDays:
     "Lembrete a quem revê: dias antes da entrega das revisões",
@@ -66,6 +67,10 @@ export const settingsPt: Record<keyof typeof settingsEn, string> = {
   settingsLabel_type_durationMinutes: "Minutos no programa",
   settingsLabel_type_team_min: "Mínimo de pessoas",
   settingsLabel_type_team_max: "Máximo de pessoas",
+  settingsLabel_type_role_label: "Nome para «{role}»",
+  settingsRoles: "Como este formato chama às pessoas de uma proposta",
+  settingsRolesHint:
+    "Os nomes entre os quais se escolhe e que se leem: no formulário inicial, na proposta, nos convites e nos respetivos emails. Cada papel mantém o seu lugar nas regras, seja qual for o nome. Para acrescentar ou remover um papel é preciso importar uma configuração.",
   settingsLabel_field_label: "Etiqueta",
   settingsLabel_field_help: "Texto de ajuda",
   settingsLabel_field_required: "Este campo é obrigatório",
@@ -106,7 +111,8 @@ export const settingsPt: Record<keyof typeof settingsEn, string> = {
   settingsBlind_double:
     "Anónima: quem revê não vê quem são as pessoas autoras, nem as respostas marcadas como identificativas (por exemplo, uma ligação para a obra)",
   settingsBlind_single: "Quem revê vê os nomes e as instituições das pessoas autoras",
-  settingsBlind_open: "Quem revê vê os nomes, as instituições e as biografias das pessoas autoras",
+  settingsBlind_open:
+    "Quem revê vê os nomes, as instituições, as biografias e as ligações das pessoas autoras",
   settingsBlindHint:
     "Uma revisão anónima continua anónima depois de uma proposta ter sido atribuída a alguém para a rever, mesmo que essa pessoa seja retirada depois: a partir daí, já não pode ser alterada para mostrar as pessoas autoras.",
   settingsGuidelinesHint:
@@ -296,6 +302,8 @@ export const settingsPt: Record<keyof typeof settingsEn, string> = {
   issue_settings_datetime: "Escreva uma data, uma hora e uma diferença como -05:00.",
   issue_settings_min_over_max: "Não pode ser maior do que o valor máximo ao lado.",
   issue_settings_min_not_below_max: "Tem de ser menor do que a pontuação mais alta ao lado.",
+  issue_settings_roles_lead_only:
+    "Este formato oferece um só papel, e para esse não se convida ninguém: nunca seria possível acrescentar uma segunda pessoa. Mantenha-o numa pessoa.",
   issue_settings_reviewers_assigned:
     "Já foram atribuídas pessoas para rever propostas que aqui são revistas de forma anónima. A elas e às pessoas autoras foi dito que a revisão é anónima, por isso não é possível mostrar agora quem são as pessoas autoras.",
   issue_settings_no_whole_number:

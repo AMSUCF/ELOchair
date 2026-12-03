@@ -1,3 +1,4 @@
+import { entryRevision } from "@elochair/schema";
 import { eq } from "drizzle-orm";
 import type { Hono } from "hono";
 import { createApp } from "./app";
@@ -111,4 +112,27 @@ export async function personId(t: TestApp, email: string): Promise<string> {
   const [p] = await t.db.select().from(people).where(eq(people.email, email));
   if (!p) throw new Error(`no person ${email}`);
   return p.id;
+}
+
+/**
+ * What a save of a person's entry names as its base (spec 05, §1.4): the entry as the page of
+ * whoever holds `cookie` shows it now. A page that has just loaded the proposal names this.
+ */
+export async function entryBase(
+  app: TestApp,
+  cookie: string,
+  submissionId: string,
+  person: string,
+): Promise<number> {
+  const res = await call(app.public, "GET", `/api/submissions/${submissionId}`, { cookie });
+  const shown = (
+    res.json.contributors as {
+      personId: string;
+      displayName: string | null;
+      affiliation: string | null;
+      bio: string | null;
+      link: string | null;
+    }[]
+  ).find((c) => c.personId === person);
+  return entryRevision(shown && { ...shown, name: shown.displayName });
 }

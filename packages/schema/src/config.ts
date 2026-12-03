@@ -9,6 +9,7 @@ import {
   messageProblems,
 } from "./messages";
 import { CONFERENCE_PHASES } from "./phases";
+import { CONTRIBUTION_ROLES } from "./roles";
 
 /** Machine key: lowercase letters, digits, underscores; starts with a letter; at most 64. */
 export const Key = z
@@ -23,8 +24,17 @@ export const BlindMode = z.enum(["double", "single", "open"]);
 export type BlindMode = z.infer<typeof BlindMode>;
 
 /** Roles a person can hold on a submission. The presenter-cap rule counts some of them. */
-export const ContributionRole = z.enum(["lead", "presenter", "coauthor", "panelist", "moderator"]);
+export const ContributionRole = z.enum(CONTRIBUTION_ROLES);
 export type ContributionRole = z.infer<typeof ContributionRole>;
+
+/**
+ * One of the roles a format offers the people on a proposal, and the format's own words for it
+ * (spec 05, §1.1): a paper's lead is its "Lead author", an exhibition's its "Lead artist". The
+ * key stays one of the five, so that whatever reads a role (the presenter cap, the exports)
+ * reads what it always read.
+ */
+export const FormatRole = z.object({ key: ContributionRole, label: LocalizedText });
+export type FormatRole = z.infer<typeof FormatRole>;
 
 export const Modality = z.enum(["online", "in_person", "hybrid"]);
 
@@ -206,6 +216,12 @@ export const SubmissionType = z.object({
   /** Length of the slot on the program. Absent for things that are not scheduled (exhibition). */
   durationMinutes: z.int().positive().optional(),
   team: z.object({ min: z.int().min(1), max: z.int().min(1) }),
+  /**
+   * The roles this format offers, in the order to offer them, each at most once. The first is
+   * what the person who starts a proposal is unless they choose another. Left out: all five,
+   * under the names of the app's catalogs (roles.ts), as before formats could say.
+   */
+  roles: z.array(FormatRole).min(1).optional(),
   countsTowardPresenterCap: z.boolean().default(true),
   fields: z.array(CustomField).default([]),
 });
@@ -216,6 +232,8 @@ export type ConfigIssueCode =
   | "default_language_required"
   | "min_over_max"
   | "min_not_below_max"
+  /** A format for more than one person that offers the lead's role and no other. */
+  | "roles_lead_only"
   | "no_whole_number"
   | "deadline_order"
   | "reviews_due_order"
@@ -555,6 +573,21 @@ function checkConfig(c: Shape, ctx: z.core.$RefinementCtx<Shape>): void {
       issue([...at, "team"], "team.min must not exceed team.max", {
         code: "min_over_max",
         leaf: "min",
+      });
+    }
+    // A format's own roles (spec 05, §1.1): each of the five at most once, each with its
+    // name in the conference's main language. Nobody is invited as the lead, so a format for
+    // more than one person that offers no other role could never take a second person.
+    unique(
+      [...at, "roles"],
+      (t.roles ?? []).map((r) => r.key),
+    );
+    for (const [j, r] of (t.roles ?? []).entries()) text([...at, "roles", j, "label"], r.label);
+    const onlyLead = (t.roles?.length ?? 0) > 0 && t.roles?.every((r) => r.key === "lead");
+    if (onlyLead && t.team.max > 1) {
+      issue([...at, "team"], "a format for more than one person needs a role beside the lead", {
+        code: "roles_lead_only",
+        leaf: "max",
       });
     }
     unique(

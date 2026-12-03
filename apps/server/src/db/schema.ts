@@ -4,6 +4,7 @@ import {
   bigserial,
   boolean,
   check,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -158,6 +159,53 @@ export const contributions = pgTable(
     check("contributions_status_check", sql`${t.status} in ('invited','confirmed','declined')`),
     index("contributions_invited_email_idx").on(t.invitedEmail, t.invitedAt),
     index("contributions_person_idx").on(t.personId),
+  ],
+);
+
+/**
+ * What a proposal holds about each of its people (spec 05, §1.4): the name as it should
+ * appear, an affiliation, one bio and one link. It is what every view of the proposal shows of
+ * a person, and what the program will print; `people` holds the account's own profile, which a
+ * proposal no longer shows.
+ *
+ * A row is there while its person is on the proposal, invited or confirmed, and for nobody
+ * else:
+ * - It is made with the person's place on the proposal (services/entries.ts): from the owner's
+ *   profile for the owner, from what the owner typed for someone invited.
+ * - It goes when they decline or leave, and with their row of `contributions` when the owner
+ *   removes them or the proposal is deleted (the foreign key, cascade). What the owner typed
+ *   when inviting stays on `contributions`, for the chairs, as it always has.
+ * - `saved_at` and `saved_by_person_id` say who last saved it. Both are null on a row nobody
+ *   has saved since it was made; the person's id becomes null if their record is ever deleted.
+ *
+ * A version of the app from before this table reads and writes none of it, and keeps working:
+ * it shows a confirmed person by their profile and an invited one as typed, as it always did.
+ * What it leaves behind is put right when this version starts again (moveOverEntries): a
+ * person it added has no row, and one who declined under it still has theirs.
+ */
+export const contributionEntries = pgTable(
+  "contribution_entries",
+  {
+    submissionId: uuid("submission_id").notNull(),
+    personId: uuid("person_id").notNull(),
+    name: text("name"),
+    affiliation: text("affiliation"),
+    bio: text("bio"),
+    /** One https address: a portfolio or a website. */
+    link: text("link"),
+    createdAt: created(),
+    savedAt: ts("saved_at"),
+    savedByPersonId: uuid("saved_by_person_id").references(() => people.id, {
+      onDelete: "set null",
+    }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.submissionId, t.personId] }),
+    foreignKey({
+      name: "contribution_entries_contribution_fk",
+      columns: [t.submissionId, t.personId],
+      foreignColumns: [contributions.submissionId, contributions.personId],
+    }).onDelete("cascade"),
   ],
 );
 
@@ -658,6 +706,31 @@ export const roleInvitationSends = pgTable(
     index("role_invitation_sends_recipient_idx").on(t.recipientPersonId, t.sentAt),
   ],
 );
+
+/**
+ * The lists of reviewers that were sent (spec 05, §1.7): one row for each time a chair
+ * confirmed a list, under the id the page made at that moment. One press of the send button
+ * is one sending: a request that arrives again under an id that is here is answered with what
+ * happened the first time, and sends nothing, whatever the invited people have done since.
+ * - `request_hash` is a hash of what was asked for (the committee and the rows). A request
+ *   under the same id that asks for something else is not the same list, and is refused.
+ * - `results` is what each row was answered, in the order of the list: outcome words only. No
+ *   address is here, and nothing a chair typed.
+ * Server-internal and never projected. Rows are kept, as invitations are.
+ */
+export const roleInvitationLists = pgTable("role_invitation_lists", {
+  /** Made by the page when the chair confirmed; never by the database. */
+  id: uuid("id").primaryKey(),
+  conferenceId: uuid("conference_id")
+    .notNull()
+    .references(() => conferences.id, { onDelete: "cascade" }),
+  inviterPersonId: uuid("inviter_person_id")
+    .notNull()
+    .references(() => people.id, { onDelete: "cascade" }),
+  requestHash: text("request_hash").notNull(),
+  results: jsonb("results").notNull(),
+  createdAt: ts("created_at").notNull(),
+});
 
 /**
  * A person's choices about the emails of the review phase at one conference (spec 03, §1.7):

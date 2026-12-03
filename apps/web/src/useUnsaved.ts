@@ -1,11 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  browserStore,
-  clearUnsaved,
-  forgetPerson,
-  openUnsaved,
-  type UnsavedValues,
-} from "./unsaved";
+import { useCallback, useEffect, useState } from "react";
+import { browserStore, forgetPerson, keepUnsaved, type UnsavedValues } from "./unsaved";
 
 /** How long typing pauses before the buffer is written. Leaving the page writes it at once. */
 const DELAY_MS = 400;
@@ -27,60 +21,43 @@ export function forgetUnsaved(personId: string) {
 
 /**
  * A form's unsaved changes, kept in this browser (see unsaved.ts). `found` is what an earlier
- * visit left, read once; the form puts it back and says so. `keep` records the changes as they
- * are now (none removes the buffer), with the saved values they were made on where the record
- * has no versions. `drop` ends it: the record can no longer be edited.
+ * visit left for whoever the form was for when it was first drawn, read once; the form puts it
+ * back and says so. `keep` records the changes as they are now (none removes the buffer), with
+ * the saved values they were made on where the record has no versions. `drop` ends it: the
+ * record can no longer be edited.
+ *
+ * `personId` is whose the form is: null while it is nobody's (nobody is signed in, or the
+ * person looking may not change what the form is about). It is followed while the form is on
+ * the page (keepUnsaved in unsaved.ts has the rule): from the moment the form is someone's,
+ * what they type is kept; from the moment it is not, nothing more is written for them.
  *
  * A sign-out of this person in this browser, in this tab or any other, ends it too: what is
  * waiting to be written is dropped, and nothing is written after it. Someone else signing out
  * of the same browser does not: this person's text goes on being kept.
  */
 export function useUnsaved(personId: string | null, scope: string) {
-  const [buffer] = useState(() => (personId ? openUnsaved(browserStore(), personId, scope) : null));
-  const pending = useRef<{
-    version: number | null;
-    values: UnsavedValues;
-    bases?: UnsavedValues;
-  } | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const signOutsAtStart = useRef(signOutsHereOf(personId));
+  // One keeper for as long as the form is on the page. It opens on whoever the form is for
+  // when it is first drawn, and what an earlier visit left for them is read then.
+  const [{ keeper, found }] = useState(() => {
+    const made = keepUnsaved({
+      store: browserStore,
+      delayMs: DELAY_MS,
+      signOutsOf: signOutsHereOf,
+    });
+    return { keeper: made, found: made.follow(personId, scope) };
+  });
 
-  const end = useCallback(() => {
-    buffer?.end();
-    pending.current = null;
-    clearTimeout(timer.current);
-  }, [buffer]);
-
-  const flush = useCallback(() => {
-    clearTimeout(timer.current);
-    const next = pending.current;
-    pending.current = null;
-    if (!next || !buffer) return;
-    if (signOutsAtStart.current !== signOutsHereOf(personId)) end();
-    // The person's token in the store is read again in here, immediately before the write and
-    // after it.
-    else if (!buffer.write(next.version, next.values, next.bases)) end();
-  }, [buffer, end, personId]);
-
-  const drop = useCallback(() => {
-    end();
-    if (personId) clearUnsaved(browserStore(), personId, scope);
-  }, [end, personId, scope]);
-
-  const keep = useCallback(
-    (values: UnsavedValues, version: number | null, bases?: UnsavedValues) => {
-      pending.current = { version, values, ...(bases ? { bases } : {}) };
-      clearTimeout(timer.current);
-      if (Object.keys(values).length === 0) flush();
-      else timer.current = setTimeout(flush, DELAY_MS);
-    },
-    [flush],
-  );
+  // Whose the form is, each time that may have changed. This runs before the form's own
+  // effects, which are declared after it: by the time the form keeps or drops anything, the
+  // keeper knows whose it is.
+  useEffect(() => {
+    keeper.follow(personId, scope);
+  }, [keeper, personId, scope]);
 
   // A phone may close a hidden tab without another word: write before that can happen.
   useEffect(() => {
     const hidden = () => {
-      if (document.visibilityState === "hidden") flush();
+      if (document.visibilityState === "hidden") keeper.flush();
     };
     // Another tab changed the store. If it replaced or removed this person's token (a sign-out),
     // or emptied the store, what waits here to be written is dropped at once, and not only at
@@ -88,18 +65,24 @@ export function useUnsaved(personId: string | null, scope: string) {
     // included, is not ours.
     const stored = (event: StorageEvent) => {
       if (event.storageArea !== null && event.storageArea !== browserStore()) return;
-      if (buffer?.changedElsewhere(event.key)) end();
+      keeper.changedElsewhere(event.key);
     };
     document.addEventListener("visibilitychange", hidden);
-    window.addEventListener("pagehide", flush);
+    window.addEventListener("pagehide", keeper.flush);
     window.addEventListener("storage", stored);
     return () => {
       document.removeEventListener("visibilitychange", hidden);
-      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("pagehide", keeper.flush);
       window.removeEventListener("storage", stored);
-      flush();
+      keeper.flush();
     };
-  }, [buffer, end, flush]);
+  }, [keeper]);
 
-  return { found: buffer?.found ?? null, keep, drop };
+  const keep = useCallback(
+    (values: UnsavedValues, version: number | null, bases?: UnsavedValues) =>
+      keeper.keep(values, version, bases),
+    [keeper],
+  );
+  const drop = useCallback(() => keeper.drop(), [keeper]);
+  return { found, keep, drop };
 }

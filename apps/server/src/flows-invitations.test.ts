@@ -733,7 +733,7 @@ describe("what mail carries", () => {
     expect(ptText).not.toMatch(/March/);
   });
 
-  it("the owner's notices name an invitee invited by address alone by that address (#1)", async () => {
+  it("the owner's notices name an invitee invited by address alone by that address, and by the name the proposal has for them once it has one (#1)", async () => {
     const owner = await person("addr-owner@example.org", "Olga Owner", ["es"]);
     let s = await fill(owner, await draft(owner), "Sin nombres");
     const [byLink, decliner, inApp] = [
@@ -783,7 +783,9 @@ describe("what mail carries", () => {
       `Convocatoria de prueba: ${byLink} confirmó su participación en tu propuesta`,
       `Convocatoria de prueba: ${decliner} rechazó participar en tu propuesta`,
       `Convocatoria de prueba: ${inApp} confirmó su participación en tu propuesta`,
-      `Convocatoria de prueba: ${inApp} dejó tu propuesta`,
+      // Confirmed, the proposal has a name for her: the owner typed none, so it is the one
+      // she confirmed under (spec 05, §1.4), which is what the proposal's page showed since.
+      "Convocatoria de prueba: Dora Real dejó tu propuesta",
     ]);
     for (const m of notices) {
       expect(m.text).toContain(`${ORIGIN}/es/s/${s.id}`);

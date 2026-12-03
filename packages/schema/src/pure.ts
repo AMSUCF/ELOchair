@@ -8,6 +8,7 @@ export { presenterCapReport } from "./cap";
 export { type DeadlineClock, type StatedDeadline, statedDeadline } from "./deadline";
 export { DECISION_OUTCOMES, type DecisionOutcome } from "./decisions";
 export { dressedAs } from "./dressing";
+export { bioOverLimit, type EntryLinkProblem, entryLinkProblem, entryRevision } from "./entry";
 export { hasStrayInvisible, removeStrayInvisible } from "./invisible";
 export { LIMITS, REVIEW_EMAILS, ROLE_INVITATIONS } from "./limits";
 export { effectiveBlindMode, findType } from "./lookup";
@@ -77,6 +78,15 @@ export {
   scaleChoices,
 } from "./reviewForm";
 export {
+  addedRole,
+  CONTRIBUTION_ROLES,
+  invitableRoles,
+  offersRole,
+  roleLabel,
+  rolesOffered,
+  startingRole,
+} from "./roles";
+export {
   type IdentityHint,
   normalizeWords,
   type SelfIdKind,
@@ -102,5 +112,10 @@ export {
   testAuthorKey,
 } from "./testPeople";
 export { localize, localizeWithLang } from "./text";
-export { type SubmissionIssue, sizeIssues, validateSubmission } from "./validate";
+export {
+  type SubmissionIssue,
+  sizeIssues,
+  teamSizeIssue,
+  validateSubmission,
+} from "./validate";
 export { countWords } from "./words";

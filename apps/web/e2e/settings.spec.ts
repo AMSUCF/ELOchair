@@ -251,7 +251,7 @@ const SHOWN = {
   double:
     "Anonymized: reviewers do not see who the authors are, or the answers marked as identifying (such as a link to the work)",
   single: "Reviewers see the authors' names and affiliations",
-  open: "Reviewers see the authors' names, affiliations and bios",
+  open: "Reviewers see the authors' names, affiliations, bios and links",
 };
 
 /**
