@@ -30,6 +30,12 @@ RUN --mount=type=secret,id=extra_ca,required=false \
 COPY --from=build /app/apps/server/dist apps/server/dist
 COPY --from=build /app/apps/server/drizzle apps/server/drizzle
 COPY --from=build /app/apps/web/dist apps/web/dist
+# Where the files people add to proposals are kept, once FILES_DIR names it (docker-compose.yml
+# does, and mounts a volume there). Made here and given to the user the app runs as, so that a
+# new volume mounted on it begins as theirs; readable by the backup service, which is another
+# user and mounts it read-only. The pictures are decoded by sharp, whose own build of libvips
+# comes with it from npm: no system package is needed for it.
+RUN mkdir -p /data/files && chown node:node /data/files && chmod 755 /data/files
 ENV WEB_DIST=/app/apps/web/dist \
     MIGRATIONS_DIR=/app/apps/server/drizzle \
     PUBLIC_HOST=0.0.0.0 \

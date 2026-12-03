@@ -1,4 +1,5 @@
-# ELOchair on one server: the app, Postgres, scheduled database backups, and Caddy (automatic HTTPS).
+# ELOchair on one server: the app, Postgres, scheduled backups of the database and of the files
+# people add to proposals, and Caddy (automatic HTTPS).
 #   cp deploy/.env.example deploy/.env   # then edit it
 #   docker compose -f deploy/docker-compose.yml up -d --build
 name: elochair
@@ -15,6 +16,12 @@ services:
       DATABASE_URL: postgres://elochair:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@db:5432/elochair
       MIGRATE_ON_START: "1"
       TRUST_PROXY: "1"
+      # Where the files people add to proposals are kept (spec 05, section 1.5): the volume
+      # below, and nowhere else. The variable and the volume belong together: the app does not
+      # start on a directory it cannot write to, and without the variable it takes no file.
+      FILES_DIR: /data/files
+    volumes:
+      - files-data:/data/files
     depends_on:
       db:
         condition: service_healthy
@@ -40,9 +47,10 @@ services:
       timeout: 5s
       retries: 20
 
-  # Scheduled dumps of the database into deploy/backups, with rolling retention: see "Backups"
-  # in deploy/README.md. Nothing depends on this service, so where the stack is started service
-  # by service it has to be named too:  up -d app backup
+  # Scheduled dumps of the database into deploy/backups, with rolling retention, and with each
+  # dump a copy of the files people added to proposals: see "Backups" in deploy/README.md.
+  # Nothing depends on this service, so where the stack is started service by service it has
+  # to be named too:  up -d app backup
   backup:
     image: postgres:16 # the db image, so pg_dump always matches the server
     restart: unless-stopped
@@ -60,20 +68,43 @@ services:
       BACKUP_KEEP_DAILY: ${BACKUP_KEEP_DAILY:-14}
       BACKUP_KEEP_WEEKLY: ${BACKUP_KEEP_WEEKLY:-8}
       BACKUP_KEEP_MONTHLY: ${BACKUP_KEEP_MONTHLY:-12}
+      # The app's files, to copy after each dump: read, and never written.
+      FILES_DIR: /files
     volumes:
       - ./backup.sh:/opt/elochair/backup.sh:ro
       - ./backup-retention.sh:/opt/elochair/backup-retention.sh:ro
+      - ./backup-files.sh:/opt/elochair/backup-files.sh:ro
       - ./backups:/backups
+      - files-data:/files:ro
     depends_on:
       db:
         condition: service_healthy
     healthcheck:
-      # Unhealthy when the newest dump is older than two intervals and five minutes.
+      # Unhealthy when the newest dump is older than two intervals and five minutes, or when
+      # the files it names have not been copied with it.
       test: ["CMD", "bash", "/opt/elochair/backup.sh", "healthy"]
       interval: 1m
       timeout: 15s
       retries: 3
       start_period: 5m
+
+  # Puts back the files a dump names, after the database was restored from it ("Restoring" in
+  # deploy/README.md). It is the one thing beside the app that writes to the files, so it is
+  # no part of the running stack: it runs only when it is asked for by name.
+  #   docker compose -f deploy/docker-compose.yml run --rm restore-files <dump>|latest
+  restore-files:
+    profiles: ["restore"]
+    image: postgres:16
+    entrypoint: ["bash", "/opt/elochair/backup.sh", "restore-files"]
+    environment:
+      BACKUP_DIR: /backups
+      FILES_DIR: /files
+    volumes:
+      - ./backup.sh:/opt/elochair/backup.sh:ro
+      - ./backup-retention.sh:/opt/elochair/backup-retention.sh:ro
+      - ./backup-files.sh:/opt/elochair/backup-files.sh:ro
+      - ./backups:/backups:ro
+      - files-data:/files
 
   caddy:
     image: caddy:2
@@ -92,5 +123,8 @@ services:
 
 volumes:
   db-data:
+  # The files people add to proposals. Beside the database, never inside it: it is not in a
+  # database dump, and is backed up with each one (the backup service above).
+  files-data:
   caddy-data:
   caddy-config:

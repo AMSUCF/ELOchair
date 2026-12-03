@@ -14,6 +14,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -25,6 +26,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 const RETENTION = fileURLToPath(new URL("../../../deploy/backup-retention.sh", import.meta.url));
 const BACKUP = fileURLToPath(new URL("../../../deploy/backup.sh", import.meta.url));
+const UNUSED = fileURLToPath(new URL("../../../deploy/backup-files.sh", import.meta.url));
 const README = fileURLToPath(new URL("../../../deploy/README.md", import.meta.url));
 const PATH = process.env.PATH ?? "";
 
@@ -726,6 +728,330 @@ describe.skipIf(!posix)("deploy/backup.sh: taking, pruning and watching dumps", 
   });
 });
 
+describe.skipIf(!posix)("deploy/backup.sh: the files people added to proposals", () => {
+  let dir: string;
+  let backups: string;
+  let files: string;
+  const NOW = seconds("2027-03-10T12:00:00Z");
+  const A = `${"a".repeat(32)}.png`;
+  const B = `${"b".repeat(32)}.jpg`;
+  const C = `${"c".repeat(32)}.webp`;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "elochair-backup-files-test-"));
+    backups = join(dir, "backups");
+    files = join(dir, "files");
+    mkdirSync(backups);
+    mkdirSync(files);
+    mkdirSync(join(dir, "bin"));
+    const stub = (tool: string, body: string) => {
+      writeFileSync(join(dir, "bin", tool), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(dir, "bin", tool), 0o755);
+    };
+    stub(
+      "pg_dump",
+      [
+        'for a in "$@"; do case "$a" in --file=*) out=$(printf "%s" "$a" | cut -d= -f2-) ;; esac; done',
+        'echo "a whole dump" > "$out"',
+      ].join("\n"),
+    );
+    stub("pg_restore", "exit 0");
+  });
+  afterEach(() => {
+    chmodSync(files, 0o755);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  function backup(args: string[], env: Record<string, string> = {}, at = NOW) {
+    const r = spawnSync("bash", [BACKUP, ...args], {
+      env: {
+        PATH: `${join(dir, "bin")}:${PATH}`,
+        BACKUP_DIR: backups,
+        FILES_DIR: files,
+        BACKUP_TEST_NOW: String(at),
+        ...keepEnv({ ...OFF, hourly: 1 }),
+        ...env,
+      },
+      encoding: "utf8",
+      timeout: 20_000,
+    });
+    if (r.error) throw r.error;
+    return { status: r.status, out: r.stdout, err: r.stderr };
+  }
+  const put = (name: string, content = name) => writeFileSync(join(files, name), content);
+  const copies = () =>
+    existsSync(join(backups, "files")) ? readdirSync(join(backups, "files")).sort() : [];
+  const listOf = (t: number) => join(backups, at(t).replace(/\.dump$/, ".files"));
+  const named = (t: number) => readFileSync(listOf(t), "utf8").split("\n").filter(Boolean).sort();
+
+  it("copies every file the app holds right after the dump, and writes the list of them beside it", () => {
+    put(A, "picture a");
+    put(B, "picture b");
+    const r = backup(["now"]);
+    expect(r).toMatchObject({ status: 0 });
+    expect(copies()).toEqual([A, B]);
+    expect(named(NOW)).toEqual([A, B]);
+    expect(readFileSync(join(backups, "files", A), "utf8")).toBe("picture a");
+    // Private to the owner, as the dumps are; and nothing half-written is left.
+    expect(statSync(join(backups, "files")).mode & 0o777).toBe(0o700);
+    expect(statSync(join(backups, "files", A)).mode & 0o777).toBe(0o600);
+    expect(readdirSync(backups).filter((n) => n.endsWith(".partial"))).toEqual([]);
+    expect(r.out).toContain("copied the files of");
+    expect(r.out).toContain("2 in all, 2 new");
+    // The dump is listed with how many files it names, and is healthy with them.
+    expect(backup(["list"]).out.trim()).toMatch(/\.dump {2}\d+ bytes {2}2 files$/);
+    expect(backup(["healthy"])).toMatchObject({
+      status: 0,
+      out: expect.stringContaining("with its 2 files"),
+    });
+  });
+
+  it("copies only files named as the app names them: never another name, an unfinished file, a link or a directory", () => {
+    const secret = join(dir, "secret.txt");
+    writeFileSync(secret, "outside");
+    put(A);
+    for (const other of [
+      "notes.txt",
+      `tmp-${"d".repeat(32)}`,
+      `${"E".repeat(32)}.png`,
+      `${"f".repeat(31)}.png`,
+      `${"f".repeat(32)}.svg`,
+      `${"f".repeat(32)}.png.partial`,
+      ".hidden.png",
+    ]) {
+      put(other);
+    }
+    symlinkSync(secret, join(files, `${"9".repeat(32)}.png`));
+    mkdirSync(join(files, `${"8".repeat(32)}.jpg`));
+    expect(backup(["now"]).status).toBe(0);
+    expect(copies()).toEqual([A]);
+    expect(named(NOW)).toEqual([A]);
+  });
+
+  it("copies a file once, and lists it with every dump while it is there", () => {
+    put(A, "as it was written");
+    expect(backup(["now"]).status).toBe(0);
+    // A name is given once and a file is never written again: the copy stays the copy.
+    const copy = join(backups, "files", A);
+    const first = statSync(copy).mtimeMs;
+    put(B);
+    const r = backup(["now"], {}, NOW + 3600);
+    expect(r.out).toContain("2 in all, 1 new");
+    expect(statSync(copy).mtimeMs).toBe(first);
+    expect(named(NOW + 3600)).toEqual([A, B]);
+  });
+
+  it("keeps a copy for as long as a dump names it, and removes it with the last one that does", () => {
+    put(A);
+    put(B);
+    const keep = keepEnv({ ...OFF, hourly: 2 });
+    expect(backup(["now"], keep).status).toBe(0);
+    // The app takes A off its disk. Two dumps stay: the older still names it.
+    rmSync(join(files, A));
+    expect(backup(["now"], keep, NOW + 3600).status).toBe(0);
+    expect(named(NOW + 3600)).toEqual([B]);
+    expect(copies()).toEqual([A, B]);
+    // The next dump pushes the first one out: its list goes with it, and A's copy with that.
+    const r = backup(["now"], keep, NOW + 7200);
+    expect(r.status).toBe(0);
+    expect(existsSync(listOf(NOW))).toBe(false);
+    expect(existsSync(join(backups, at(NOW)))).toBe(false);
+    expect(copies()).toEqual([B]);
+    expect(r.out).toContain(`pruned files/${A}`);
+    // Whatever else is among the copies is somebody else's, and stays.
+    writeFileSync(join(backups, "files", "notes.txt"), "kept");
+    expect(backup(["now"], keep, NOW + 10_800).status).toBe(0);
+    expect(copies()).toEqual([B, "notes.txt"].sort());
+  });
+
+  it("a prune run by hand takes a dump's list with it, a list whose dump is gone, and says so in a dry run", () => {
+    put(A);
+    expect(backup(["now"]).status).toBe(0);
+    expect(backup(["now"], keepEnv({ ...OFF, hourly: 5 }), NOW + 3600).status).toBe(0);
+    // A list left without its dump (the dump was deleted by hand).
+    writeFileSync(listOf(NOW - 86_400), `${C}\n`);
+    const dry = backup(["prune", "--dry-run"], {}, NOW + 3600);
+    expect(dry.out).toContain(`would delete ${join(backups, at(NOW))}`);
+    expect(dry.out).toContain(`would delete ${listOf(NOW - 86_400)}`);
+    expect(existsSync(listOf(NOW))).toBe(true);
+    expect(backup(["prune"], {}, NOW + 3600).status).toBe(0);
+    expect(readdirSync(backups).sort()).toEqual(
+      [at(NOW + 3600), at(NOW + 3600).replace(/\.dump$/, ".files"), "files"].sort(),
+    );
+  });
+
+  it("where the files cannot be copied the dump stands, the failure shows, and the next round copies them", () => {
+    put(A);
+    chmodSync(files, 0o000);
+    const r = backup(["now"]);
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain("FAILED");
+    expect(r.out).toContain("were not copied");
+    // The database is backed up all the same.
+    expect(existsSync(join(backups, at(NOW)))).toBe(true);
+    expect(existsSync(listOf(NOW))).toBe(false);
+    // Not unhealthy at once: a copy may be on its way. A quarter of an hour on, it is.
+    expect(backup(["healthy"], {}, NOW + 60)).toMatchObject({
+      status: 0,
+      out: expect.stringContaining("its files are being copied"),
+    });
+    expect(backup(["healthy"], {}, NOW + 1200)).toMatchObject({
+      status: 1,
+      out: expect.stringContaining("have not been copied"),
+    });
+    // The directory can be read again: the next round, with no dump due, copies the files.
+    chmodSync(files, 0o755);
+    const again = backup(["tick"], {}, NOW + 1200);
+    expect(again.status).toBe(0);
+    expect(readdirSync(backups).filter((n) => n.endsWith(".dump"))).toEqual([at(NOW)]);
+    expect(named(NOW)).toEqual([A]);
+    expect(backup(["healthy"], {}, NOW + 1200).status).toBe(0);
+  });
+
+  it("gives the newest dump its files after the upgrade that brought them in, and leaves an old dump without", () => {
+    put(A);
+    // Dumps as an earlier version of the script left them: no list beside them.
+    writeFileSync(join(backups, at(NOW - 1800)), "x");
+    expect(backup(["healthy"]).status).toBe(1);
+    expect(backup(["tick"]).status).toBe(0);
+    expect(named(NOW - 1800)).toEqual([A]);
+    expect(backup(["healthy"]).status).toBe(0);
+    // A dump from a day ago gets no list: its files may be gone from the app's disk by now.
+    rmSync(listOf(NOW - 1800));
+    rmSync(join(backups, at(NOW - 1800)));
+    writeFileSync(join(backups, at(NOW - 86_400)), "x");
+    expect(backup(["tick"], { BACKUP_INTERVAL_MINUTES: "100000" }).status).toBe(0);
+    expect(existsSync(listOf(NOW - 86_400))).toBe(false);
+  });
+
+  it("is unhealthy when a copy the newest dump names is missing", () => {
+    put(A);
+    put(B);
+    expect(backup(["now"]).status).toBe(0);
+    rmSync(join(backups, "files", B));
+    expect(backup(["healthy"])).toMatchObject({
+      status: 1,
+      out: expect.stringContaining(`the copy of ${B}`),
+    });
+  });
+
+  it("without FILES_DIR nothing about files is done or asked for", () => {
+    put(A);
+    expect(backup(["now"], { FILES_DIR: "" }).status).toBe(0);
+    expect(readdirSync(backups)).toEqual([at(NOW)]);
+    expect(backup(["healthy"], { FILES_DIR: "" })).toMatchObject({
+      status: 0,
+      out: expect.not.stringContaining("files"),
+    });
+  });
+
+  it("puts back the files a dump names that the app's directory lacks, and nothing else", () => {
+    put(A, "picture a");
+    put(B, "picture b");
+    expect(backup(["now"]).status).toBe(0);
+    // The volume is lost in part: B is gone, A is there, and C was added since the dump.
+    rmSync(join(files, B));
+    put(C, "added since");
+    const r = backup(["restore-files", "latest"]);
+    expect(r).toMatchObject({ status: 0 });
+    expect(r.out).toContain("put back 1 files");
+    expect(r.out).toContain("1 were there already");
+    expect(readFileSync(join(files, B), "utf8")).toBe("picture b");
+    expect(statSync(join(files, B)).mode & 0o777).toBe(0o644);
+    expect(readFileSync(join(files, C), "utf8")).toBe("added since");
+    expect(readdirSync(files).sort()).toEqual([A, B, C]);
+    // By the dump's name too; and a second time there is nothing to do.
+    expect(backup(["restore-files", at(NOW)]).out).toContain("put back 0 files");
+  });
+
+  it("puts nothing back from a list that names what is no file of the app's, and fails where a copy is missing", () => {
+    put(A);
+    expect(backup(["now"]).status).toBe(0);
+    const outside = join(dir, "outside.txt");
+    writeFileSync(outside, "outside");
+    // A list that was tampered with: a path, a name that is not one, and a copy that is a link.
+    writeFileSync(listOf(NOW), `../outside.txt\n../../etc/passwd\nnotes.txt\n${A}\n${B}\n${C}\n`);
+    symlinkSync(outside, join(backups, "files", C));
+    rmSync(join(files, A));
+    const r = backup(["restore-files", "latest"]);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("put back 1 files");
+    expect(r.out).toContain(`the copy of ${B} is missing`);
+    expect(r.out).toContain(`the copy of ${C} is missing`);
+    expect(readdirSync(files).sort()).toEqual([A]);
+    expect(readFileSync(outside, "utf8")).toBe("outside");
+    expect(readdirSync(dir).sort()).toEqual(["backups", "bin", "files", "outside.txt"]);
+  });
+
+  it("says plainly when it has nowhere to put files, or the dump has no list", () => {
+    put(A);
+    expect(backup(["now"]).status).toBe(0);
+    const nowhere = backup(["restore-files", "latest"], { FILES_DIR: "" });
+    expect(nowhere.status).toBe(1);
+    expect(nowhere.out).toContain("run --rm restore-files latest");
+    rmSync(listOf(NOW));
+    const unlisted = backup(["restore-files", "latest"]);
+    expect(unlisted.status).toBe(1);
+    expect(unlisted.out).toContain("no list of files was kept");
+    expect(backup(["restore-files"]).status).toBe(64);
+  });
+});
+
+describe.skipIf(!posix)("deploy/backup-files.sh: which copies are no longer needed", () => {
+  let dir: string;
+  const A = `${"a".repeat(32)}.png`;
+  const B = `${"b".repeat(32)}.jpg`;
+  const C = `${"c".repeat(32)}.webp`;
+  const list = (stamp: string, names: string[]) =>
+    writeFileSync(join(dir, `elochair-${stamp}.files`), names.map((n) => `${n}\n`).join(""));
+  const unused = (...args: string[]) => {
+    const r = spawnSync("sh", [UNUSED, ...args], { env: { PATH }, encoding: "utf8" });
+    return { status: r.status, out: r.stdout.split("\n").filter(Boolean).sort() };
+  };
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "elochair-backup-unused-test-"));
+    mkdirSync(join(dir, "files"));
+    for (const n of [
+      A,
+      B,
+      C,
+      "notes.txt",
+      `${"d".repeat(32)}.png.partial`,
+      `${"D".repeat(32)}.png`,
+    ]) {
+      writeFileSync(join(dir, "files", n), n);
+    }
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("names the copies that no list names, and never a file that is not the app's", () => {
+    list("20270310T110000Z", [A]);
+    list("20270310T120000Z", [A, B]);
+    expect(unused("unused", dir)).toEqual({ status: 0, out: [C] });
+    list("20270310T130000Z", [C]);
+    expect(unused("unused", dir)).toEqual({ status: 0, out: [] });
+  });
+
+  it("names nothing while there is no list at all, or no directory of copies", () => {
+    expect(unused("unused", dir)).toEqual({ status: 0, out: [] });
+    rmSync(join(dir, "files"), { recursive: true });
+    list("20270310T120000Z", [A]);
+    expect(unused("unused", dir)).toEqual({ status: 0, out: [] });
+  });
+
+  it("an empty list is a list: a dump of a server that held no file keeps none", () => {
+    list("20270310T120000Z", []);
+    expect(unused("unused", dir)).toEqual({ status: 0, out: [A, B, C] });
+  });
+
+  it("prints nothing and fails when it is not told what to do", () => {
+    for (const args of [[], ["unused"], ["delete", dir], ["unused", dir, "more"]]) {
+      expect(unused(...args)).toEqual({ status: 64, out: [] });
+    }
+  });
+});
+
 describe.skipIf(!posix)('deploy/README.md: the commands under "Off the server"', () => {
   let dir: string;
   let server: string;
@@ -743,8 +1069,9 @@ describe.skipIf(!posix)('deploy/README.md: the commands under "Off the server"',
     mkdirSync(server);
     mkdirSync(copy);
     for (const n of [...dumps, ...others]) writeFileSync(join(server, n), n);
-    // The one thing the operator puts in the copy's directory by hand.
+    // The two things the operator puts in the copy's directory by hand.
     copyFileSync(RETENTION, join(copy, "backup-retention.sh"));
+    copyFileSync(UNUSED, join(copy, "backup-files.sh"));
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -759,7 +1086,8 @@ describe.skipIf(!posix)('deploy/README.md: the commands under "Off the server"',
   const inCopy = (command: string, env: Record<string, string> = {}) =>
     spawnSync("sh", ["-c", command], { cwd: copy, env: { PATH, ...env }, encoding: "utf8" });
   const held = () => readdirSync(copy).sort();
-  const withScript = (names: string[]) => [...names, "backup-retention.sh"].sort();
+  const withScript = (names: string[]) =>
+    [...names, "backup-files.sh", "backup-retention.sh"].sort();
 
   it("keeps a copy of the dumps to the policy's rolling set, by their names alone", () => {
     const prune = documented("ls | sh ./backup-retention.sh prune");
@@ -794,6 +1122,60 @@ describe.skipIf(!posix)('deploy/README.md: the commands under "Off the server"',
       expect(inCopy(prune).status).toBe(0);
       expect(held()).toEqual(withScript([...stay, pinned]));
       expect(readdirSync(server).sort()).toEqual([...dumps, ...others].sort());
+    },
+  );
+
+  it.skipIf(!hasRsync)(
+    "copies the files with the dumps that name them, and keeps each copy as long as a dump that names it",
+    () => {
+      const pull = documented("rsync -a ").replace(
+        "<user>@<server>:/srv/elochair/deploy/backups/",
+        `"${server}/"`,
+      );
+      const prune = documented("ls | sh ./backup-retention.sh prune");
+      const sweep = documented("sh ./backup-files.sh unused");
+      const stay = expectedToStay(dumps, DEFAULTS);
+      const gone = dumps.filter((d) => !stay.includes(d));
+      const listOf = (dump: string) => dump.replace(/\.dump$/, ".files");
+      const [old, kept, both] = ["1", "2", "3"].map((d) => `${d.repeat(32)}.png`) as [
+        string,
+        string,
+        string,
+      ];
+      // On the server: a file only a dump the policy drops names, one a dump it keeps names,
+      // and one both name; a copy still being written, and a file that is nobody's.
+      mkdirSync(join(server, "files"));
+      for (const n of [old, kept, both, `${"4".repeat(32)}.png.partial`, "notes.txt"]) {
+        writeFileSync(join(server, "files", n), n);
+      }
+      for (const d of dumps) writeFileSync(join(server, listOf(d)), "");
+      writeFileSync(join(server, listOf(gone[0] ?? "")), `${old}\n${both}\n`);
+      writeFileSync(join(server, listOf(stay[0] ?? "")), `${kept}\n${both}\n`);
+
+      expect(inCopy(pull).status).toBe(0);
+      // Every list came with its dump, and the three files; never the unfinished copy or
+      // what is not a file of the app's.
+      expect(readdirSync(join(copy, "files")).sort()).toEqual([old, kept, both].sort());
+      expect(held().filter((n) => n.endsWith(".files"))).toHaveLength(dumps.length);
+      // Before any list is dropped, nothing is unused.
+      expect(inCopy(sweep).status).toBe(0);
+      expect(readdirSync(join(copy, "files"))).toHaveLength(3);
+
+      expect(inCopy(prune).status).toBe(0);
+      expect(inCopy(sweep).status).toBe(0);
+      // A list goes with its dump, and the copy only that dump named goes with the list.
+      expect(
+        held()
+          .filter((n) => n.endsWith(".files"))
+          .sort(),
+      ).toEqual(stay.map(listOf).sort());
+      expect(readdirSync(join(copy, "files")).sort()).toEqual([kept, both].sort());
+      // Nothing was deleted on the server.
+      expect(readdirSync(join(server, "files"))).toHaveLength(5);
+      // With no list at all in the copy, the third line removes nothing.
+      for (const n of held().filter((x) => x.endsWith(".files"))) rmSync(join(copy, n));
+      expect(inCopy(sweep).status).toBe(0);
+      expect(readdirSync(join(copy, "files")).sort()).toEqual([kept, both].sort());
     },
   );
 });

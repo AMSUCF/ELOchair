@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # End-to-end check of the backup service against a real Postgres, in a throwaway Compose project:
-# a scheduled dump, a manual dump, the retention policy, a restore, and a failure that shows.
+# a scheduled dump, a manual dump, the retention policy, a restore, and a failure that shows;
+# and, with a volume standing in for the app's, the copy of the files people add to proposals,
+# how long a copy is kept, and putting files back.
 #
 #   deploy/test/backup-e2e.sh      needs Docker; takes about four minutes
 #
@@ -18,7 +20,8 @@ fail() {
   exit 1
 }
 
-cp "$root/deploy/docker-compose.yml" "$root/deploy/backup.sh" "$root/deploy/backup-retention.sh" "$work/"
+cp "$root/deploy/docker-compose.yml" "$root/deploy/backup.sh" "$root/deploy/backup-retention.sh" \
+  "$root/deploy/backup-files.sh" "$work/"
 mkdir "$work/backups"
 cat >"$work/.env" <<'ENV'
 POSTGRES_PASSWORD=e2e-only-password
@@ -53,6 +56,11 @@ YAML
 compose() { docker compose -p "$project" -f "$work/docker-compose.yml" -f "$work/fast.yml" "$@"; }
 sql() { compose exec -T db psql -U elochair -v ON_ERROR_STOP=1 -At -d "${2:-elochair}" -c "$1"; }
 dumps() { find "$work/backups" -maxdepth 1 -type f -name 'elochair-*.dump' | sort; }
+# The volume the app keeps proposals' files in, written as the app would (the one service that
+# has it writable is restore-files; the app itself is not started here).
+in_files() { compose run --rm -T --entrypoint bash restore-files -c "$1"; }
+copies() { find "$work/backups/files" -maxdepth 1 -type f 2>/dev/null | sed 's|.*/||' | sort | tr '\n' ' '; }
+listed_somewhere() { cat "$work"/backups/elochair-*.files 2>/dev/null | grep -qx "$1"; }
 health() { docker inspect -f '{{.State.Health.Status}}' "$(compose ps -q backup)"; }
 wait_for_health() {
   local want=$1 seconds=$2 i
@@ -124,6 +132,70 @@ first=$(dumps)
 [ -n "$(find "$work/backups" -maxdepth 0 -perm 700)" ] || fail "the backup directory is not private: $(ls -lnd "$work/backups")"
 [ -z "$(find "$work/backups" -name '*.partial')" ] || fail "a .partial file was left behind"
 echo "ok   ${first##*/}, mode 600, owned by uid $(id -u)"
+
+step "The files people added to proposals are copied right after a dump, with a list of them"
+[ -f "${first%.dump}.files" ] || fail "the first dump has no list of its files"
+[ ! -s "${first%.dump}.files" ] || fail "the list of an empty volume is not empty"
+compose run --rm -T backup healthy | grep -q "with its 0 files" || fail "the health check does not say the dump has its files"
+a=00000000000000000000000000000a11.png
+b=00000000000000000000000000000b22.jpg
+# Two files as the app names them, belonging to the app's user; and what is not one: another
+# name, a file still being written, a link named like a file, a directory named like one.
+in_files "chown 1000:1000 /files && cd /files && printf 'picture a' > $a && printf 'picture b' > $b &&
+  printf 'not ours' > notes.txt && printf 'half' > tmp-00000000000000000000000000000c33 &&
+  ln -s /etc/passwd 00000000000000000000000000000d44.png && mkdir 00000000000000000000000000000e55.webp &&
+  chown -h 1000:1000 ./* && chmod 644 $a $b"
+sleep 1
+compose run --rm -T backup now >/dev/null
+newest=$(dumps | tail -n 1)
+[ "$(copies)" = "$a $b " ] || fail "expected copies of the two files and nothing else, found: $(copies)"
+[ "$(sort "${newest%.dump}.files" | tr '\n' ' ')" = "$a $b " ] || fail "the list does not name the two files: $(cat "${newest%.dump}.files")"
+[ "$(cat "$work/backups/files/$a")" = "picture a" ] || fail "the copy is not the file"
+[ -n "$(find "$work/backups/files/$a" -perm 600 -user "$(id -u)")" ] || fail "the copy is not private to the directory's owner"
+[ -n "$(find "$work/backups/files" -maxdepth 0 -perm 700)" ] || fail "the directory of copies is not private"
+compose run --rm -T backup healthy | grep -q "with its 2 files" || fail "the health check does not count the files"
+compose run --rm -T backup list | head -n 1 | grep -q "  2 files$" || fail "the list of dumps does not say how many files the newest names"
+if compose exec -T backup sh -c 'touch /files/written-by-the-backup' 2>/dev/null; then
+  fail "the backup service can write to the app's files"
+fi
+echo "ok   two files copied and listed; other names, a link and an unfinished file are left out"
+
+step "A copy is kept for as long as a dump names it, and no longer"
+in_files "rm /files/$a"
+sleep 1
+compose run --rm -T backup now >/dev/null
+[ -e "$work/backups/files/$b" ] || fail "the copy of a file that is still there was removed"
+if listed_somewhere "$a"; then
+  # This test ran across the top of an hour: the dump from before the removal is still kept.
+  [ -e "$work/backups/files/$a" ] || fail "a copy was removed while a dump still names it"
+else
+  [ ! -e "$work/backups/files/$a" ] || fail "a copy that no dump names any more was kept"
+fi
+for list in "$work"/backups/elochair-*.files; do
+  [ -e "${list%.files}.dump" ] || fail "a list outlived its dump: $list"
+done
+compose run --rm -T backup healthy >/dev/null || fail "unhealthy after a file was removed"
+echo "ok   the removed file's copy goes with the last dump that names it"
+
+step "Putting files back: what the volume lacks, from the copies, and nothing else"
+in_files "rm /files/$b && printf 'added since' > /files/00000000000000000000000000000f66.png"
+compose run --rm -T restore-files latest | tee "$work/restore-files.log"
+grep -q "put back 1 files" "$work/restore-files.log" || fail "restore-files did not say it put one file back"
+[ "$(in_files "cat /files/$b")" = "picture b" ] || fail "the file was not put back"
+[ "$(in_files "stat -c '%u:%g %a' /files/$b")" = "1000:1000 644" ] || fail "the file put back is not the app's: $(in_files "stat -c '%u:%g %a' /files/$b")"
+[ "$(in_files "cat /files/00000000000000000000000000000f66.png")" = "added since" ] || fail "a file that was there was touched"
+[ -z "$(in_files "ls /files | grep '^tmp-0000000000000000000000000000.b22' || true")" ] || fail "an unfinished file was left behind"
+# A second time there is nothing to do; and a copy that is missing is said, and fails.
+compose run --rm -T restore-files latest | grep -q "put back 0 files" || fail "a second run put files back again"
+in_files "rm /files/$b"
+mv "$work/backups/files/$b" "$work/backups/files/$b.away"
+if compose run --rm -T restore-files latest >"$work/restore-files.log" 2>&1; then
+  fail "restore-files succeeded although a copy is missing"
+fi
+grep -q "the copy of $b is missing" "$work/restore-files.log" || fail "the missing copy was not named"
+mv "$work/backups/files/$b.away" "$work/backups/files/$b"
+compose run --rm -T backup healthy >/dev/null || fail "unhealthy with every copy in place"
+echo "ok   one file put back as the app's own; a missing copy is named"
 
 step "Loading the real schema and some rows"
 for migration in "$root"/apps/server/drizzle/*.sql; do

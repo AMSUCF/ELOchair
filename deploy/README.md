@@ -1,6 +1,6 @@
 # Running ELOchair on ELO's server
 
-ELOchair runs as four containers: the app, Postgres 16, a backup service that dumps the database every hour, and Caddy, which obtains HTTPS certificates automatically. Everything in this runbook is done from a checkout of this repository on the server.
+ELOchair runs as four containers: the app, Postgres 16, a backup service that dumps the database every hour and copies the files people added to proposals, and Caddy, which obtains HTTPS certificates automatically. Everything in this runbook is done from a checkout of this repository on the server.
 
 ## What the server needs
 
@@ -8,7 +8,8 @@ ELOchair runs as four containers: the app, Postgres 16, a backup service that du
 - **Memory:** 2 GB is enough for now. Allow 4 GB once the on-server model worker for reviewer matching arrives.
 - **Domain:** a DNS name pointing at the server, for example `chair.eliterature.org`, with ports 80 and 443 open.
 - **Mail:** an SMTP account allowed to send as the `MAIL_FROM` address. SPF and DKIM for `eliterature.org` must cover it, otherwise sign-in emails land in spam.
-- **Backups:** disk space for 82 database dumps, and somewhere off the server to copy them to.
+- **Disk:** room for the files people add to proposals, where a conference's form asks for any (see "Files"), and the same again for the copy the backups keep of them.
+- **Backups:** disk space for 82 database dumps and one copy of every file, and somewhere off the server to copy them to.
 
 ## Install
 
@@ -53,6 +54,48 @@ After the first import, chairs can adjust the conference's details, deadlines, l
 
 People sign in with a link sent to their email; there are no passwords.
 
+## Files
+
+A conference's form can ask for pictures (a field of kind `files` in its configuration: spec 05, §1.5). No conference has such a field until its configuration is imported with one.
+
+**Where they are.** On the server's disk, in the Docker volume `files-data` (`elochair_files-data` in `docker volume ls`), which the app has at `/data/files` and names with `FILES_DIR`. Never in the database: the database holds a row for each file, and the file's name on the disk, which is of the app's own making. The backup service has the same volume read-only.
+
+- **`FILES_DIR` and the volume belong together**, and `docker-compose.yml` sets both. Where `FILES_DIR` names a directory the app cannot write to, the app does not start, and its log says why. Where `FILES_DIR` is not set at all, the app runs, says so once in its log, and refuses every upload in plain words; `import-config` then refuses a configuration that asks for files.
+- **Use the volume, not a directory of the host.** The files are readable by any user inside the containers that mount them (the backup service is another user than the app), and a volume is reached only through Docker. If you mount a directory of the host instead, keep the directory above it closed to other users.
+- **Nothing serves that directory.** A file is sent by the app alone, to whoever may see the proposal's answer it belongs to. Do not point a web server at the volume.
+
+**What the app holds an upload to.** The numbers are the app's own (`FILES` in `packages/schema/src/files.ts`), and a configuration sets a field's two within them:
+
+| | |
+| --- | --- |
+| One file | 10 MB at most; a field may set less (`maxMegabytes`) |
+| One field | 10 files at most; a field may set fewer (`maxFiles`) |
+| One proposal | 20 files and 50 MB on the disk, over all its fields |
+| One picture | 40 million pixels at most; stored no larger than 2560 pixels on a side |
+| One person, and one proposal | 40 uploads and 200 MB read in 15 minutes |
+| The whole server | 10 uploads held at once, 2 pictures worked on at once |
+| The disk | no file is taken while fewer than 500 MB are free |
+
+**The proxy in front has to let a file through.** A request's body may be 10 MB for the one address that takes a file, `POST /api/submissions/<id>/fields/<field>/files`. The Caddy of this stack is set so (`deploy/Caddyfile`). Where nginx sits in front instead, its own limit is 1 MB unless it says otherwise, and a picture over that is refused by nginx before the app sees it. In the `server` block that proxies to ELOchair:
+
+```nginx
+client_max_body_size 10m;
+```
+
+That is the app's ceiling and no more. The app still takes 64 KB at every other address, whatever nginx lets through. Change the number only together with `FILES.maxMegabytes`.
+
+**Watch the disk.** Pictures are the one thing here that grows with use. A full disk stops the database too, so the app stops taking files 500 MB before that, and its log says so (`files: fewer than 500 MB are free`). Look now and then, and before a deadline:
+
+```bash
+docker compose -f deploy/docker-compose.yml exec app df -h /data/files     # room left where the files are
+docker system df -v | grep files-data                                      # what the files take
+du -sh deploy/backups/files                                                # what the copy of them takes
+```
+
+A proposal can hold 50 MB at the very most, and a picture as it is stored is usually a few hundred kilobytes. The backups keep one copy of each file, so allow twice what the volume holds.
+
+**When a file goes.** Taking a picture off a form, deleting a draft and `reset-test-data` remove the row at once. The file leaves the disk a day later, by a sweep the app runs when it starts and every hour, so that a backup of the database made just before never names a file that the copy made right after it lacks. Do not delete files from the volume by hand.
+
 ## Agent tokens for chairs
 
 Chairs can run the conference through agents. Every agent request is recorded in the audit log.
@@ -83,7 +126,7 @@ elochair revoke-token <token-id>
 
 ## Backups
 
-The `backup` service dumps the database into `deploy/backups/` every hour and deletes old dumps by a fixed rule. It is part of the stack, so there is nothing to schedule.
+The `backup` service dumps the database into `deploy/backups/` every hour, copies the files people added to proposals right after each dump, and deletes old dumps, and the copies no dump needs any more, by a fixed rule. It is part of the stack, so there is nothing to schedule.
 
 - With the whole stack, `docker compose -f deploy/docker-compose.yml up -d` starts it with everything else.
 - Where another web server sits in front and the services are started by name (Caddy is left out), name it too, every time. Nothing else depends on the backup service, so it does not start on its own, and a bare `up -d` must never be run there because it would start Caddy:
@@ -103,7 +146,7 @@ docker compose -f deploy/docker-compose.yml logs --tail 20 backup
 docker compose -f deploy/docker-compose.yml run --rm backup list    # the dumps, newest first
 ```
 
-The service reports `unhealthy` when the newest dump is more than two hours and five minutes old, or when a retention setting is not a whole number. A dump that fails is logged, leaves no file behind, deletes nothing older, and is tried again five minutes later; the service keeps running. Nothing sends an alert: someone has to look, or the server's monitoring has to watch the container's health.
+The service reports `unhealthy` when the newest dump is more than two hours and five minutes old, when the files that dump names have not been copied with it (a quarter of an hour after it at the latest), when a copy it names is missing, or when a retention setting is not a whole number. A dump that fails is logged, leaves no file behind, deletes nothing older, and is tried again five minutes later; the service keeps running. Nothing sends an alert: someone has to look, or the server's monitoring has to watch the container's health.
 
 ### What is kept
 
@@ -117,6 +160,14 @@ After each dump, `deploy/backup-retention.sh` decides what stays. It keeps the n
 - the latest 12 months
 
 that have a dump, all in UTC, and it always keeps the newest dump of all. Hours, days, weeks and months without a dump are not counted, so nothing ages out while backups are stalled.
+
+**With each dump, the files it may name.** Right after a dump is written, every file in the app's volume that the backup does not have yet is copied to `deploy/backups/files/`, under its own name, and the names that are in the volume at that moment are written beside the dump, as `elochair-<the same date and time>.files`. The app keeps a file on its disk for a day after the row that named it went, so everything a dump names is still there to be copied.
+
+- A file is copied once: the app never writes a file a second time.
+- The list goes when its dump goes, and a copy goes when no list names it any more (`deploy/backup-files.sh` says which). So a file is kept exactly as long as a dump that needs it, and a picture someone removed is gone from the backups when the last dump from before that day is.
+- A dump has its files once its list is there. Where the copy fails, the dump stands, the failure is logged, and it is tried again on the next round; the health check says so meanwhile.
+- `backup list` shows each dump with how many files it names.
+- A dump taken before the service copied files (before the upgrade that brought this in) has no list. The newest one is given its list on the first round after the upgrade.
 
 **The directory never holds more than 82 dumps** (48 + 14 + 8 + 12), however often dumps are taken, and usually fewer, because one dump can be the newest of its hour, its day, its week and its month at once. Only while a new dump is being written is there one more.
 
@@ -148,23 +199,27 @@ There are two ways to copy them, and either one is enough:
 - **To a bucket, automatically.** [backup-offsite.md](backup-offsite.md) sets up a second service on the server that uploads every finished dump to S3-compatible object storage, and a pruner on another machine that keeps the bucket to the same rolling set. The uploader reports `unhealthy` when the newest dump is not in the bucket.
 - **To another machine, which pulls them.** No bucket and no extra service: the other machine fetches the dumps over SSH, so that the server holds no key to the place its backups go. Nothing reports when this stops.
 
-For the second way, on the other machine, make a private directory and put a copy of `deploy/backup-retention.sh` in it:
+**The bucket takes the database dumps only.** The uploader of [backup-offsite.md](backup-offsite.md) does not copy the files people added to proposals, or the lists of them. Where a conference's form asks for files, copy them off the server the second way, which takes both.
+
+For the second way, on the other machine, make a private directory and put a copy of `deploy/backup-retention.sh` and of `deploy/backup-files.sh` in it:
 
 ```bash
 mkdir -p ~/elochair-backups && chmod 700 ~/elochair-backups
-cp deploy/backup-retention.sh ~/elochair-backups/      # from a checkout of this repository
+cp deploy/backup-retention.sh deploy/backup-files.sh ~/elochair-backups/      # from a checkout of this repository
 ```
 
 Then run these every hour, from cron or a scheduled task. `<user>` is whoever owns `deploy/backups/` on the server: the dumps are readable by nobody else.
 
 ```bash
 cd ~/elochair-backups
-rsync -a --include='*.dump' --exclude='*' <user>@<server>:/srv/elochair/deploy/backups/ .
-ls | sh ./backup-retention.sh prune | while IFS= read -r name; do rm -f -- "$name"; done
+rsync -a --include='*.dump' --include='*.files' --include='files/' --include='files/*.jpg' --include='files/*.png' --include='files/*.webp' --exclude='*' <user>@<server>:/srv/elochair/deploy/backups/ .
+ls | sh ./backup-retention.sh prune | while IFS= read -r name; do rm -f -- "$name" "${name%.dump}.files"; done
+sh ./backup-files.sh unused . | while IFS= read -r name; do rm -f -- "files/$name"; done
 ```
 
-- The `rsync` line copies every finished dump the copy does not have yet, and never a `.partial`. It deletes nothing, in the copy or on the server.
-- The last line keeps the copy to the same rolling set as the server, 82 dumps at most. The policy reads the file names and prints the ones to delete. Set the same four `BACKUP_KEEP_*` values for it if you changed them on the server.
+- The `rsync` line copies every finished dump the copy does not have yet, with the list of the files it names and the files themselves, and never a `.partial`. It deletes nothing, in the copy or on the server. A copy is whole once the line has ended without an error: dumps and lists come over before the files do.
+- The second line keeps the copy to the same rolling set as the server, 82 dumps at most, and removes the list of a dump with the dump. The policy reads the file names and prints the ones to delete. Set the same four `BACKUP_KEEP_*` values for it if you changed them on the server.
+- The third line removes the copies of files that no list names any more, as the server does. With no list at all in the copy it removes nothing.
 - A dump you copied to a name of your own on the server is copied too, and is never deleted.
 - If a setting is not a whole number the policy prints nothing, so nothing is deleted.
 - While the server cannot be reached the copy stays as it is. Nothing ages out of it, because the policy counts dumps, not days.
@@ -178,7 +233,7 @@ command="rrsync -ro /srv/elochair/deploy/backups",restrict ssh-ed25519 AAAA... e
 
 The key then sees that directory as `/`, so the source in the `rsync` line becomes `<user>@<server>:/`.
 
-The dumps hold the database and nothing else. `deploy/.env` is not in them; keep a copy of it somewhere safe and separate.
+The dumps hold the database, and `deploy/backups/files/` the files people added to proposals; nothing else is in either. `deploy/.env` is not in them; keep a copy of it somewhere safe and separate.
 
 ### Restoring
 
@@ -186,8 +241,13 @@ The dumps hold the database and nothing else. `deploy/.env` is not in them; keep
 docker compose -f deploy/docker-compose.yml stop app
 docker compose -f deploy/docker-compose.yml run --rm backup list
 docker compose -f deploy/docker-compose.yml run --rm backup restore elochair-YYYYMMDDTHHMMSSZ.dump   # or: restore latest
+docker compose -f deploy/docker-compose.yml run --rm restore-files elochair-YYYYMMDDTHHMMSSZ.dump    # the same dump: its files
 docker compose -f deploy/docker-compose.yml start app
 ```
+
+The database and the files are restored together, by the two lines in the middle, from the same dump.
+
+`restore-files` puts back every file that dump names and the volume lacks, from `deploy/backups/files/`. It replaces and removes nothing: a file added after the dump has no row once the database is restored, and the app clears it away by itself a day later. It says how many files it put back, how many were there already, and fails if a copy is missing. It is a service of its own because it is the one thing beside the app that writes to the files: the backup service cannot. A dump from before files were backed up has no list, and `restore-files` says so and does nothing. On a new server, bring `deploy/backups/` over whole (the dumps, the `.files` lists and `files/`) before these lines.
 
 `restore` loads the dump into a new database and, only if all of it loads, gives that database the name `elochair`. A dump that does not load leaves the live database as it was. The result holds exactly what the dump holds: a table added by a later migration is gone as well, so the version of the app that wrote the dump starts on it cleanly.
 
@@ -223,6 +283,33 @@ On the upgrade that first brings in the backup service there is nothing to run t
 
 If an upgrade goes wrong, check out the version that was running before, restore the dump taken in the first line (see "Restoring"), and start that version. Do not take another backup before you restore: a second dump in the same hour would replace the good one.
 
+### The upgrade that brings in files
+
+One upgrade adds the volume for the files people add to proposals (spec 05, §1.5), a table for them, and their backup. Nothing changes for anyone until a conference's configuration asks for files. On a server where services are started by name, in this order:
+
+1. **A backup first**, with the scripts that are running: `run --rm backup now`.
+2. **Pull**, then start the two services by name: `up -d --build app backup`. This makes the volume `elochair_files-data`, gives it to the app at `/data/files` and to the backup service read-only, and runs the migration. Both containers are made again, so no `restart backup` is needed this once.
+3. **Check the app**: `logs --tail 30 app` must not say `FILES_DIR is not set`, and `exec app sh -c 'ls -ld /data/files'` shows a directory that belongs to `node`.
+4. **Check the backups**: `run --rm backup healthy` ends with `with its 0 files` once the first round has run (within a minute: the dump of step 1 is given its list then). `ls deploy/backups/` shows a `.files` beside the newest dump, and a `files` directory.
+5. **The proxy**: where nginx is in front, add `client_max_body_size 10m;` to the `server` block that proxies to ELOchair, test the configuration (`nginx -t`) and reload it. Until then a picture over 1 MB is refused by nginx.
+6. **Off the server**: where another machine pulls the dumps, give it `backup-files.sh` and the three lines of "Off the server" in place of its two. Its first run brings the lists and the files over.
+
+Only then is a conference given a form that asks for files (`import-config`), and from then on there is no way back past this version for that server: see the next section.
+
+### Going back to a version from before files
+
+A version from before this one knows nothing of the files, and what it does depends on one thing: **whether any conference's stored configuration has a field of kind `files`.**
+
+- **While none has**, an older version runs as it always did. It reads and writes nothing of the table `submission_files`; a draft it deletes takes its rows with it; the volume stays where it is, unmounted and untouched (the older `docker-compose.yml` does not name it), and this version finds it again. The older backup script copies no files and leaves the lists and the copies alone.
+- **Once one has, an older version cannot read that configuration at all** (a field's kind is one of a fixed list), and it reads every conference's configuration to list the conferences: the front page and every page that lists conferences fail for everyone, not only that conference's.
+
+So: **give a conference its first files field only when nobody means to roll back past this version.** If it has to be done all the same, there are two ways, and both lose the pictures from the site:
+
+- restore the dump taken before the configuration with the files field was imported, and start the older version on it (everything since that dump is lost with it); or
+- with this version still running, import the conference's configuration again without its files fields, and only then start the older version. The import is refused while a submitted proposal holds a picture under such a field: those proposals' owners remove them first, or the proposals are withdrawn.
+
+`reset-test-data` before a roll-back past spec 04 is as it was; it takes the test proposals' pictures with them.
+
 ## What has been verified
 
 These were checked on 2026-11-08 in a development sandbox, not yet on ELO's server:
@@ -246,7 +333,16 @@ The backup service was checked on 2026-11-17, in a development sandbox and in CI
 - The retention policy gives the same answer in the `postgres:16` image (dash and mawk), in the `rclone/rclone` image (busybox) and on the machine that runs the test.
 - With the backup directory read-only, the service turns `unhealthy` once the newest dump is too old, keeps running, logs the failure, and takes a dump by itself when the directory is writable again.
 
-`npm run check` covers the retention policy and the failure paths of `backup.sh` (`apps/server/src/backup-scripts.test.ts`), among them a dump or a name the disk does not take, with a stand-in for `sync` that fails: nothing older is deleted then. It also checks that a prune run by hand waits for a dump or a restore in progress, and it runs the two commands under "Off the server" as they are written there, between two directories.
+The copy of the files was checked on 2026-12-02, in a development sandbox and in CI, by the same `deploy/test/backup-e2e.sh`, with a volume standing in for the app's:
+- A dump is followed by a copy of every file in the volume and a list of their names; a file that is not named as the app names one, a link and a file still being written are not copied.
+- A file removed from the volume stays in the copy while a dump that names it is kept, and goes when the last such dump does.
+- `restore-files` puts back what the volume lacks, as the user the volume belongs to, and leaves what is there.
+- The backup service cannot write to the volume: it is mounted read-only there.
+- `deploy/Caddyfile`, in front of a stand-in for the app, lets a body of exactly 10 MB through to the address that takes a file and refuses one byte more, with a stated length and without; it refuses over 1 MB at every other address and for every other method. This was tried by hand, not in CI.
+
+Not checked for files: the nginx line on a real server, a volume of real size (how long the first copy takes is unknown), and the pull over SSH with the three lines.
+
+`npm run check` covers the retention policy and the failure paths of `backup.sh` (`apps/server/src/backup-scripts.test.ts`), among them a dump or a name the disk does not take, with a stand-in for `sync` that fails: nothing older is deleted then. It also checks that a prune run by hand waits for a dump or a restore in progress, and it runs the three commands under "Off the server" as they are written there, between two directories, with files and their lists among the dumps. The copy of the files, how long a copy is kept, the health check and `restore-files` are covered there too, with stand-ins for the Postgres tools.
 
 The commands under "Off the server" were run by hand on 2026-11-18 between two directories on one machine: the copy took 60 dumps and one under a name of its own, left the `.partial` behind, and was cut to the 49 the policy keeps of them. With `rrsync -ro` standing where SSH would run it, the copy still worked and a write to the server's directory was refused.
 

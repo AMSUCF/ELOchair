@@ -1837,3 +1837,237 @@ describe("the conference's settings and submitted pictures", () => {
     expect(await run({})).toBe(0);
   });
 });
+
+/*
+ * The in-memory database runs one statement at a time, so nothing above can show what happens
+ * when an upload meets another change to its proposal, and it is not the Postgres the app runs
+ * on. On Postgres (TEST_DATABASE_URL, as for settings-locks.test.ts and people.test.ts) they do
+ * run at once, and the migration is run by the server it is written for. Run this before a
+ * release that touches the files:
+ *   docker run --rm -d -e POSTGRES_PASSWORD=files -p 127.0.0.1:55481:5432 postgres:16
+ *   TEST_DATABASE_URL=postgres://postgres:files@127.0.0.1:55481/postgres \
+ *     npx vitest run apps/server/src/proposal-files.test.ts
+ */
+describe.skipIf(!process.env.TEST_DATABASE_URL)(
+  "on Postgres, an upload and another change to its proposal at the same moment",
+  () => {
+    let pg: TestApp;
+    let pgDir: string;
+    const run = Date.now();
+    const slug = `files-pg-${run}`;
+    const who = {} as Record<"owner", { cookie: string; id: string }>;
+    const ROUNDS = 6;
+
+    const pgUpload = async (
+      s: { id: string; version: number },
+      field: string,
+      bytes: Uint8Array,
+    ) => {
+      const res = await pg.public.request(
+        `http://local/api/submissions/${s.id}/fields/${field}/files?version=${s.version}`,
+        {
+          method: "POST",
+          headers: {
+            origin: ORIGIN,
+            cookie: who.owner.cookie,
+            "content-type": "application/octet-stream",
+            "x-file-description": encodeURIComponent("A made-up picture"),
+          },
+          body: bytes as never,
+        },
+      );
+      return {
+        status: res.status,
+        json: (await res.json().catch(() => null)) as Sub & { error?: string },
+      };
+    };
+    const pgCall = (method: string, path: string, body: unknown) =>
+      call(pg.public, method, path, { cookie: who.owner.cookie, body });
+    const pgRows = (id: string) =>
+      pg.db.select().from(submissionFiles).where(eq(submissionFiles.submissionId, id));
+    /** A draft with its text, and its diagram where asked: ready to be sent in. */
+    async function proposal(withDiagram: boolean): Promise<Sub> {
+      const made = await pgCall("POST", `/api/conferences/${slug}/submissions`, {
+        typeKey: "blind_work",
+        language: "en",
+        participationMode: "in_person",
+      });
+      expect(made.status, JSON.stringify(made.json)).toBe(201);
+      const text = await pgCall("PATCH", `/api/submissions/${made.json.id}`, {
+        version: made.json.version,
+        title: "A work with pictures",
+        abstract: "A work, described.",
+      });
+      if (!withDiagram) return text.json;
+      const added = await pgUpload(text.json, "diagram", await png());
+      expect(added.status, JSON.stringify(added.json)).toBe(201);
+      return added.json;
+    }
+    /** Every file in the directory is one a row names: no upload left one behind. */
+    async function nothingLeftOver() {
+      const names = new Set((await pg.db.select().from(submissionFiles)).map((r) => r.storageName));
+      const onDisk = readdirSync(pgDir);
+      expect(onDisk.filter((name) => !names.has(name))).toEqual([]);
+    }
+
+    beforeAll(async () => {
+      pg = await makeTestApp({}, { databaseUrl: process.env.TEST_DATABASE_URL });
+      pgDir = mkdtempSync(join(tmpdir(), "elochair-files-pg-"));
+      pg.deps.files = openFileStore(pgDir, { minFreeMegabytes: 0 }).store;
+      pg.deps.limits.writesPerPerson = new RateLimiter(100_000, 60_000);
+      pg.deps.limits.linkPerIp = new RateLimiter(100_000, 60_000);
+      pg.deps.limits.uploadsPerPerson = new RateLimiter(100_000, 60_000);
+      pg.deps.limits.uploadsPerProposal = new RateLimiter(100_000, 60_000);
+      pg.deps.uploads = new UploadDesk(2, 100, 100);
+      pg.setNow(NOW);
+      await saveConference(pg.db, theCall(slug), "cfp_open");
+      const address = `pf-pg-${run}@example.org`;
+      who.owner = { cookie: await signIn(pg, address), id: await personId(pg, address) };
+      const saved = await call(pg.public, "PUT", "/api/me/profile", {
+        cookie: who.owner.cookie,
+        body: {
+          displayName: "Person owner",
+          affiliation: null,
+          country: null,
+          languages: ["en"],
+          pronouns: null,
+          orcid: null,
+          bios: {},
+        },
+      });
+      expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+    }, 120_000);
+    afterAll(() => pg?.close());
+
+    it("the table is as the migration wrote it: a name that is no name of the app's is refused by the database itself", async () => {
+      const s = await proposal(false);
+      const row = {
+        submissionId: s.id,
+        fieldKey: "images",
+        kind: "png",
+        bytes: 1,
+        width: 1,
+        height: 1,
+        description: "x",
+      };
+      for (const storageName of [
+        "../../etc/passwd",
+        "a.png",
+        `${"a".repeat(32)}.svg`,
+        `${"A".repeat(32)}.png`,
+      ]) {
+        await expect(
+          pg.db.insert(submissionFiles).values({ ...row, storageName }),
+        ).rejects.toThrow();
+      }
+      await expect(
+        pg.db
+          .insert(submissionFiles)
+          .values({ ...row, kind: "svg", storageName: `${"a".repeat(32)}.png` }),
+      ).rejects.toThrow();
+      expect(await pgRows(s.id)).toEqual([]);
+    });
+
+    it("two uploads sent from the same page at once: one is taken, the other is told the proposal changed, and its file is not kept", async () => {
+      for (let round = 0; round < ROUNDS; round++) {
+        const s = await proposal(false);
+        const [a, b] = await Promise.all([
+          pgUpload(s, "diagram", await png("#111111")),
+          pgUpload(s, "diagram", await png("#222222")),
+        ]);
+        expect([a.status, b.status].sort(), `round ${round}`).toEqual([201, 409]);
+        expect((a.status === 409 ? a : b).json).toEqual({ error: "stale", version: s.version + 1 });
+        // The field takes one picture, and holds one.
+        expect(await pgRows(s.id)).toHaveLength(1);
+        await nothingLeftOver();
+      }
+    });
+
+    it("an upload while the proposal is withdrawn, or its draft deleted: whichever comes first, no picture is left that no proposal holds", async () => {
+      for (let round = 0; round < ROUNDS; round++) {
+        // Submitted, and withdrawn at the moment a picture is added.
+        const made = await proposal(true);
+        const sent = await pgCall("POST", `/api/submissions/${made.id}/submit`, {
+          version: made.version,
+          acceptedAgreements: AGREEMENTS,
+        });
+        expect(sent.status, JSON.stringify(sent.json)).toBe(200);
+        const s = sent.json.submission as Sub;
+        const [added, withdrawn] = await Promise.all([
+          pgUpload(s, "images", await png()),
+          pgCall("POST", `/api/submissions/${s.id}/withdraw`, { version: s.version }),
+        ]);
+        // One of the two changes stands. Where the picture came first, the withdrawal was made
+        // on a version that is gone; where the withdrawal did, the proposal is nobody's to
+        // change any more, and the upload is told so (or that its version is gone).
+        if (added.status === 201) expect(withdrawn.status, `round ${round}`).toBe(409);
+        else {
+          expect([403, 409], `round ${round}`).toContain(added.status);
+          expect(withdrawn.status, `round ${round}`).toBe(200);
+        }
+        const rows = await pgRows(s.id);
+        expect(rows).toHaveLength(added.status === 201 ? 2 : 1);
+        await nothingLeftOver();
+
+        // A draft, deleted at the moment a picture is added.
+        const draftOf = await proposal(false);
+        const [late, deleted] = await Promise.all([
+          pgUpload(draftOf, "images", await png()),
+          pgCall("DELETE", `/api/submissions/${draftOf.id}`, { version: draftOf.version }),
+        ]);
+        if (deleted.status === 204) {
+          // The draft went first: the upload finds no proposal, and its file is not kept.
+          expect([404, 409]).toContain(late.status);
+          expect(await pgRows(draftOf.id)).toEqual([]);
+        } else {
+          expect([late.status, deleted.status]).toEqual([201, 409]);
+          expect(await pgRows(draftOf.id)).toHaveLength(1);
+        }
+        await nothingLeftOver();
+      }
+    });
+
+    it("a required picture is removed while the proposal is sent in: never a submitted proposal without it", async () => {
+      for (let round = 0; round < ROUNDS; round++) {
+        const s = await proposal(true);
+        const [diagram] = s.files as [FileView];
+        const [removed, sent] = await Promise.all([
+          pgCall("DELETE", `/api/submissions/${s.id}/files/${diagram.id}`, { version: s.version }),
+          pgCall("POST", `/api/submissions/${s.id}/submit`, {
+            version: s.version,
+            acceptedAgreements: AGREEMENTS,
+          }),
+        ]);
+        expect([removed.status, sent.status].sort(), `round ${round}`).toEqual([200, 409]);
+        const [row] = await pg.db.select().from(submissions).where(eq(submissions.id, s.id));
+        const pictures = await pgRows(s.id);
+        if (row?.status === "submitted") expect(pictures).toHaveLength(1);
+        else expect(pictures).toEqual([]);
+      }
+    });
+
+    it("the sweep runs beside uploads and twice at once: no file a row names is ever removed", async () => {
+      const s = await proposal(false);
+      const store = pg.deps.files as FileStore;
+      // Within the day a file is kept whether or not a row names it yet: an upload whose row
+      // is on its way is safe from a sweep that runs at that moment.
+      const soon = new Date(NOW.getTime() + 23 * 60 * 60 * 1000);
+      let current = s;
+      for (let n = 0; n < 3; n++) {
+        const [added] = await Promise.all([
+          pgUpload(current, "images", await png()),
+          store.sweep(pg.db, soon),
+          store.sweep(pg.db, soon),
+        ]);
+        expect(added.status, JSON.stringify(added.json)).toBe(201);
+        current = added.json;
+      }
+      // And a year on, with their rows written, every picture is still there to be read.
+      const far = new Date(NOW.getTime() + 400 * DAY);
+      await Promise.all([store.sweep(pg.db, far), store.sweep(pg.db, far)]);
+      const rows = await pgRows(s.id);
+      expect(rows).toHaveLength(3);
+      for (const row of rows) expect(existsSync(join(pgDir, row.storageName))).toBe(true);
+    });
+  },
+);

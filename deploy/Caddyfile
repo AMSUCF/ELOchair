@@ -3,5 +3,27 @@
 # Security headers (CSP, HSTS, referrer policy) come from the app itself.
 {$ELOCHAIR_DOMAIN} {
 	encode zstd gzip
+
+	# How large a request's body may be. One address takes a file: a picture added to a
+	# proposal, which may be as large as the largest file the app takes (10 MB, FILES.maxMegabytes
+	# in packages/schema/src/files.ts: change the two together). Everything else is JSON, of
+	# which the app itself takes 64 KB, or 256 KB for a conference's configuration.
+	@upload {
+		method POST
+		path_regexp ^/api/submissions/[^/]+/fields/[^/]+/files$
+	}
+	@other {
+		not {
+			method POST
+			path_regexp ^/api/submissions/[^/]+/fields/[^/]+/files$
+		}
+	}
+	request_body @upload {
+		max_size 10MiB
+	}
+	request_body @other {
+		max_size 1MiB
+	}
+
 	reverse_proxy app:8080
 }
