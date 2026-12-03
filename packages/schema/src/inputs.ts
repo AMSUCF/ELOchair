@@ -81,8 +81,12 @@ export const CreateSubmissionInput = z
     typeKey: Key,
     /** Language of the abstract: one of the conference's languages. */
     language: LanguageCode,
-    /** The owner's own program role; the owner need not be the lead. */
-    ownRole: ContributionRole.default("lead"),
+    /**
+     * The owner's own program role; the owner need not be the lead. Left out: the first role
+     * the format offers (startingRole), which the server fills in, since only it knows the
+     * format's roles as they are when the proposal is made.
+     */
+    ownRole: ContributionRole.optional(),
     participationMode: ParticipationMode.optional(),
   })
   .strict();
@@ -126,6 +130,13 @@ export const InviteInput = z
   })
   .strict();
 export type InviteInput = z.infer<typeof InviteInput>;
+
+/**
+ * The address check of "Add a person" (spec 05, §1.3): one whole address, and nothing else.
+ * The answer says whether an account uses it, and never anything of the person.
+ */
+export const AddressCheckInput = z.object({ email: z.email().max(254) }).strict();
+export type AddressCheckInput = z.infer<typeof AddressCheckInput>;
 
 export const ContributorChangeInput = z
   .object({

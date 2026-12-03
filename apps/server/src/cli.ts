@@ -8,9 +8,12 @@ import {
   ConferencePhase,
   ConferenceRole,
   conferences,
+  findType,
   isTestAddress,
+  localize,
 } from "@elochair/schema";
 import { eq } from "drizzle-orm";
+import { ZodError } from "zod";
 import { audit } from "./audit";
 import { type Db, openDatabase } from "./db/client";
 import { apiTokens, conferences as conferenceTable, people } from "./db/schema";
@@ -22,11 +25,14 @@ import {
   findOrCreatePerson,
   getConference,
   grantRole,
+  loadSubmissionRecords,
+  lockConference,
   movePhase,
   type PhaseMoveResult,
   revokeApiToken,
   saveConference,
 } from "./repo";
+import { submittedWorkGains } from "./services/settings";
 import { resetTestData } from "./services/testPeople";
 
 const HELP = `ELOchair command line. Usage: npm run cli -- <command> [options]
@@ -40,7 +46,9 @@ const HELP = `ELOchair command line. Usage: npm run cli -- <command> [options]
                                             create or replace a conference from a JSON config;
                                             an existing conference's phase moves forward only
                                             unless forced with a reason; --slug and --window
-                                            (ISO times) make a dry-run copy
+                                            (ISO times) make a dry-run copy; refused, whatever
+                                            the flags, if a submitted proposal would get a
+                                            problem it does not have now
   set-phase <slug> <phase> [--force --reason TEXT]
                                             move a conference to a phase (forward only unless
                                             forced with a reason)
@@ -99,6 +107,47 @@ function phaseRefusal(slug: string, to: string, result: Exclude<PhaseMoveResult,
   if (result.code === "not_found") return `no conference "${slug}"`;
   if (result.code === "stale") return `${slug} changed phase meanwhile; run the command again`;
   return `${slug} is in ${result.from}: moving it to ${to} is not a forward move and needs --force and --reason`;
+}
+
+/**
+ * Submitted work stays valid (spec 02, §1.9): why a configuration is not imported, where it
+ * would leave proposals that were sent in with a problem they do not have now. One line for each
+ * format, with how many proposals and which problems, by their codes; no proposal is named.
+ */
+function submittedWorkRefusal(
+  slug: string,
+  stored: ConferenceConfig,
+  blocked: ReturnType<typeof submittedWorkGains>["blocked"],
+): string {
+  const byFormat = new Map<string, { n: number; codes: Map<string, number> }>();
+  for (const { record, codes } of blocked) {
+    const key = record.submission.typeKey;
+    const format = byFormat.get(key) ?? { n: 0, codes: new Map<string, number>() };
+    format.n += 1;
+    for (const code of codes) format.codes.set(code, (format.codes.get(code) ?? 0) + 1);
+    byFormat.set(key, format);
+  }
+  const proposals = (n: number) => `${n} submitted ${n === 1 ? "proposal" : "proposals"}`;
+  const lines = [...byFormat].map(([key, format]) => {
+    const type = findType(stored, key);
+    const name = type ? ` (${localize(type.name, stored.defaultLanguage)})` : "";
+    const codes = [...format.codes]
+      .sort(([a], [b]) => a.localeCompare(b, "en"))
+      .map(([code, n]) => `${code}: ${n}`)
+      .join(", ");
+    return `  format ${key}${name}: ${proposals(format.n)} (${codes})`;
+  });
+  const lead = blocked.some((b) => b.codes.includes("no_lead"))
+    ? [
+        "  no_lead: the format would have a lead's role (its list of roles has one, or it has no list), and these proposals have no lead.",
+      ]
+    : [];
+  return [
+    `${slug} was not imported: ${proposals(blocked.length)} would get a problem ${blocked.length === 1 ? "it does" : "they do"} not have now, and submitted work stays valid. Nothing was changed.`,
+    ...lines,
+    ...lead,
+    "No flag overrides this: change the configuration so that submitted work stays valid.",
+  ].join("\n");
 }
 
 function parseCli(argv: string[]) {
@@ -274,9 +323,31 @@ async function runCommand(
         }
         const config = ConferenceConfig.parse(json);
         const phase = values.phase === undefined ? undefined : phaseArg(values.phase);
+        /** The stored configuration could not be read, so nothing was compared with it. */
+        let unread = false;
         const saved = await db.transaction(async (txRaw) => {
           const tx = txRaw as unknown as Db;
           const existing = await storedPhase(tx, config.slug);
+          // Submitted work stays valid, as for a settings save (spec 02, §1.9): checked under
+          // the conference's row, which every write to a proposal shares, before anything is
+          // moved or written. --force and --reason are about the phase, and do not change this.
+          if (existing) {
+            let stored: Awaited<ReturnType<typeof lockConference>> = null;
+            try {
+              stored = await lockConference(tx, existing.id);
+            } catch (err) {
+              // A configuration stored under an older schema, which no longer reads, can still
+              // be replaced: there is nothing to compare the new one with.
+              if (!(err instanceof ZodError)) throw err;
+              unread = true;
+            }
+            if (stored) {
+              const work = submittedWorkGains(await loadSubmissionRecords(tx, stored), config);
+              if (work.blocked.length > 0) {
+                fail(submittedWorkRefusal(config.slug, stored.config, work.blocked));
+              }
+            }
+          }
           // A new conference starts in the phase given. An existing one moves like set-phase:
           // forward only unless forced with a reason, checked and audited before the import.
           let moved: { from: string; to: string } | null = null;
@@ -308,6 +379,11 @@ async function runCommand(
           return row;
         });
         out.log(`saved ${saved.slug} (phase ${saved.phase})`);
+        if (unread) {
+          out.log(
+            "the stored configuration could not be read: submitted proposals were not checked against the new one",
+          );
+        }
         break;
       }
       case "set-phase": {

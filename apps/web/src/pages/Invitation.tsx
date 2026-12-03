@@ -13,6 +13,8 @@ type Info = {
   conference: {
     slug: string;
     title: LocalizedText;
+    /** The conference's main language (absent from older servers). */
+    defaultLanguage?: string;
     timezone: string;
     submissionsClose: string;
     callOpen: boolean;
@@ -21,6 +23,8 @@ type Info = {
   title: string;
   ownerName: string | null;
   role: Role;
+  /** The format's own name for the role, where it has one (absent from older servers). */
+  roleLabel?: LocalizedText | null;
   /** The name as the owner typed it: context for the invitee, never their name. */
   invitedName: string | null;
   /** The invitee's profile has no name: confirming needs one (absent from older servers). */
@@ -264,7 +268,10 @@ function Answer({
       <p>
         {t("invIntro", {
           owner: info.ownerName ?? "—",
-          role: t(roleKey(info.role)),
+          // The format's own name for the role, as the invitation's email says it.
+          role: info.roleLabel
+            ? localize(info.roleLabel, lang, info.conference.defaultLanguage)
+            : t(roleKey(info.role)),
           conference: localize(info.conference.title, lang),
         })}
       </p>

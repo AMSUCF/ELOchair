@@ -17,6 +17,8 @@ export type Deps = {
     codePerIp: RateLimiter;
     writesPerPerson: RateLimiter;
     invitationLinksPerIp: RateLimiter;
+    /** The address check of "Add a person" (spec 05, §1.3), for each person who asks. */
+    addressChecksPerPerson: RateLimiter;
   };
 };
 

@@ -66,6 +66,10 @@ export const settingsEs: Record<keyof typeof settingsEn, string> = {
   settingsLabel_type_durationMinutes: "Minutos en el programa",
   settingsLabel_type_team_min: "Mínimo de personas",
   settingsLabel_type_team_max: "Máximo de personas",
+  settingsLabel_type_role_label: "Nombre para «{role}»",
+  settingsRoles: "Cómo llama este formato a las personas de una propuesta",
+  settingsRolesHint:
+    "Los nombres entre los que se elige y que se leen: en el formulario de inicio, en la propuesta, en las invitaciones y en sus correos. Cada rol conserva su lugar en las reglas se llame como se llame. Para añadir o quitar un rol hay que importar una configuración.",
   settingsLabel_field_label: "Etiqueta",
   settingsLabel_field_help: "Texto de ayuda",
   settingsLabel_field_required: "Este campo es obligatorio",
@@ -302,6 +306,8 @@ export const settingsEs: Record<keyof typeof settingsEn, string> = {
   issue_settings_datetime: "Escribe una fecha, una hora y una diferencia como -05:00.",
   issue_settings_min_over_max: "No puede ser mayor que el valor máximo que tiene al lado.",
   issue_settings_min_not_below_max: "Debe ser menor que la puntuación más alta que tiene al lado.",
+  issue_settings_roles_lead_only:
+    "Este formato ofrece un solo rol, y a ese no se invita a nadie: nunca se podría añadir a una segunda persona. Déjalo en una persona.",
   issue_settings_reviewers_assigned:
     "Ya se ha asignado a personas para revisar propuestas que aquí se revisan de forma anónima. A ellas y a las personas autoras se les dijo que la revisión es anónima, así que ahora no se puede mostrar quiénes son las personas autoras.",
   issue_settings_no_whole_number:

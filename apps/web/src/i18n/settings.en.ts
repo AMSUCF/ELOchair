@@ -62,6 +62,10 @@ export const settingsEn = {
   settingsLabel_type_durationMinutes: "Minutes on the program",
   settingsLabel_type_team_min: "Fewest people",
   settingsLabel_type_team_max: "Most people",
+  settingsLabel_type_role_label: "Name for “{role}”",
+  settingsRoles: "What this format calls the people on a proposal",
+  settingsRolesHint:
+    "The names people choose from and read: on the start form, on the proposal, in invitations and their emails. Each role keeps its place in the rules whatever it is called. Adding or removing a role is done by importing a configuration.",
   settingsLabel_field_label: "Label",
   settingsLabel_field_help: "Help text",
   settingsLabel_field_required: "This field must be filled in",
@@ -291,6 +295,8 @@ export const settingsEn = {
   issue_settings_datetime: "Enter a date, a time and an offset such as -05:00.",
   issue_settings_min_over_max: "This must not be more than the largest value beside it.",
   issue_settings_min_not_below_max: "This must be less than the largest score beside it.",
+  issue_settings_roles_lead_only:
+    "This format offers one role only, and nobody is invited to that one: a second person could never be added. Keep it to one person.",
   issue_settings_reviewers_assigned:
     "Reviewers have already been assigned to proposals that are reviewed anonymized here. They and the authors were told that the review is anonymized, so the authors cannot be shown now.",
   issue_settings_no_whole_number:

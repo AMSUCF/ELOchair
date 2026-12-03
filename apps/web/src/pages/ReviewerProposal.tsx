@@ -3,7 +3,7 @@ import { localize, reviewPoolFor } from "@elochair/schema/pure";
 import { answerOf } from "../answers";
 import type { ReviewerSubmission } from "../api";
 import { LANG_NAMES, useT } from "../i18n";
-import { roleKey } from "../labels";
+import { roleName } from "../roles";
 import { Localized, PageHeading } from "../ui";
 import { ReviewSection } from "./ReviewForm";
 
@@ -122,7 +122,7 @@ export function ReviewerProposal({
               // The reviewer projection carries no person IDs; the order is the proposal's own.
               // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list with nothing else to key on
               <li key={i}>
-                {[c.displayName || "—", c.affiliation, t(roleKey(c.role))]
+                {[c.displayName || "—", c.affiliation, roleName(t, lang, fallback, type, c.role)]
                   .filter(Boolean)
                   .join(" · ")}
               </li>

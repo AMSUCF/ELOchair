@@ -6,6 +6,7 @@ import {
   InvitationTokenInput,
   isCallOpen,
   localize,
+  roleLabel,
   type SubmissionIssue,
 } from "@elochair/schema";
 import { and, eq, isNull, or, sql } from "drizzle-orm";
@@ -242,6 +243,8 @@ export const invitationRoutes = new Hono<AppEnv>()
       conference: {
         slug: conference.slug,
         title: config.title,
+        /** The language a text of the conference falls back to (the role's name below). */
+        defaultLanguage: config.defaultLanguage,
         timezone: config.timezone,
         submissionsClose: config.deadlines.submissionsClose,
         callOpen: isCallOpen(config, conference.phase, deps.now()),
@@ -250,6 +253,8 @@ export const invitationRoutes = new Hono<AppEnv>()
       title: rec.submission.title,
       ownerName: rec.people.get(rec.submission.ownerPersonId)?.displayName ?? null,
       role: mine.role,
+      /** The format's own name for the role (spec 05, §1.1), where it has one. */
+      roleLabel: roleLabel(type, mine.role) ?? null,
       invitedName: mine.invitedName,
       /** Confirming needs a name in the invitee's own words: their profile has none yet. */
       nameNeeded: !rec.people.get(row.personId)?.displayName?.trim(),

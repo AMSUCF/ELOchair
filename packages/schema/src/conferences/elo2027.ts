@@ -1,5 +1,20 @@
 import type { ConferenceConfigInput } from "../config";
 
+type Roles = NonNullable<ConferenceConfigInput["submissionTypes"][number]["roles"]>;
+
+/** The people of a paper or a lightning talk: the same three roles, in the same words. */
+const paperRoles: Roles = [
+  {
+    key: "lead",
+    label: { en: "Lead author", es: "Autor o autora principal", pt: "Autor ou autora principal" },
+  },
+  {
+    key: "coauthor",
+    label: { en: "Co-author", es: "Coautor o coautora", pt: "Coautor ou coautora" },
+  },
+  { key: "presenter", label: { en: "Presenter", es: "Ponente", pt: "Orador ou oradora" } },
+];
+
 /**
  * ELO 2027, Universidad del Norte, Barranquilla. STILL PROVISIONAL (placeholder: true).
  *
@@ -195,6 +210,11 @@ export const elo2027: ConferenceConfigInput = {
    *   the whole conference (rules.bio above) until bios can differ by format.
    * - Panels: the call asks for an abstract per paper. Until submissions can hold those as
    *   separate items, they go in one field.
+   * - Roles: each format names the people on a proposal in its own words (spec 05, §1.1). The
+   *   names are the owner's of 2026-12-02, not the call's. In Spanish and Portuguese a word
+   *   that serves everyone is used where there is one ("artista", "panelista", "ponente"),
+   *   both forms otherwise ("autor o autora"), and the panel's first role is named as a task.
+   *   A panel has no lead: its first role is whoever organizes or moderates it.
    */
   submissionTypes: [
     {
@@ -216,6 +236,7 @@ export const elo2027: ConferenceConfigInput = {
       },
       durationMinutes: 15,
       team: { min: 1, max: 4 },
+      roles: paperRoles,
     },
     {
       key: "lightning",
@@ -236,6 +257,7 @@ export const elo2027: ConferenceConfigInput = {
       },
       durationMinutes: 5,
       team: { min: 1, max: 4 },
+      roles: paperRoles,
     },
     {
       key: "panel",
@@ -257,6 +279,17 @@ export const elo2027: ConferenceConfigInput = {
       // At least three papers, so three people. At most six talks, each with up to four authors
       // (the most a paper or a lightning talk may have): 24. The call gives no figure.
       team: { min: 3, max: 24 },
+      roles: [
+        {
+          key: "moderator",
+          label: {
+            en: "Organizer or moderator",
+            es: "Organización o moderación",
+            pt: "Organização ou moderação",
+          },
+        },
+        { key: "panelist", label: { en: "Panelist", es: "Panelista", pt: "Painelista" } },
+      ],
       countsTowardPresenterCap: false,
       fields: [
         {
@@ -297,6 +330,17 @@ export const elo2027: ConferenceConfigInput = {
       },
       durationMinutes: 15,
       team: { min: 1, max: 4 },
+      roles: [
+        { key: "lead", label: { en: "Artist", es: "Artista", pt: "Artista" } },
+        {
+          key: "presenter",
+          label: {
+            en: "Co-presenter",
+            es: "Copresentador o copresentadora",
+            pt: "Coapresentador ou coapresentadora",
+          },
+        },
+      ],
     },
     {
       key: "workshop",
@@ -317,6 +361,24 @@ export const elo2027: ConferenceConfigInput = {
       },
       durationMinutes: 60,
       team: { min: 1, max: 6 },
+      roles: [
+        {
+          key: "lead",
+          label: {
+            en: "Lead facilitator",
+            es: "Facilitador o facilitadora principal",
+            pt: "Facilitador ou facilitadora principal",
+          },
+        },
+        {
+          key: "presenter",
+          label: {
+            en: "Co-facilitator",
+            es: "Cofacilitador o cofacilitadora",
+            pt: "Cofacilitador ou cofacilitadora",
+          },
+        },
+      ],
       fields: [
         {
           key: "participants",
@@ -362,6 +424,21 @@ export const elo2027: ConferenceConfigInput = {
         maxWords: 300,
       },
       team: { min: 1, max: 6 },
+      roles: [
+        {
+          key: "lead",
+          label: { en: "Lead artist", es: "Artista principal", pt: "Artista principal" },
+        },
+        { key: "presenter", label: { en: "Performer", es: "Intérprete", pt: "Intérprete" } },
+        {
+          key: "coauthor",
+          label: {
+            en: "Collaborator",
+            es: "Colaborador o colaboradora",
+            pt: "Colaborador ou colaboradora",
+          },
+        },
+      ],
       fields: [
         {
           key: "tech_requirements",
@@ -404,6 +481,13 @@ export const elo2027: ConferenceConfigInput = {
         maxWords: 300,
       },
       team: { min: 1, max: 8 },
+      roles: [
+        {
+          key: "lead",
+          label: { en: "Lead artist", es: "Artista principal", pt: "Artista principal" },
+        },
+        { key: "coauthor", label: { en: "Artist", es: "Artista", pt: "Artista" } },
+      ],
       fields: [
         {
           key: "work_url",

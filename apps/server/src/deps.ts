@@ -23,6 +23,7 @@ export function makeDeps(db: Db, env: Env, overrides: Partial<Deps> = {}): Deps 
       codePerIp: new RateLimiter(30, 15 * 60 * 1000),
       writesPerPerson: new RateLimiter(60, 60 * 1000),
       invitationLinksPerIp: new RateLimiter(60, 15 * 60 * 1000),
+      addressChecksPerPerson: new RateLimiter(30, 15 * 60 * 1000),
     },
     ...overrides,
   };

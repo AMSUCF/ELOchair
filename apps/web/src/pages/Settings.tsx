@@ -1,6 +1,7 @@
 import type { BlindMode, ConferenceConfig } from "@elochair/schema";
 import {
   ANSWER_WORDS,
+  CONTRIBUTION_ROLES,
   type ConfigChange,
   configChanges,
   DECLINE_REASON_WORDS,
@@ -42,6 +43,7 @@ import {
   modalityKey,
   ownModeKey,
   placeholderKey,
+  roleKey,
 } from "../labels";
 import { ManageMenu } from "../manage";
 import {
@@ -125,6 +127,7 @@ const LABELS: Record<SettingId, MessageKey> = {
   "type.durationMinutes": "settingsLabel_type_durationMinutes",
   "type.team.min": "settingsLabel_type_team_min",
   "type.team.max": "settingsLabel_type_team_max",
+  "type.role.label": "settingsLabel_type_role_label",
   "field.label": "settingsLabel_field_label",
   "field.help": "settingsLabel_field_help",
   "field.required": "settingsLabel_field_required",
@@ -542,13 +545,22 @@ function SettingsForm({
   }
 
   const text = (value: Record<string, string>) => localize(value, lang, config.defaultLanguage);
+  /**
+   * A setting's own name. A format's name for a role says which role: the five are told apart
+   * by the names the app's catalogs give them, which never change.
+   */
+  const ownLabel = (s: Setting) => {
+    if (s.id !== "type.role.label") return t(LABELS[s.id]);
+    const role = CONTRIBUTION_ROLES.find((r) => r === s.path.split(".")[3]);
+    return t(LABELS[s.id], { role: role ? t(roleKey(role)) : "" });
+  };
   const label = (s: Setting) =>
     s.lang
       ? t("settingsInLanguage", {
-          label: t(LABELS[s.id]),
+          label: ownLabel(s),
           language: LANG_NAMES[s.lang as keyof typeof LANG_NAMES] ?? s.lang,
         })
-      : t(LABELS[s.id]);
+      : ownLabel(s);
 
   /** A value's full name ("Paper · Most words in the abstract"), for the summary and the review. */
   const nameOf = (path: string): string => {
@@ -766,7 +778,22 @@ function SettingsForm({
             text(type.name),
             <>
               {controls(
-                under(`submissionTypes.${type.key}.`).filter((s) => !s.id.startsWith("field.")),
+                under(`submissionTypes.${type.key}.`).filter(
+                  (s) => !s.id.startsWith("field.") && s.id !== "type.role.label",
+                ),
+              )}
+              {/* The format's own names for the roles it offers, where it has a list of them. */}
+              {(type.roles?.length ?? 0) > 0 && (
+                <fieldset>
+                  <legend>{t("settingsRoles")}</legend>
+                  <p className="setting-hint" id={`${fieldId(`roles-${type.key}`)}-hint`}>
+                    {t("settingsRolesHint")}
+                  </p>
+                  {controls(
+                    under(`submissionTypes.${type.key}.roles.`),
+                    `${fieldId(`roles-${type.key}`)}-hint`,
+                  )}
+                </fieldset>
               )}
               {type.fields.map((field) => (
                 <fieldset key={field.key}>

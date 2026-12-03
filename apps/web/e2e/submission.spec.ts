@@ -7,6 +7,7 @@ import {
   type Locator,
   type Page,
   type Request,
+  type Route,
   test,
 } from "@playwright/test";
 
@@ -342,6 +343,16 @@ async function saveDraft(page: Page) {
   await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
 }
 
+/**
+ * "Add a person", near the top of the People section, opens the form people are added with
+ * (spec 05, §1.2). It stays open once pressed, until the page is loaded again.
+ */
+async function addPerson(page: Page) {
+  const add = page.getByRole("button", { name: "Add a person" });
+  if ((await add.getAttribute("aria-expanded")) !== "true") await add.click();
+  await expect(page.getByLabel("Email", { exact: true })).toBeVisible();
+}
+
 /** The owner invites someone, then waits until `listed` people are on the proposal. */
 async function invite(
   page: Page,
@@ -349,6 +360,7 @@ async function invite(
   listed: number,
   opts: { name?: string; role?: string } = {},
 ) {
+  await addPerson(page);
   await page.getByLabel("Email", { exact: true }).fill(email);
   if (opts.name) await page.getByLabel("Name (optional)").fill(opts.name);
   if (opts.role) await page.getByLabel("Role", { exact: true }).selectOption(opts.role);
@@ -402,6 +414,281 @@ async function sayFromThisTab(tab: Page, email: string | null) {
 const announcements = (page: Page) =>
   page.evaluate(() => (window as unknown as { heard: string[] }).heard.join("\n"));
 
+/** What a page is told of a format's people (spec 05): its team's size and its own roles. */
+type FormatPeople = {
+  key: string;
+  name: Record<string, string>;
+  team: { min: number; max: number };
+  roles?: { key: string; label: Record<string, string> }[];
+};
+type ToldFormats = { config: { submissionTypes: FormatPeople[] } };
+
+/** A format's own roles, by the names the page was told: the open call's formats have them. */
+function ownRoles(format: FormatPeople) {
+  const roles = format.roles ?? [];
+  expect(roles.length, `${format.key} names its roles`).toBeGreaterThan(0);
+  return roles;
+}
+
+/**
+ * axe in both themes, in the conference's own look and again in the plain one. The look is the
+ * conference's by `data-dressed`; without it the page is as any other conference's, which is
+ * what is checked here without signing anyone in at a second conference.
+ */
+async function expectAccessibleInBothLooks(page: Page) {
+  await expectAccessibleInBothThemes(page);
+  const dressed = await page.evaluate(() => {
+    const marked = [...document.querySelectorAll("[data-dressed]")];
+    for (const el of marked) {
+      el.setAttribute("data-was-dressed", el.getAttribute("data-dressed") ?? "");
+      el.removeAttribute("data-dressed");
+    }
+    return marked.length;
+  });
+  expect(dressed).toBeGreaterThan(0);
+  await expectAccessibleInBothThemes(page);
+  await page.evaluate(() => {
+    for (const el of document.querySelectorAll("[data-was-dressed]")) {
+      el.setAttribute("data-dressed", el.getAttribute("data-was-dressed") ?? "");
+      el.removeAttribute("data-was-dressed");
+    }
+  });
+}
+
+/** Nothing scrolls sideways at either phone width. */
+async function expectFitsBothWidths(page: Page) {
+  await expectNoHorizontalScroll(page);
+  await page.setViewportSize({ width: 360, height: 740 });
+  await expectNoHorizontalScroll(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+}
+
+/**
+ * The start form for a chosen format (spec 05, §1.1 and §1.2): the roles are the format's own,
+ * under its own names and in its order, with the first chosen; and a format for more than one
+ * person says how many it takes, and that the others are added on the next page.
+ */
+async function expectStartFormPeople(page: Page, format: FormatPeople) {
+  const roles = ownRoles(format);
+  const role = page.getByLabel("Your role in this proposal");
+  await expect(role.locator("option")).toHaveText(roles.map((r) => r.label.en ?? ""));
+  await expect(role).toHaveValue(roles[0]?.key ?? "");
+  const { min, max } = format.team;
+  expect(max, `${format.key} takes more than one person`).toBeGreaterThan(1);
+  const takes =
+    min === max ? `${max} people` : min <= 1 ? `up to ${max} people` : `${min} to ${max} people`;
+  await expect(
+    page
+      .getByRole("group", { name: "Format" })
+      .getByText(`This format takes ${takes}. You add the others on the next page.`),
+  ).toBeVisible();
+}
+
+/**
+ * Waits until the page has heard of every request it made so far: one more request, there and
+ * back. After it, a request that an earlier key or press would have made has been counted.
+ */
+const settled = (page: Page) => page.evaluate(() => fetch("/healthz").then(() => null));
+
+/**
+ * The address field of "Add a person", by the keyboard and by every way out of it (spec 05,
+ * §1.3), on a proposal with only its owner on it. The rules, each in a step of its own:
+ * Enter in a text field of the form sends nothing, and in the address field asks what "Check
+ * this address" asks; leaving the field asks, whichever way it is left, except for "Send
+ * invitation" (tried where an invitation is sent, in the panel's test), for closing the form,
+ * and for another window taking the focus; and one address is asked about once.
+ */
+async function expectAddressFieldRules(page: Page) {
+  const NO_ACCOUNT =
+    "No account uses this address yet. They will be sent an invitation by email, and make their account when they accept.";
+  const checks: string[] = [];
+  const invites: string[] = [];
+  const note = (r: Request) => {
+    if (r.method() !== "POST") return;
+    if (r.url().endsWith("/address-check")) checks.push(r.postDataJSON().email);
+    if (r.url().endsWith("/contributors")) invites.push(r.url());
+  };
+  page.on("request", note);
+  const section = page.getByRole("region", { name: "People" });
+  const add = section.getByRole("button", { name: "Add a person" });
+  const address = page.getByLabel("Email", { exact: true });
+  const name = page.getByLabel("Name (optional)");
+  const affiliation = page.getByLabel("Affiliation (optional)");
+  const check = page.getByRole("button", { name: "Check this address" });
+  const answer = page.locator("#address-check");
+  await expect(section.locator(".people > li")).toHaveCount(1);
+  await add.click();
+  await expect(address).toBeFocused();
+
+  await test.step("Enter in the address field asks once, and sends no invitation", async () => {
+    await address.pressSequentially("e2e-enter@example.org");
+    await settled(page);
+    expect(checks).toEqual([]);
+    await address.press("Enter");
+    await expect(answer).toHaveText(NO_ACCOUNT);
+    // The focus stays where the person is typing.
+    await expect(address).toBeFocused();
+    expect(checks).toEqual(["e2e-enter@example.org"]);
+    // Enter again, for an address that was answered: nothing more is asked.
+    await address.press("Enter");
+    await address.press("Enter");
+    await settled(page);
+    expect(checks).toHaveLength(1);
+    await expect(answer).toHaveText(NO_ACCOUNT);
+    // Nor does leaving the field for the button, or pressing it.
+    await address.press("Tab");
+    await expect(check).toBeFocused();
+    await check.click();
+    await settled(page);
+    expect(checks).toHaveLength(1);
+    expect(invites).toEqual([]);
+    await expect(section.locator(".people > li")).toHaveCount(1);
+    // Half an address: Enter says what is needed, as the button does, and asks nothing.
+    await address.fill("e2e-enter");
+    await address.press("Enter");
+    await expect(answer).toHaveText("Type a whole email address first, such as name@example.org.");
+    await expect(address).toBeFocused();
+  });
+
+  await test.step("Enter in the name and the affiliation fields does nothing", async () => {
+    await address.fill("e2e-enter-elsewhere@example.org");
+    await name.click();
+    await expect(answer).toHaveText(NO_ACCOUNT);
+    const asked = checks.length;
+    await name.fill("Enid Enter");
+    await name.press("Enter");
+    await expect(name).toBeFocused();
+    await affiliation.fill("Universidad Ficticia");
+    await affiliation.press("Enter");
+    await expect(affiliation).toBeFocused();
+    await settled(page);
+    // Nothing was sent, nothing more was asked, and what was typed is still there.
+    expect(invites).toEqual([]);
+    expect(checks).toHaveLength(asked);
+    await expect(section.locator(".people > li")).toHaveCount(1);
+    await expect(section.getByText("Invitation sent.")).toHaveCount(0);
+    await expect(address).toHaveValue("e2e-enter-elsewhere@example.org");
+    await expect(name).toHaveValue("Enid Enter");
+  });
+
+  await test.step("leaving the field by Shift+Tab asks", async () => {
+    const asked = checks.length;
+    await address.fill("e2e-shift-tab@example.org");
+    await expect(answer).toHaveText("");
+    await address.press("Shift+Tab");
+    // The stop before the field is the button that opened the form, which stays open.
+    await expect(add).toBeFocused();
+    await expect(add).toHaveAttribute("aria-expanded", "true");
+    await expect(answer).toHaveText(NO_ACCOUNT);
+    expect(checks.slice(asked)).toEqual(["e2e-shift-tab@example.org"]);
+  });
+
+  await test.step("leaving the field by a click on another field asks, and once", async () => {
+    const asked = checks.length;
+    await address.fill("e2e-click-away@example.org");
+    await affiliation.click();
+    await expect(answer).toHaveText(NO_ACCOUNT);
+    expect(checks.slice(asked)).toEqual(["e2e-click-away@example.org"]);
+    // The field is entered and left again, three ways: its address was asked about already.
+    await address.click();
+    await name.click();
+    await address.click();
+    await address.press("Tab");
+    await address.focus();
+    await address.press("Shift+Tab");
+    await settled(page);
+    expect(checks).toHaveLength(asked + 1);
+  });
+
+  await test.step("a press on “Check this address” asks once: the leave and the press are one question", async () => {
+    const asked = checks.length;
+    await address.fill("e2e-press-check@example.org");
+    await check.click();
+    await expect(answer).toHaveText(NO_ACCOUNT);
+    await settled(page);
+    expect(checks.slice(asked)).toEqual(["e2e-press-check@example.org"]);
+  });
+
+  await test.step("another window taking the focus is not leaving the field", async () => {
+    const asked = checks.length;
+    await address.fill("e2e-other-window@example.org");
+    // The field loses the focus as it does when another window or tab comes to the front:
+    // the page no longer has it.
+    await address.evaluate((field) => {
+      const real = document.hasFocus;
+      document.hasFocus = () => false;
+      field.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      document.hasFocus = real;
+    });
+    await settled(page);
+    expect(checks).toHaveLength(asked);
+    await expect(answer).toHaveText("");
+    // Back in the page, leaving the field asks, once.
+    await address.press("Tab");
+    await expect(answer).toHaveText(NO_ACCOUNT);
+    expect(checks.slice(asked)).toEqual(["e2e-other-window@example.org"]);
+  });
+
+  await test.step("closing the form asks nothing, and a late answer says nothing", async () => {
+    // By "Close", with an address that was not asked about: nothing is asked for it.
+    await address.fill("e2e-close-unasked@example.org");
+    const asked = checks.length;
+    await page.getByRole("button", { name: "Close" }).click();
+    await expect(add).toBeFocused();
+    await expect(add).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator("#add-person")).toHaveCount(0);
+    await settled(page);
+    expect(checks).toHaveLength(asked);
+    // And by the button that opened it.
+    await add.click();
+    await expect(address).toBeFocused();
+    await address.fill("e2e-close-by-toggle@example.org");
+    await add.click();
+    await expect(page.locator("#add-person")).toHaveCount(0);
+    await settled(page);
+    expect(checks).toHaveLength(asked);
+
+    // An answer that is still on its way when the form is closed: it opens nothing, and the
+    // form, opened again, says nothing of it.
+    let answerNow: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      answerNow = resolve;
+    });
+    const hold = async (route: Route) => {
+      await held;
+      await route.continue();
+    };
+    await page.route("**/address-check", hold);
+    await add.click();
+    await address.fill("e2e-close-late@example.org");
+    await address.press("Enter");
+    await expect(answer).toHaveText("Checking the address…");
+    const late = page.waitForResponse((r) => r.url().endsWith("/address-check"));
+    await page.getByRole("button", { name: "Close" }).click();
+    await expect(page.locator("#add-person")).toHaveCount(0);
+    answerNow();
+    expect((await late).status()).toBe(200);
+    await settled(page);
+    await page.unroute("**/address-check", hold);
+    await expect(page.locator("#add-person")).toHaveCount(0);
+    await expect(add).toHaveAttribute("aria-expanded", "false");
+    await add.click();
+    await expect(address).toHaveValue("e2e-close-late@example.org");
+    await expect(answer).toHaveText("");
+    expect(checks.slice(asked)).toEqual(["e2e-close-late@example.org"]);
+  });
+
+  // Through all of it nobody was invited, and the form is put away as it was found.
+  await settled(page);
+  expect(invites).toEqual([]);
+  await expect(section.locator(".people > li")).toHaveCount(1);
+  await address.fill("");
+  await name.fill("");
+  await affiliation.fill("");
+  await page.getByRole("button", { name: "Close" }).click();
+  page.off("request", note);
+}
+
 test("submit a talk from a phone: word count, self-identification, co-author, agreements, receipt", async ({
   page,
   request,
@@ -437,6 +724,7 @@ test("submit a talk from a phone: word count, self-identification, co-author, ag
   // A draft does not count yet: the note says what submitting would do.
   await expect(page.getByText(/^If you submit this, you will hold 1 of at most 2/)).toBeVisible();
 
+  await addPerson(page);
   await page.getByLabel("Email", { exact: true }).fill("e2e-coauthor@example.org");
   await page.getByLabel("Name (optional)").fill("Bruno Coauthor");
   await page.getByLabel("Language of the invitation email").selectOption("es");
@@ -543,20 +831,157 @@ test("a panel of three: one invitee declines and is replaced", async ({
   const owner = "e2e-panel@example.org";
   await signIn(page, request, owner);
   await setName(page, "Pia Panel Owner");
-  await start(page, "Panel");
+
+  // The start form (spec 05, §1.1 and §1.2). Each format offers its own roles under its own
+  // names, and says how many people it takes. What the page says is held to what it was told
+  // of the call, which the organisers change.
+  await page.goto(`/en/c/${CALL}`);
+  const toldStart = page
+    .waitForResponse((r) => new URL(r.url()).pathname === `/api/conferences/${CALL}` && r.ok())
+    .then((r) => r.json() as Promise<ToldFormats>);
+  await page.getByRole("link", { name: "Start a proposal" }).click();
+  const offered = (await toldStart).config.submissionTypes;
+  const formatNamed = (name: string) => {
+    const found = offered.find((x) => x.name.en === name);
+    if (!found) throw new Error(`the call takes no format named ${name}`);
+    return found;
+  };
+  const formatList = page.getByRole("list", { name: "Format" });
+  const choose = (format: FormatPeople) =>
+    formatList.getByRole("button", { name: new RegExp(`^${format.name.en} · `) }).click();
+  // A work for the exhibition has artists, not authors.
+  const exhibition = formatNamed("Work for the exhibition");
+  await choose(exhibition);
+  await expectStartFormPeople(page, exhibition);
+  expect(ownRoles(exhibition).map((r) => r.label.en)).not.toContain("Lead author");
+  // A panel: its first role is not the lead's, and that is what its owner starts as.
+  await page.getByRole("button", { name: "Choose another format" }).click();
+  const panel = formatNamed("Panel");
+  await choose(panel);
+  await expectStartFormPeople(page, panel);
+  const panelRoles = ownRoles(panel);
+  expect(panelRoles.map((r) => r.key)).not.toContain("lead");
+  await expectTouchTarget(page.getByLabel("Your role in this proposal"));
+  await expectAccessibleInBothLooks(page);
+  await expectFitsBothWidths(page);
+  await page.getByRole("radio", { name: "In person" }).check();
+  // What the proposal's page is told of its conference: the People section is held to it.
+  const toldProposal = page
+    .waitForResponse((r) =>
+      /^\/api\/submissions\/[^/]+\/conference$/.test(new URL(r.url()).pathname),
+    )
+    .then((r) => r.json() as Promise<ToldFormats>);
+  await page.getByRole("button", { name: /^Start: / }).click();
+  await expect(page).toHaveURL(/\/en\/s\/[0-9a-f-]+$/);
+  const mine = (await toldProposal).config.submissionTypes.find((x) => x.key === panel.key);
+  if (!mine) throw new Error("the proposal's conference has no such format");
+  const mineRoles = ownRoles(mine);
+  const { min, max } = mine.team;
+  expect(min).toBeGreaterThan(1);
+
+  // The People section says how many people are on the proposal of how many it needs, and
+  // "Add a person" is a button near its top, above the list (spec 05, §1.2).
+  const section = page.getByRole("region", { name: "People" });
+  const standing = section.locator("#people-standing");
+  await expect(standing).toHaveText(
+    `This proposal has 1 of the ${min} people it needs. Add ${min - 1} more before you submit.`,
+  );
+  const add = section.getByRole("button", { name: "Add a person" });
+  await expectTouchTarget(add);
+  await expect(add).toHaveAttribute("aria-expanded", "false");
+  const top = async (target: Locator) => (await target.boundingBox())?.y ?? 0;
+  expect(await top(add)).toBeLessThan(await top(section.locator(".people")));
+  expect(await top(standing)).toBeLessThan(await top(add));
+  // The owner is what the format's first role is called, and chooses among the format's own.
+  const ownRole = section.getByRole("combobox", { name: "Role: Pia Panel Owner" });
+  await expect(ownRole).toHaveValue(mineRoles[0]?.key ?? "");
+  await expect(ownRole.locator("option")).toHaveText(mineRoles.map((r) => r.label.en ?? ""));
+
+  // "Add a person": the form opens under the button, and the address field takes the focus.
+  const checks: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/address-check")) checks.push(r.postData() ?? "");
+  });
+  await add.click();
+  await expect(add).toHaveAttribute("aria-expanded", "true");
+  const address = page.getByLabel("Email", { exact: true });
+  await expect(address).toBeFocused();
+  // Nobody is invited as the lead: the roles offered are the format's others. The form begins
+  // with the role after the one the proposal was started with: a panel's panelists.
+  const invitable = mineRoles.filter((r) => r.key !== "lead");
+  await expect(page.getByLabel("Role", { exact: true }).locator("option")).toHaveText(
+    invitable.map((r) => r.label.en ?? ""),
+  );
+  await expect(page.getByLabel("Role", { exact: true })).toHaveValue(
+    (invitable.find((r) => r.key !== mineRoles[0]?.key) ?? invitable[0])?.key ?? "",
+  );
+  // The email check (spec 05, §1.3). Its answer is a status that is on the page before
+  // anything is asked, so that it is announced; and nothing is asked while an address is
+  // being typed.
+  const answer = page.locator("#address-check");
+  await expect(answer).toHaveAttribute("role", "status");
+  await expect(answer).toHaveText("");
+  await address.pressSequentially("reviewer-1@example.org");
+  expect(checks).toEqual([]);
+  // Leaving the field asks, by the keyboard too: the next stop is the form's own button.
+  // A seeded account's address: an account uses it.
+  const said = page
+    .waitForResponse((r) => r.url().endsWith("/address-check"))
+    .then((r) => r.json());
+  await address.press("Tab");
+  await expect(page.getByRole("button", { name: "Check this address" })).toBeFocused();
+  await expect(answer).toHaveText(
+    "This address already has an ELOchair account. They will get the invitation by email and see it when they sign in.",
+  );
+  // Pressing the button for an address that was answered asks nothing again.
+  await page.getByRole("button", { name: "Check this address" }).click();
+  await expect(answer).toHaveText(/^This address already has an ELOchair account\./);
+  // The whole answer: one word, and nothing of the person.
+  expect(await said).toEqual({ view: "address_check", answer: "account" });
+  expect(checks).toEqual([JSON.stringify({ email: "reviewer-1@example.org" })]);
+  // Another address: what was said goes, and the form's own button asks about the new one.
+  await address.fill("e2e-nobody-has-this@example.org");
+  await expect(answer).toHaveText("");
+  const check = page.getByRole("button", { name: "Check this address" });
+  await expectTouchTarget(check);
+  await check.click();
+  await expect(answer).toHaveText(
+    "No account uses this address yet. They will be sent an invitation by email, and make their account when they accept.",
+  );
+  expect(checks).toHaveLength(2);
+  await expectAccessibleInBothLooks(page);
+  await expectFitsBothWidths(page);
+  // Half an address is not asked about: the button says what it needs.
+  await address.fill("e2e-nobody");
+  await check.click();
+  await expect(answer).toHaveText("Type a whole email address first, such as name@example.org.");
+  expect(checks).toHaveLength(2);
+  await address.fill("");
+
   await page.getByLabel("Title").fill("Panel on platforms");
   // A panel is a rationale of up to 150 words and an abstract for each of its papers.
   await page.getByLabel("Rationale for the panel (anonymized)").fill(words(120));
   await page.getByLabel("Abstract of each paper or talk (anonymized)").fill(words(420));
   await page.getByRole("button", { name: "Save draft" }).click();
   await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+  // With too few people it cannot be submitted, and the list of what is missing says so in
+  // the submit check's own numbers, as the People section did.
+  await acceptAgreements(page);
+  await page.getByRole("button", { name: "Submit proposal" }).click();
+  await expect(page.locator(".error-summary")).toContainText(
+    `This format needs between ${min} and ${max} people (1 now).`,
+  );
   const invites: string[] = [];
   page.on("request", (r) => {
     if (r.method() === "POST" && r.url().endsWith("/contributors")) invites.push(r.url());
   });
+  const asked = checks.length;
   for (const who of ["one", "two"]) {
-    await page.getByLabel("Email", { exact: true }).fill(`e2e-panelist-${who}@example.org`);
+    await addPerson(page);
+    // The role first, so that the address is the last thing typed before the invitation goes:
+    // leaving the address field for "Send invitation" asks nothing about it (spec 05, §1.3).
     await page.getByLabel("Role", { exact: true }).selectOption("panelist");
+    await page.getByLabel("Email", { exact: true }).fill(`e2e-panelist-${who}@example.org`);
     const send = page.getByRole("button", { name: "Send invitation", exact: true });
     // A double tap sends one invitation, not a second (stale) request.
     if (who === "two") await send.dblclick();
@@ -565,7 +990,13 @@ test("a panel of three: one invitee declines and is replaced", async ({
     await expect(page.getByText("Invitation sent.")).toBeVisible();
   }
   expect(invites).toHaveLength(2);
+  await settled(page);
+  expect(checks).toHaveLength(asked);
   await expect(page.getByText("This proposal was changed elsewhere")).toHaveCount(0);
+  // Three people are on it now, invited ones among them: the section says how many it can have.
+  expect(min).toBeLessThanOrEqual(3);
+  expect(max).toBeGreaterThan(3);
+  await expect(standing).toHaveText(`This proposal has 3 of the ${max} people it can have.`);
 
   await answerByLink(browser, request, "e2e-panelist-one@example.org", "decline");
   // The owner hears about the decline at once.
@@ -576,10 +1007,17 @@ test("a panel of three: one invitee declines and is replaced", async ({
   expect((await latestMail(request, owner)).subject).toContain("confirmed your proposal");
 
   await page.reload();
+  await addPerson(page);
   await page.getByLabel("Email", { exact: true }).fill("e2e-panelist-three@example.org");
   await page.getByLabel("Role", { exact: true }).selectOption("panelist");
-  await page.getByRole("button", { name: "Send invitation", exact: true }).click();
+  // By the keyboard the invitation is sent by its own button, with Enter while it has the
+  // focus, and once.
+  await page.getByRole("button", { name: "Send invitation", exact: true }).focus();
+  await page.keyboard.press("Enter");
   await expect(page.getByText("Invitation sent.")).toBeVisible();
+  await expect(page.locator(".people > li")).toHaveCount(3);
+  await settled(page);
+  expect(invites).toHaveLength(3);
   await answerByLink(browser, request, "e2e-panelist-three@example.org", "confirm", {
     name: "Panelist Three",
     flaky: true,
@@ -601,6 +1039,8 @@ test("an exhibition work submitted by URL, on a phone whose clock is wrong", asy
   await setName(page, "Ada Artist");
   await start(page, "Work for the exhibition");
   const editor = page.url();
+  // The address field of "Add a person", by the keyboard and by every way out of it.
+  await expectAddressFieldRules(page);
   await page.getByLabel("Title").fill("A garden of forking links");
   await page.getByLabel("Abstract", { exact: true }).fill(words(280));
   await page
@@ -895,11 +1335,36 @@ test("invitees answer in the app: asked for their own name, one confirms then le
     ["e2e-inapp-co@example.org", "Typed By Owner"],
     ["e2e-inapp-no@example.org", ""],
   ] as const) {
+    await addPerson(page);
     await page.getByLabel("Email", { exact: true }).fill(email);
     if (name) await page.getByLabel("Name (optional)").fill(name);
     await page.getByRole("button", { name: "Send invitation", exact: true }).click();
     await expect(page.getByText("Invitation sent.")).toBeVisible();
   }
+  // The invitation that fills the format leaves nobody to add (spec 05, §1.2): the form and
+  // its button go, the focus is on the line that says the invitation was sent, and the
+  // section says the proposal has everyone it can have. How many that is, is the call's.
+  const id = new URL(page.url()).pathname.split("/").at(-1);
+  const itsCall = (await (await page.request.get(`/api/submissions/${id}/conference`)).json()) as {
+    config: { submissionTypes: FormatPeople[] };
+  };
+  const most = itsCall.config.submissionTypes.find((x) => x.name.en === "Paper")?.team.max ?? 0;
+  expect(most).toBeGreaterThan(3);
+  expect(most).toBeLessThanOrEqual(6);
+  const people = page.getByRole("region", { name: "People" });
+  for (let n = 4; n <= most; n++) {
+    await addPerson(page);
+    await page.getByLabel("Email", { exact: true }).fill(`e2e-inapp-more-${n}@example.org`);
+    await page.getByRole("button", { name: "Send invitation", exact: true }).click();
+    await expect(people.locator(".people > li")).toHaveCount(n);
+  }
+  await expect(people.getByText("Invitation sent.")).toBeFocused();
+  await expect(people.getByRole("button", { name: "Add a person" })).toHaveCount(0);
+  await expect(page.getByLabel("Email", { exact: true })).toHaveCount(0);
+  await expect(people.locator("#people-standing")).toHaveText(
+    `This proposal has all ${most} people it can have.`,
+  );
+  await expectAccessible(page);
 
   const co = await newPhone(browser);
   await signIn(co, request, "e2e-inapp-co@example.org");

@@ -1,14 +1,25 @@
 import type { ConferenceConfig, CustomField, SelfIdKind, SubmissionType } from "@elochair/schema";
 import {
+  addedRole,
   canWithdrawIn,
   countWords,
   dressedAs,
   effectiveBlindMode,
+  invitableRoles,
   LIMITS,
   localize,
+  rolesOffered,
   selfIdentificationWarnings,
 } from "@elochair/schema/pure";
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Link, useBlocker, useNavigate, useParams } from "react-router";
 import {
   type ApiResult,
@@ -34,7 +45,8 @@ import {
   RestoredNotice,
 } from "../forms";
 import { LANG_NAMES, useT } from "../i18n";
-import { contribStatusKey, contribTone, modeKey, roleKey, selfIdKey } from "../labels";
+import { contribStatusKey, contribTone, modeKey, selfIdKey } from "../labels";
+import { capSentence, peopleStanding, roleName, withLeadName } from "../roles";
 import { nobodySignedIn, SignInHere } from "../signIn";
 import { Localized, PageHeading, StatusBadge } from "../ui";
 import { browserStore, clearUnsaved, type UnsavedValues } from "../unsaved";
@@ -62,8 +74,23 @@ type SelfIdFinding = { path: string; kind: SelfIdKind };
 /** Runs one request at a time for the whole editor; a repeat tap while one is pending is ignored. */
 type Exclusive = <T>(work: () => Promise<T>) => Promise<T | null>;
 
-const INVITE_ROLES: Exclude<Role, "lead">[] = ["presenter", "coauthor", "panelist", "moderator"];
-const ALL_ROLES: Role[] = ["lead", ...INVITE_ROLES];
+/** A role someone can be invited as: any but the lead's (invitableRoles). */
+type InviteRole = Exclude<Role, "lead">;
+/** A whole address, as far as the page can tell: the server decides what it accepts. */
+const WHOLE_ADDRESS = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** What the address check answers (packages/policy, AddressAnswer). */
+type AddressAnswer =
+  | "account"
+  | "no_account"
+  | "cannot_be_invited"
+  | "test_person"
+  | "test_people_only";
+/** Where the check of the address in "Add a person" stands, and for which address. */
+type AddressCheck =
+  | { state: "idle" }
+  | { state: "checking"; email: string }
+  /** `final`: the server's answer for that address, which asking again would not change. */
+  | { state: "answered"; email: string; text: string; final: boolean };
 const PLAIN_KEYS = [
   "title",
   "abstract",
@@ -781,6 +808,12 @@ function Editor({
       : [];
   const longBios = (check?.data.longBios?.length ?? 0) > 0 ? config.rules.bio?.maxWords : undefined;
   const locked = busy || stale;
+  // The list of problems names the lead as the format does ("Lead artist"). One list for as
+  // long as the problems are the same, so that it takes the focus once.
+  const shownIssues = useMemo(
+    () => withLeadName(issues, lang, config.defaultLanguage, type),
+    [issues, lang, config.defaultLanguage, type],
+  );
 
   return (
     <article className="editor" data-dressed={dressedAs(config.slug)}>
@@ -822,7 +855,7 @@ function Editor({
       <p className="status-line" role="status" tabIndex={-1} ref={statusRef}>
         {message}
       </p>
-      <ErrorSummary issues={issues} title={t("editErrors")} />
+      <ErrorSummary issues={shownIssues} title={t("editErrors")} />
 
       <form onSubmit={save} className="stack wide" noValidate>
         <label htmlFor={fieldId("title")}>{t("editTitleLabel")}</label>
@@ -964,6 +997,7 @@ function Editor({
       <People
         sub={sub}
         config={config}
+        type={type}
         editable={editable}
         locked={locked}
         run={exclusive}
@@ -1120,9 +1154,15 @@ function StalePanel({
   );
 }
 
+/**
+ * The people on a proposal, for its owner (spec 05, §1.1 to §1.3): how many are on it of how
+ * many its format needs, "Add a person" near the top, and each person with their role under
+ * the format's own name.
+ */
 function People({
   sub,
   config,
+  type,
   editable,
   locked,
   run,
@@ -1132,6 +1172,8 @@ function People({
 }: {
   sub: MySubmission;
   config: ConferenceConfig;
+  /** The proposal's format, if the call still has it. */
+  type: SubmissionType | undefined;
   editable: boolean;
   /** A request is pending or the copy is stale: controls stay focusable but do nothing. */
   locked: boolean;
@@ -1141,20 +1183,163 @@ function People({
   onStale: () => void;
 }) {
   const { lang, t } = useT();
+  /** "Add a person" was pressed: its form is open under the button. */
+  const [adding, setAdding] = useState(false);
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [affiliation, setAffiliation] = useState("");
-  const [role, setRole] = useState<Exclude<Role, "lead">>("presenter");
+  const [chosenRole, setChosenRole] = useState<InviteRole | null>(null);
   const [inviteLang, setInviteLang] = useState<"en" | "es" | "pt">(lang);
   const [status, setStatus] = useState("");
+  const [address, setAddress] = useState<AddressCheck>({ state: "idle" });
   const emailRef = useRef<HTMLInputElement>(null);
+  const addRef = useRef<HTMLButtonElement>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
+  /** The address the field holds now: an answer about any other is about nothing on the page. */
+  const typed = useRef("");
+  /** The check that is on its way, so that one address is asked about once. */
+  const asking = useRef<{ address: string } | null>(null);
+  /** Counts the times the form was closed: an answer for a form that has gone is dropped. */
+  const closed = useRef(0);
+  /**
+   * A press began on a button that ends a stay in the address field without a question:
+   * "Send invitation" (the address is on its way), or one that closes the form. A press begins
+   * before the field loses the focus, whether or not the browser gives the button the focus.
+   */
+  const pressed = useRef(false);
+  // Every press begins as a press on nothing in particular; those buttons note theirs after
+  // this (their handlers run later). So a press that was begun on one of them and let go
+  // elsewhere does not outlast the next press.
+  useEffect(() => {
+    const begin = () => {
+      pressed.current = false;
+    };
+    document.addEventListener("pointerdown", begin, true);
+    return () => document.removeEventListener("pointerdown", begin, true);
+  }, []);
   const people = useMemo(
     () => [...sub.contributors].sort((a, b) => a.position - b.position),
     [sub.contributors],
   );
   // aria-disabled rather than disabled, so focus stays on the control that was used.
   const lockedAttr = locked ? ("true" as const) : undefined;
+  const role = (r: Role) => roleName(t, lang, config.defaultLanguage, type, r);
+  // The roles are the format's own; nobody is invited as the lead.
+  const invitable = invitableRoles(type);
+  const inviteRole = chosenRole && invitable.includes(chosenRole) ? chosenRole : addedRole(type);
+  const standing = type ? peopleStanding(t, type, people.length) : null;
+  const capNote = capSentence(t, lang, config, type);
+  const canAdd = editable && inviteRole !== null && (standing?.canAdd ?? true);
+
+  // A form that cannot be shown is closed: it does not come back by itself when there is room
+  // for someone again.
+  useEffect(() => {
+    if (!canAdd) setAdding(false);
+  }, [canAdd]);
+
+  // Opening the form puts something new under the button that was pressed: the address field
+  // takes the focus, since the address is what is asked first.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!adding || !opened.current) return;
+    opened.current = false;
+    emailRef.current?.focus();
+  }, [adding]);
+
+  function typeEmail(value: string) {
+    setEmail(value);
+    typed.current = value.trim();
+    // What was said was about the address as it was: it does not describe another.
+    setAddress((now) =>
+      now.state !== "idle" && now.email !== value.trim() ? { state: "idle" } : now,
+    );
+  }
+
+  /**
+   * Asks whether an account uses the address in the field (spec 05, §1.3). Never while it is
+   * typed: when the field is left (`asked` false), or when it is asked for, by the form's own
+   * button or by Enter in the field. Leaving the field with half an address says nothing;
+   * asking says what is needed.
+   */
+  async function checkAddress(asked: boolean) {
+    const now = email.trim();
+    if (!WHOLE_ADDRESS.test(now)) {
+      if (asked) {
+        setAddress({ state: "answered", email: now, text: t("addressCheckInvalid"), final: false });
+      }
+      return;
+    }
+    // One address is asked about once: not again while its answer is on its way, and not again
+    // once the server has answered. Asking for it asks again where the answer did not arrive.
+    if (asking.current?.address === now) return;
+    const answered = address.state === "answered" && address.email === now;
+    if (answered && (address.final || !asked)) return;
+    const mine = { address: now };
+    const form = closed.current;
+    asking.current = mine;
+    setAddress({ state: "checking", email: now });
+    const res = await api<{ answer: AddressAnswer }>(`/api/submissions/${sub.id}/address-check`, {
+      method: "POST",
+      body: { email: now },
+    });
+    if (asking.current === mine) asking.current = null;
+    // The form was closed meanwhile, or the field has moved on (another address, or the
+    // invitation went out and it is empty): the answer is about nothing on the page.
+    if (closed.current !== form || typed.current !== now) return;
+    const text = res.ok
+      ? res.data.answer === "cannot_be_invited" || res.data.answer === "test_people_only"
+        ? t(`issue_${res.data.answer}`)
+        : t(`addressCheck_${res.data.answer}`)
+      : res.error === "rate_limited"
+        ? t("addressCheckLimited")
+        : res.error === "call_closed"
+          ? t("editClosed")
+          : // An address the page took for whole and the server does not take for one.
+            res.error === "invalid"
+            ? t("signInInvalid")
+            : t(res.status === 0 ? "verifyNetwork" : "errorGeneric");
+    setAddress({ state: "answered", email: now, text, final: res.ok });
+  }
+
+  /**
+   * Leaving the address field asks, whichever way it is left: Tab, Shift+Tab, a tap or a click
+   * on anything else. (Leaving it for "Check this address" asks too, and the press that follows
+   * finds the address asked about.) Two ways out ask nothing:
+   * - a press on "Send invitation", or on what closes the form: the address is on its way, or
+   *   the form is going;
+   * - another window or tab taking the focus: the field has not been left, and is where the
+   *   person comes back to.
+   */
+  function leftEmail() {
+    if (!document.hasFocus()) return;
+    const ending = pressed.current;
+    pressed.current = false;
+    if (!ending) checkAddress(false);
+  }
+
+  /**
+   * Enter in a text field of this form sends nothing: in the address field it asks what
+   * "Check this address" asks, and in the others it does nothing. The invitation is sent by
+   * its own button alone, pressed or with Enter while it has the focus.
+   */
+  function keyInForm(e: KeyboardEvent<HTMLFormElement>) {
+    const inAddress = e.target === emailRef.current;
+    // A key in the address field is no press on a button: what it leads to is a leave.
+    if (inAddress) pressed.current = false;
+    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+    if (!(e.target instanceof HTMLInputElement)) return;
+    e.preventDefault();
+    if (inAddress) checkAddress(true);
+  }
+
+  /** Closes the form. Nothing is asked for it, and an answer still on its way is dropped. */
+  function closeForm() {
+    pressed.current = false;
+    closed.current += 1;
+    asking.current = null;
+    setAddress({ state: "idle" });
+    setAdding(false);
+  }
 
   async function act(
     path: string,
@@ -1187,15 +1372,15 @@ function People({
     return done === true;
   }
 
-  async function invite(e: FormEvent) {
-    e.preventDefault();
-    if (!email.trim()) return;
+  async function invite() {
+    pressed.current = false;
+    if (!email.trim() || !inviteRole) return;
     const ok = await act(
       "/contributors",
       "POST",
       {
         email,
-        role,
+        role: inviteRole,
         lang: inviteLang,
         ...(name.trim() ? { name: name.trim() } : {}),
         ...(affiliation.trim() ? { affiliation: affiliation.trim() } : {}),
@@ -1203,12 +1388,19 @@ function People({
       t("editInviteSent"),
     );
     if (ok) {
-      setEmail("");
+      typeEmail("");
       setName("");
       setAffiliation("");
-      // "Send invitation" is disabled once the field is empty: focus goes back to the field,
-      // ready for the next address, instead of being lost.
-      emailRef.current?.focus();
+      if (type && people.length + 1 >= type.team.max) {
+        // That was the last person the format takes: the form and its button go, and the
+        // focus goes to the line that says the invitation was sent.
+        setAdding(false);
+        statusRef.current?.focus();
+      } else {
+        // "Send invitation" is disabled once the field is empty: focus goes back to the
+        // field, ready for the next address, instead of being lost.
+        emailRef.current?.focus();
+      }
     }
   }
 
@@ -1226,10 +1418,138 @@ function People({
   return (
     <section aria-labelledby="people-heading" className="stack wide">
       <h2 id="people-heading">{t("editPeople")}</h2>
+      {/* How many people are on it, of how many the format needs or takes: said plainly, and
+          as a notice while there are too few to submit. */}
+      {editable && standing && (
+        <p id="people-standing" className={standing.blocks ? "notice" : undefined}>
+          {standing.text}
+        </p>
+      )}
+      {canAdd && (
+        <p>
+          <button
+            type="button"
+            ref={addRef}
+            aria-expanded={adding}
+            aria-controls="add-person"
+            onPointerDown={() => {
+              if (adding) pressed.current = true;
+            }}
+            onClick={() => {
+              if (adding) return closeForm();
+              opened.current = true;
+              setAdding(true);
+            }}
+          >
+            {t("editAddPerson")}
+          </button>
+        </p>
+      )}
+      {canAdd && adding && (
+        <form
+          id="add-person"
+          // Nothing submits this form: the invitation is sent by its button (keyInForm).
+          onSubmit={(e: FormEvent) => e.preventDefault()}
+          onKeyDown={keyInForm}
+          className="stack card"
+          noValidate
+        >
+          <h3>{t("editAddPerson")}</h3>
+          <p className="meta">{t("editAddPersonHow")}</p>
+          <label htmlFor={fieldId("email")}>{t("editEmail")}</label>
+          <input
+            id={fieldId("email")}
+            ref={emailRef}
+            type="email"
+            inputMode="email"
+            autoComplete="off"
+            value={email}
+            onChange={(e) => typeEmail(e.target.value)}
+            onFocus={() => {
+              pressed.current = false;
+            }}
+            onBlur={leftEmail}
+            aria-describedby="address-check"
+          />
+          <button type="button" className="secondary" onClick={() => checkAddress(true)}>
+            {t("editCheckAddress")}
+          </button>
+          {/* The answer is words, and a live region that is there before it arrives. */}
+          <p className="status-line" role="status" id="address-check">
+            {address.state === "checking"
+              ? t("addressChecking")
+              : address.state === "answered"
+                ? address.text
+                : ""}
+          </p>
+          <label htmlFor="invite-name">{t("editName")}</label>
+          <input id="invite-name" value={name} onChange={(e) => setName(e.target.value)} />
+          <label htmlFor="invite-affiliation">{t("editAffiliation")}</label>
+          <input
+            id="invite-affiliation"
+            value={affiliation}
+            onChange={(e) => setAffiliation(e.target.value)}
+          />
+          <label htmlFor="invite-role">{t("editRole")}</label>
+          <select
+            id="invite-role"
+            value={inviteRole ?? ""}
+            onChange={(e) => setChosenRole(e.target.value as InviteRole)}
+          >
+            {invitable.map((r) => (
+              <option key={r} value={r}>
+                {role(r)}
+              </option>
+            ))}
+          </select>
+          <label htmlFor="invite-lang">{t("editInviteLang")}</label>
+          <select
+            id="invite-lang"
+            value={inviteLang}
+            onChange={(e) => setInviteLang(e.target.value as "en" | "es" | "pt")}
+          >
+            {(["en", "es", "pt"] as const).map((l) => (
+              <option key={l} value={l} lang={l}>
+                {LANG_NAMES[l]}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            disabled={!email.trim()}
+            aria-disabled={lockedAttr}
+            onPointerDown={() => {
+              pressed.current = true;
+            }}
+            onClick={invite}
+          >
+            {t("editInviteSend")}
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            onPointerDown={() => {
+              pressed.current = true;
+            }}
+            onClick={() => {
+              closeForm();
+              addRef.current?.focus();
+            }}
+          >
+            {t("editAddClose")}
+          </button>
+        </form>
+      )}
       <ol className="people" id={fieldId("contributions")} tabIndex={-1}>
         {people.map((c: Contributor, i) => {
           const who = c.displayName ?? c.email ?? "—";
           const named = (action: string) => t("editActionFor", { action, name: who });
+          // The roles to choose from are the format's: all of them for someone who confirmed,
+          // without the lead's for someone who has not. A role the format does not offer (kept
+          // from before it had its own, or from another format) stays, is shown under the
+          // catalog's name, and the card says to choose one that is offered.
+          const offered: Role[] = c.status === "confirmed" ? rolesOffered(type) : invitable;
+          const kept = !offered.includes(c.role);
           return (
             <li key={c.personId} className="card">
               <p>
@@ -1243,6 +1563,11 @@ function People({
                   {t(contribStatusKey(c.status))}
                 </span>
               </p>
+              {editable && kept && (
+                <p className="notice">
+                  {t("editRoleNotOffered", { name: who, role: role(c.role) })}
+                </p>
+              )}
               {editable && (
                 <div className="actions">
                   <select
@@ -1258,9 +1583,9 @@ function People({
                       )
                     }
                   >
-                    {(c.status === "confirmed" ? ALL_ROLES : INVITE_ROLES).map((r) => (
+                    {(kept ? [c.role, ...offered] : offered).map((r) => (
                       <option key={r} value={r}>
-                        {t(roleKey(r))}
+                        {role(r)}
                       </option>
                     ))}
                   </select>
@@ -1326,7 +1651,7 @@ function People({
                   )}
                 </div>
               )}
-              {!editable && <p className="meta">{t(roleKey(c.role))}</p>}
+              {!editable && <p className="meta">{role(c.role)}</p>}
             </li>
           );
         })}
@@ -1334,59 +1659,7 @@ function People({
       <p className="status-line" role="status" tabIndex={-1} ref={statusRef}>
         {status}
       </p>
-      {editable && (
-        <form onSubmit={invite} className="stack" noValidate>
-          <h3>{t("editInvite")}</h3>
-          <label htmlFor={fieldId("email")}>{t("editEmail")}</label>
-          <input
-            id={fieldId("email")}
-            ref={emailRef}
-            type="email"
-            inputMode="email"
-            autoComplete="off"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-          <label htmlFor="invite-name">{t("editName")}</label>
-          <input id="invite-name" value={name} onChange={(e) => setName(e.target.value)} />
-          <label htmlFor="invite-affiliation">{t("editAffiliation")}</label>
-          <input
-            id="invite-affiliation"
-            value={affiliation}
-            onChange={(e) => setAffiliation(e.target.value)}
-          />
-          <label htmlFor="invite-role">{t("editRole")}</label>
-          <select
-            id="invite-role"
-            value={role}
-            onChange={(e) => setRole(e.target.value as Exclude<Role, "lead">)}
-          >
-            {INVITE_ROLES.map((r) => (
-              <option key={r} value={r}>
-                {t(roleKey(r))}
-              </option>
-            ))}
-          </select>
-          <label htmlFor="invite-lang">{t("editInviteLang")}</label>
-          <select
-            id="invite-lang"
-            value={inviteLang}
-            onChange={(e) => setInviteLang(e.target.value as "en" | "es" | "pt")}
-          >
-            {(["en", "es", "pt"] as const).map((l) => (
-              <option key={l} value={l} lang={l}>
-                {LANG_NAMES[l]}
-              </option>
-            ))}
-          </select>
-          <button type="submit" disabled={!email.trim()} aria-disabled={lockedAttr}>
-            {t("editInviteSend")}
-          </button>
-        </form>
-      )}
-      {config.rules.presenterCap && (
-        <p className="meta">{t("startCounts", { max: config.rules.presenterCap.max })}</p>
-      )}
+      {capNote && <p className="meta">{capNote}</p>}
     </section>
   );
 }
@@ -1536,7 +1809,8 @@ function ReadOnly({
           <ul>
             {people.map((c) => (
               <li key={c.personId}>
-                {c.displayName ?? c.email ?? "—"} · {t(roleKey(c.role))} ·{" "}
+                {c.displayName ?? c.email ?? "—"} ·{" "}
+                {roleName(t, lang, config.defaultLanguage, type, c.role)} ·{" "}
                 {t(contribStatusKey(c.status))}
               </li>
             ))}

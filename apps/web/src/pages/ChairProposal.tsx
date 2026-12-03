@@ -5,7 +5,8 @@ import { answerOf } from "../answers";
 import type { ChairSubmission } from "../api";
 import { formatDateTime } from "../format";
 import { LANG_NAMES, useT } from "../i18n";
-import { contribStatusKey, type IssueCode, issueLabelKey, modeKey, roleKey } from "../labels";
+import { contribStatusKey, type IssueCode, issueLabelKey, modeKey } from "../labels";
+import { roleName } from "../roles";
 import { Localized, PageHeading, StatusBadge } from "../ui";
 import { ProposalDecisionSection } from "./ProposalDecision";
 import { ProposalReviewersSection } from "./ProposalReviewers";
@@ -163,8 +164,8 @@ export function ChairProposal({
           const contact = [c.email || c.invitedEmail, c.affiliation, c.country].filter(Boolean);
           return (
             <li key={c.personId}>
-              {c.displayName ?? c.invitedName ?? "—"} · {t(roleKey(c.role))} ·{" "}
-              {t(contribStatusKey(c.status))}
+              {c.displayName ?? c.invitedName ?? "—"} · {roleName(t, lang, fallback, type, c.role)}{" "}
+              · {t(contribStatusKey(c.status))}
               {contact.length > 0 && <p className="meta">{contact.join(" · ")}</p>}
             </li>
           );

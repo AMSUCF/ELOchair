@@ -35,8 +35,8 @@ type Definition = {
   /** Names the setting whatever format or field it belongs to; screens label it by this. */
   id: string;
   /**
-   * "*" stands for the key of an existing format, field, track, topic, review pool, criterion,
-   * agreement or contribution group; "@" for a language; "#" for the key of an email the app
+   * "*" stands for the key of an existing format, field, role of a format, track, topic, review
+   * pool, criterion, agreement or contribution group; "@" for a language; "#" for the key of an email the app
    * sends (messages.ts).
    *
    * "*" walks what a configuration holds. "#" does not: the emails are a fixed list, and each
@@ -112,6 +112,9 @@ const STAGE_ONE = [
   },
   { id: "type.team.min", pattern: "submissionTypes.*.team.min", kind: "int" },
   { id: "type.team.max", pattern: "submissionTypes.*.team.max", kind: "int" },
+  // A format's own name for each role it offers (spec 05, §1.1). A format without a list of
+  // roles has none of these: giving it one is adding something, which has no screen.
+  { id: "type.role.label", pattern: "submissionTypes.*.roles.*.label.@", kind: "text" },
   { id: "field.label", pattern: "submissionTypes.*.fields.*.label.@", kind: "text" },
   {
     id: "field.help",
