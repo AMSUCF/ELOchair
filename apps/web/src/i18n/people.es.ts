@@ -55,6 +55,8 @@ export const peopleEs: Record<keyof typeof peopleEn, string> = {
     "Esta lista tiene {rows} filas. Una lista puede tener {max} como máximo: pégala por partes.",
   peopleListTooWide:
     "Esta lista tiene {columns} columnas. Una lista puede tener {max} como máximo: pega solo las columnas que hablan de las personas.",
+  peopleListTooLong:
+    "Un trozo de este texto tiene {characters} caracteres. Nada sobre una persona pasa de {max}, así que esto no se lee como una lista. Pon una persona en cada línea, con comas o tabuladores entre sus datos.",
   peopleListUnderstoodTitle: "Lo que se entendió",
   peopleListSummary:
     "Filas leídas: {rows}. Personas que se pueden invitar: {usable}. Filas que no se pueden usar: {unusable}.",
@@ -65,6 +67,19 @@ export const peopleEs: Record<keyof typeof peopleEn, string> = {
   peopleListColumnsTitle: "Columnas",
   peopleListColumnsHint:
     "Cada columna se usa como dice aquí. Cambia una si se tomó por lo que no es.",
+  peopleListUnsure_name_affiliation:
+    "No pudimos saber cuál de las columnas es el nombre: revisa las columnas {a} y {b}. Se tomaron en el orden habitual, primero el nombre y después la afiliación.",
+  peopleListUnsure_given_family:
+    "No pudimos saber qué son las columnas {a} y {b}: revísalas. Cada una tiene palabras sueltas, así que se tomaron por un nombre de pila y unos apellidos.",
+  peopleListCountriesTitle: "¿Qué país?",
+  peopleListCountriesHint:
+    "Un nombre que corresponde a más de un país no se adivina. Lo que elijas aquí se usa en todas las filas que dicen ese nombre.",
+  peopleListCountryAsk:
+    "«{typed}» corresponde a más de un país. ¿A cuál se refieren las filas que lo dicen? (Filas: {n})",
+  peopleListCountryNotChosen: "Sin elegir: el país se deja fuera",
+  peopleListCountryChoose:
+    "«{typed}» corresponde a más de un país ({countries}). Di cuál es en «¿Qué país?», más arriba. Hasta entonces se deja fuera.",
+  peopleListName: "Nombre: {value}",
   peopleListColumn: "Columna {n}: {sample}",
   peopleListColumnEmpty: "Columna {n}",
   peopleListRole_email: "Dirección de correo",

@@ -250,9 +250,14 @@ export type RoleInvitationListRow = z.infer<typeof RoleInvitationListRow>;
  * §1.7). The rows are read one by one (RoleInvitationListRow), so that a row that is not of its
  * kind is answered for itself and keeps no other row from being sent; a request with more rows
  * than a chair may send in a day is refused whole.
+ *
+ * `id` is made by the page when the chair confirms the list: a new one for each confirmation.
+ * One press of the send button is one sending. A request that arrives again under an id the
+ * server has seen is answered with what happened the first time, and sends nothing.
  */
 export const RoleInvitationListInput = z
   .object({
+    id: Id,
     pool: Key,
     rows: z.array(z.unknown()).min(1).max(ROLE_INVITATIONS.listRequestRows),
   })

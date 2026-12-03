@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { chairsTyped } from "@elochair/policy";
 import { findLeaks } from "@elochair/policy/testing";
 import { ROLE_INVITATIONS } from "@elochair/schema";
@@ -9,6 +10,7 @@ import {
   conferences,
   outbox,
   people,
+  roleInvitationLists,
   roleInvitationSends,
   roleInvitations,
 } from "./db/schema";
@@ -52,11 +54,19 @@ type Row = Record<string, unknown>;
 type Result = { outcome: string; reason?: string; paths?: string[] };
 const at = (rest = "", slug = SLUG) => `/api/conferences/${slug}/people${rest}`;
 const row = (email: string, more: Row = {}): Row => ({ email, lang: "en", ...more });
-/** Send a list; `pool` and `rows` as the page sends them unless a test says otherwise. */
-const sendList = (who: Who, rows: unknown, more: { pool?: unknown; slug?: string } = {}) =>
+/**
+ * Send a list; `pool` and `rows` as the page sends them unless a test says otherwise. Each
+ * call is a confirmation of its own, with a new id, unless it is given one: that is the same
+ * request arriving again.
+ */
+const sendList = (
+  who: Who,
+  rows: unknown,
+  more: { pool?: unknown; slug?: string; id?: string } = {},
+) =>
   call(t.public, "POST", at("/invitations/list", more.slug), {
     ...who,
-    body: { pool: more.pool ?? POOL_A, rows },
+    body: { id: more.id ?? randomUUID(), pool: more.pool ?? POOL_A, rows },
   });
 const outcomes = (res: { json: { results: Result[] } }) => res.json.results.map((r) => r.outcome);
 
@@ -126,6 +136,7 @@ const stored = async () => ({
   invitations: (await t.db.select().from(roleInvitations)).length,
   sends: (await t.db.select().from(roleInvitationSends)).length,
   mail: (await t.db.select().from(outbox).where(eq(outbox.kind, "role_invitation"))).length,
+  lists: (await t.db.select().from(roleInvitationLists)).length,
   people: (await t.db.select().from(people)).length,
   audit: await lastAudit(),
 });
@@ -206,7 +217,7 @@ describe("who may invite a list", () => {
       for (const app of [t.public, t.internal]) {
         const res = await call(app, "POST", at("/invitations/list"), {
           token,
-          body: { pool: POOL_A, rows },
+          body: { id: randomUUID(), pool: POOL_A, rows },
         });
         expect(res.status, tier).toBe(403);
       }
@@ -478,22 +489,27 @@ describe("what each row is answered", () => {
   it("is refused whole when it is not a list the server takes, and nothing is sent", async () => {
     const before = await stored();
     const one = [row("list-whole@example.org")];
+    const id = randomUUID();
     const refusals: [string, unknown, number, unknown?][] = [
-      ["no rows", { pool: POOL_A, rows: [] }, 400],
-      ["rows that are no list", { pool: POOL_A, rows: "list-whole@example.org" }, 400],
-      ["no pool", { rows: one }, 400],
-      ["two pools", { pool: [POOL_A, POOL_B], rows: one }, 400],
-      ["a role", { pool: POOL_A, rows: one, role: "chair" }, 400],
-      ["a language for all", { pool: POOL_A, rows: one, lang: "en" }, 400],
+      ["no rows", { id, pool: POOL_A, rows: [] }, 400],
+      ["rows that are no list", { id, pool: POOL_A, rows: "list-whole@example.org" }, 400],
+      ["no pool", { id, rows: one }, 400],
+      ["two pools", { id, pool: [POOL_A, POOL_B], rows: one }, 400],
+      ["a role", { id, pool: POOL_A, rows: one, role: "chair" }, 400],
+      ["a language for all", { id, pool: POOL_A, rows: one, lang: "en" }, 400],
+      // The id of the confirmation: every request has one, made by the page.
+      ["no id", { pool: POOL_A, rows: one }, 400],
+      ["an id that is none", { id: "the-first-list", pool: POOL_A, rows: one }, 400],
       [
         "a pool the conference has not",
-        { pool: "no_such_pool", rows: one },
+        { id, pool: "no_such_pool", rows: one },
         422,
         { error: "invalid", issues: [{ path: "pool", code: "unknown_pool" }] },
       ],
       [
         "more rows than a chair may send in a day",
         {
+          id,
           pool: POOL_A,
           rows: Array.from({ length: ROLE_INVITATIONS.listRequestRows + 1 }, (_, i) =>
             row(`list-many-${i}@example.org`),
@@ -513,10 +529,16 @@ describe("what each row is answered", () => {
     // More than the server reads at all.
     const huge = await call(t.public, "POST", at("/invitations/list"), {
       cookie: cookies.chair,
-      body: { pool: POOL_A, rows: [row("list-whole@example.org", { name: "x".repeat(300_000) })] },
+      body: {
+        id,
+        pool: POOL_A,
+        rows: [row("list-whole@example.org", { name: "x".repeat(300_000) })],
+      },
     });
     expect(huge.status).toBe(413);
     expect(await stored()).toEqual(before);
+    // None of them was carried out, so none is kept: the id is still free, and sends.
+    expect(outcomes(await sendList({ cookie: cookies.chair }, one, { id }))).toEqual(["sent"]);
     expect(ROLE_INVITATIONS.listRequestRows).toBe(ROLE_INVITATIONS.perInviterPerDay);
   });
 });
@@ -623,6 +645,53 @@ describe("the day's limits", () => {
     ).toEqual([[id, { limit: "per_recipient", kind: "list", personId: victimId }]]);
   });
 
+  it("with both limits reached, a list and a single invitation name the same one: the sender's", async () => {
+    const { cookie, id } = await freshChair("both-limits");
+    const victim = "list-both-limits@example.org";
+    // The address has had its three of the day, from others; the chair has sent 200.
+    for (const [who, slug] of [
+      ["chair", SLUG],
+      ["elsewhere", OTHER],
+      ["cochair", SLUG],
+    ] as const) {
+      expect(outcomes(await sendList({ cookie: cookieOf(who) }, [row(victim)], { slug }))).toEqual([
+        "sent",
+      ]);
+      const [inv] = await invitationOf(cookieOf(who) ?? "", victim, slug);
+      await call(t.public, "POST", at(`/invitations/${inv?.id}/cancel`, slug), {
+        cookie: cookieOf(who),
+        body: {},
+      });
+    }
+    await spent(id, ROLE_INVITATIONS.perInviterPerDay);
+    const victimId = await personId(t, victim);
+    const limited = async (since: number) =>
+      (await auditSince(since))
+        .filter((r) => r.action === "role_invitation.rate_limited" && r.actorPersonId === id)
+        .map((r) => r.details);
+
+    // The form for one address.
+    let before = await lastAudit();
+    const single = await call(t.public, "POST", at("/invitations"), {
+      cookie,
+      body: { email: victim, role: "reviewer", pools: [POOL_A], lang: "en" },
+    });
+    expect(single.status).toBe(429);
+    expect(await limited(before)).toEqual([
+      { limit: "per_inviter", kind: "invite", personId: victimId },
+    ]);
+
+    // A list with that address and two others: the same limit, and every row counted.
+    before = await lastAudit();
+    const list = await sendList({ cookie }, [
+      row("list-both-limits-new-1@example.org"),
+      row(victim),
+      row("list-both-limits-new-2@example.org"),
+    ]);
+    expect(outcomes(list)).toEqual(["over_limit", "over_limit", "over_limit"]);
+    expect(await limited(before)).toEqual([{ limit: "per_inviter", kind: "list", rows: 3 }]);
+  });
+
   it("a list of 200 rows goes out in one request, and the 201st row of the day does not", async () => {
     const { cookie } = await freshChair("full");
     const emails = Array.from(
@@ -648,20 +717,177 @@ describe("the day's limits", () => {
 });
 
 describe("a list is sent whole or not at all, and never twice", () => {
-  it("the same list sent again sends nothing: each row is found invited", async () => {
+  it("the same people confirmed again while their invitations wait: each row is found invited", async () => {
     const { cookie } = await freshChair("twice");
     const rows = Array.from({ length: 6 }, (_, i) =>
       row(`list-twice-${i}@example.org`, { name: `Twice ${i}` }),
     );
     expect(outcomes(await sendList({ cookie }, rows))).toEqual(Array(6).fill("sent"));
     const before = await stored();
+    // A new confirmation each time (a new id), by this chair and by another.
     for (const who of [cookie, cookies.chair]) {
       const again = await sendList({ cookie: who }, rows);
       expect(outcomes(again)).toEqual(Array(6).fill("already_invited"));
       expect(again.json.sent).toBe(0);
     }
-    expect(await stored()).toEqual(before);
+    // Nothing was sent or written but the record of the two confirmations themselves.
+    expect(await stored()).toEqual({ ...before, lists: before.lists + 2 });
     for (const r of rows) expect(await mailTo(r.email as string)).toHaveLength(1);
+  });
+
+  it("a request that arrives again is answered as the first time and sends nothing, although the person declined meanwhile", async () => {
+    const { cookie, id: chairId } = await freshChair("retry");
+    const email = "list-retry-declined@example.org";
+    const listId = randomUUID();
+    const first = await sendList({ cookie }, [row(email, { name: "Retry Typed" })], { id: listId });
+    expect(first.json).toMatchObject({ results: [{ outcome: "sent" }], sent: 1 });
+    // The answer is lost on its way, and the invited person is quick to decline.
+    const token = tokenIn((await mailTo(email))[0]?.text ?? "") ?? "";
+    const declined = await call(t.public, "POST", "/api/role-invitations/answer", {
+      body: { token, answer: "decline" },
+    });
+    expect(declined.status).toBe(200);
+    const before = await stored();
+    // The very same request arrives again, byte for byte.
+    for (let n = 0; n < 3; n++) {
+      const again = await sendList({ cookie }, [row(email, { name: "Retry Typed" })], {
+        id: listId,
+      });
+      expect(again.status).toBe(200);
+      expect(again.json).toEqual(first.json);
+    }
+    // One invitation, one email, one row of the ledger: nothing was sent a second time.
+    expect(await stored()).toEqual(before);
+    expect(await rowsFor([email])).toHaveLength(1);
+    expect(await mailTo(email)).toHaveLength(1);
+    expect(
+      await t.db
+        .select()
+        .from(roleInvitationSends)
+        .where(eq(roleInvitationSends.inviterPersonId, chairId)),
+    ).toHaveLength(1);
+    // What is kept of the list: ids, a hash and the answers' words. No address, nothing typed.
+    const [kept] = await t.db
+      .select()
+      .from(roleInvitationLists)
+      .where(eq(roleInvitationLists.id, listId));
+    expect(kept).toMatchObject({
+      conferenceId,
+      inviterPersonId: chairId,
+      results: [{ outcome: "sent" }],
+      createdAt: NOW,
+    });
+    expect(kept?.requestHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(findLeaks(kept, [email, "Retry Typed", "list-retry"])).toEqual([]);
+
+    // Inviting them again on purpose is another confirmation, with an id of its own: it sends.
+    const onPurpose = await sendList({ cookie }, [row(email, { name: "Retry Typed" })]);
+    expect(outcomes(onPurpose)).toEqual(["sent"]);
+    expect(await mailTo(email)).toHaveLength(2);
+    expect(await rowsFor([email])).toHaveLength(2);
+    // And so does the form for one address, for someone else who declined.
+    const other = "list-retry-single@example.org";
+    await sendList({ cookie }, [row(other)]);
+    await call(t.public, "POST", "/api/role-invitations/answer", {
+      body: { token: tokenIn((await mailTo(other))[0]?.text ?? "") ?? "", answer: "decline" },
+    });
+    const single = await call(t.public, "POST", at("/invitations"), {
+      cookie,
+      body: { email: other, role: "reviewer", pools: [POOL_A], lang: "en" },
+    });
+    expect(single.status).toBe(201);
+  });
+
+  it("a request that arrives again after a chair cancelled, or the person accepted, sends nothing either", async () => {
+    const { cookie } = await freshChair("retry-cancel");
+    const emails = ["list-retry-cancelled@example.org", "list-retry-accepted@example.org"];
+    const rows = emails.map((e) => row(e));
+    const listId = randomUUID();
+    const first = await sendList({ cookie }, rows, { id: listId });
+    expect(outcomes(first)).toEqual(["sent", "sent"]);
+    // Another chair cancels the first; the second person accepts.
+    const [inv] = await invitationOf(cookies.chair, emails[0] as string);
+    const cancelled = await call(t.public, "POST", at(`/invitations/${inv?.id}/cancel`), {
+      cookie: cookies.chair,
+      body: {},
+    });
+    expect(cancelled.status).toBe(204);
+    const token = tokenIn((await mailTo(emails[1] as string))[0]?.text ?? "") ?? "";
+    expect((await accept(token)).status).toBe(200);
+    const before = await stored();
+    const again = await sendList({ cookie }, rows, { id: listId });
+    // As the first time: not "already a reviewer", and not sent again.
+    expect(again.json).toMatchObject({
+      results: [{ outcome: "sent" }, { outcome: "sent" }],
+      sent: 2,
+    });
+    expect(await stored()).toEqual(before);
+    for (const email of emails) {
+      expect((await mailTo(email)).filter((m) => /role-invitation/.test(m.text))).toHaveLength(1);
+    }
+    // A new confirmation of the same two rows is judged as things are now.
+    expect(outcomes(await sendList({ cookie }, rows))).toEqual(["sent", "already_has_role"]);
+  });
+
+  it("an id that was used answers only the request it was used for: anything else under it is refused whole", async () => {
+    const { cookie } = await freshChair("same-id");
+    const listId = randomUUID();
+    const rows = [row("list-same-id-1@example.org"), row("list-same-id-2@example.org")];
+    const first = await sendList({ cookie }, rows, { id: listId });
+    expect(outcomes(first)).toEqual(["sent", "sent"]);
+    const before = await stored();
+    const different: [string, Who, unknown, { pool?: string; slug?: string }][] = [
+      ["one more row", { cookie }, [...rows, row("list-same-id-3@example.org")], {}],
+      ["one row less", { cookie }, rows.slice(0, 1), {}],
+      [
+        "a row changed",
+        { cookie },
+        [rows[0], row("list-same-id-2@example.org", { name: "New" })],
+        {},
+      ],
+      ["the rows in another order", { cookie }, [...rows].reverse(), {}],
+      ["another committee", { cookie }, rows, { pool: POOL_B }],
+      ["another conference", { cookie }, rows, { slug: OTHER }],
+      ["another chair", { cookie: cookies.chair }, rows, {}],
+    ];
+    for (const [what, who, body, more] of different) {
+      const res = await sendList(who, body, { ...more, id: listId });
+      expect(res.status, what).toBe(409);
+      expect(res.json, what).toEqual({ error: "different_list" });
+    }
+    expect(await stored()).toEqual(before);
+    expect(await rowsFor(["list-same-id-3@example.org"])).toEqual([]);
+    // The same request is the same whatever order its values are written in, and however the
+    // id is written.
+    const turned = rows.map((r) => Object.fromEntries(Object.entries(r).reverse()));
+    const same = await sendList({ cookie }, turned, { id: listId.toUpperCase() });
+    expect(same.json).toEqual(first.json);
+    expect(await stored()).toEqual(before);
+  });
+
+  it("answers every row as the first time, whatever it was, and says how many invitations are left now", async () => {
+    const { cookie, id: chairId } = await freshChair("retry-mixed");
+    const listId = randomUUID();
+    const rows = [
+      row("list-mixed-1@example.org"),
+      row("list-reviewer@example.org"),
+      row("list-mixed-1@example.org"),
+      row("not an address"),
+      row("list-call.author1@testpeople.invalid"),
+    ];
+    const first = await sendList({ cookie }, rows, { id: listId });
+    expect(first.json.results).toEqual([
+      { outcome: "sent" },
+      { outcome: "already_has_role" },
+      { outcome: "refused", reason: "twice" },
+      { outcome: "refused", reason: "invalid", paths: ["email"] },
+      { outcome: "refused", reason: "cannot_be_invited" },
+    ]);
+    expect(first.json.invitationsLeft).toBe(199);
+    // The chair goes on inviting; the answer about the first list stays what it was.
+    await spent(chairId, 9);
+    const again = await sendList({ cookie }, rows, { id: listId });
+    expect(again.json).toEqual({ ...first.json, invitationsLeft: 190 });
   });
 
   it("a list that fails halfway has sent nothing, and sent again it goes out once", async () => {
@@ -681,10 +907,12 @@ describe("a list is sent whole or not at all, and never twice", () => {
           for each row execute function list_test_fail()`,
     );
     const before = await stored();
+    const listId = randomUUID();
     try {
       const failed = await sendList(
         { cookie },
         emails.map((e) => row(e)),
+        { id: listId },
       );
       expect(failed.status).toBe(500);
     } finally {
@@ -696,12 +924,14 @@ describe("a list is sent whole or not at all, and never twice", () => {
     expect(await rowsFor(emails)).toEqual([]);
     for (const email of emails) expect(await mailTo(email), email).toEqual([]);
     expect((await listed(cookie)).invitationsLeft).toBe(ROLE_INVITATIONS.perInviterPerDay);
-    // The same list again: every row goes out, once.
+    // The same request again, under the same id: nothing was kept of the one that failed, so
+    // every row goes out, once.
     expect(
       outcomes(
         await sendList(
           { cookie },
           emails.map((e) => row(e)),
+          { id: listId },
         ),
       ),
     ).toEqual(Array(5).fill("sent"));
@@ -733,7 +963,7 @@ describe("a list is sent whole or not at all, and never twice", () => {
       )
       .filter((i) => i >= 0);
     const write = first(
-      /^(insert into|update|delete from) "(people|role_invitations|role_invitation_sends|audit_log)"|^insert into "outbox"/,
+      /^(insert into|update|delete from) "(people|role_invitations|role_invitation_sends|role_invitation_lists|audit_log)"|^insert into "outbox"/,
     );
     // The roles lock, the conference's row, then the sender's lock and one for each address.
     expect(roles).toBeGreaterThanOrEqual(0);
@@ -953,10 +1183,10 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
     let pgConference: string;
     const chairs: { cookie: string; id: string }[] = [];
     const mail = (who: string) => `list-pg-${run}-${who}@example.org`;
-    const pgList = (cookie: string, rows: Row[]) =>
+    const pgList = (cookie: string, rows: Row[], id: string = randomUUID()) =>
       call(pg.public, "POST", at("/invitations/list", slug), {
         cookie,
-        body: { pool: POOL_A, rows },
+        body: { id, pool: POOL_A, rows },
       });
     const invitationsTo = async (emails: string[]) =>
       pg.db.select().from(roleInvitations).where(inArray(roleInvitations.invitedEmail, emails));
@@ -980,9 +1210,47 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
     }, 120_000);
     afterAll(() => pg?.close());
 
-    it("one chair pressing five times: each person is invited once, and written to once", async () => {
+    it("one request arriving five times at once: sent once, and every copy is answered the same", async () => {
+      const emails = Array.from({ length: 12 }, (_, i) => mail(`again-${i}`));
+      const rows = emails.map((e) => row(e));
+      const id = randomUUID();
+      const results = await Promise.all(
+        Array.from({ length: 5 }, () => pgList(chairs[0]?.cookie ?? "", rows, id)),
+      );
+      expect(results.map((r) => r.status)).toEqual([200, 200, 200, 200, 200]);
+      // The request that came first sent; the others waited for it and answer what it did.
+      for (const r of results) {
+        expect(outcomes(r)).toEqual(Array(12).fill("sent"));
+        expect(r.json.sent).toBe(12);
+      }
+      expect(await invitationsTo(emails)).toHaveLength(12);
+      expect(await mailsTo(emails)).toHaveLength(12);
+      expect(
+        await pg.db.select().from(roleInvitationLists).where(eq(roleInvitationLists.id, id)),
+      ).toHaveLength(1);
+      // And once more, after one of them declined and another was cancelled: still the answer
+      // of the first time, and nobody is written to again.
+      const [declined, cancelled] = await invitationsTo(emails.slice(0, 2));
+      await pg.db
+        .update(roleInvitations)
+        .set({ answer: "declined", answeredAt: NOW })
+        .where(eq(roleInvitations.id, declined?.id ?? ""));
+      await pg.db
+        .update(roleInvitations)
+        .set({ cancelledAt: NOW })
+        .where(eq(roleInvitations.id, cancelled?.id ?? ""));
+      const later = await Promise.all(
+        Array.from({ length: 3 }, () => pgList(chairs[0]?.cookie ?? "", rows, id)),
+      );
+      for (const r of later) expect(outcomes(r)).toEqual(Array(12).fill("sent"));
+      expect(await invitationsTo(emails)).toHaveLength(12);
+      expect(await mailsTo(emails)).toHaveLength(12);
+    });
+
+    it("one chair confirming the same list five times at once: each person is invited once", async () => {
       const emails = Array.from({ length: 12 }, (_, i) => mail(`press-${i}`));
       const rows = emails.map((e) => row(e));
+      // Five confirmations, each with an id of its own (five tabs, say).
       const results = await Promise.all(
         Array.from({ length: 5 }, () => pgList(chairs[0]?.cookie ?? "", rows)),
       );
@@ -995,6 +1263,29 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
       }
       expect(await invitationsTo(emails)).toHaveLength(12);
       expect(await mailsTo(emails)).toHaveLength(12);
+    });
+
+    it("two chairs sending under one id at once: one list is sent, and the other is refused whole", async () => {
+      const id = randomUUID();
+      const a = Array.from({ length: 6 }, (_, i) => mail(`same-id-a-${i}`));
+      const b = Array.from({ length: 6 }, (_, i) => mail(`same-id-b-${i}`));
+      const results = await Promise.all([
+        pgList(
+          chairs[1]?.cookie ?? "",
+          a.map((e) => row(e)),
+          id,
+        ),
+        pgList(
+          chairs[2]?.cookie ?? "",
+          b.map((e) => row(e)),
+          id,
+        ),
+      ]);
+      expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+      expect(results.find((r) => r.status === 409)?.json).toEqual({ error: "different_list" });
+      // Only the one that was answered sent anything.
+      expect(await invitationsTo([...a, ...b])).toHaveLength(6);
+      expect(await mailsTo([...a, ...b])).toHaveLength(6);
     });
 
     it("four chairs with the same people in different orders: no request waits for another for ever", async () => {

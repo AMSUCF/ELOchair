@@ -54,6 +54,8 @@ export const peopleEn = {
   peopleListTooMany: "This list has {rows} rows. A list can have at most {max}: paste it in parts.",
   peopleListTooWide:
     "This list has {columns} columns. A list can have at most {max}: paste only the columns that are about the people.",
+  peopleListTooLong:
+    "One piece of this text is {characters} characters long. Nothing about a person is longer than {max}, so this is not read as a list. Put one person on each line, with commas or tabs between their details.",
   peopleListUnderstoodTitle: "What was understood",
   peopleListSummary:
     "Rows read: {rows}. People who can be invited: {usable}. Rows that cannot be used: {unusable}.",
@@ -64,6 +66,19 @@ export const peopleEn = {
   peopleListColumnsTitle: "Columns",
   peopleListColumnsHint:
     "Each column is used as it says here. Change one if it was taken for the wrong thing.",
+  peopleListUnsure_name_affiliation:
+    "We could not tell which column is the name: check Columns {a} and {b}. They were taken in the usual order, the name first and the affiliation after it.",
+  peopleListUnsure_given_family:
+    "We could not tell what Columns {a} and {b} are: check them. Each holds single words, so they were taken for a given name and a family name.",
+  peopleListCountriesTitle: "Which country?",
+  peopleListCountriesHint:
+    "A name that fits more than one country is not guessed. What you choose here is used for every row that says that name.",
+  peopleListCountryAsk:
+    "“{typed}” fits more than one country. Which one do the rows that say it mean? (Rows: {n})",
+  peopleListCountryNotChosen: "Not chosen: the country is left out",
+  peopleListCountryChoose:
+    "“{typed}” fits more than one country ({countries}). Say which is meant under “Which country?”, above. Until then it is left out.",
+  peopleListName: "Name: {value}",
   peopleListColumn: "Column {n}: {sample}",
   peopleListColumnEmpty: "Column {n}",
   peopleListRole_email: "Email address",

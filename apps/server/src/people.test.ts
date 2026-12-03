@@ -255,7 +255,11 @@ describe("who may manage a conference's people", () => {
     [
       "POST",
       at("/invitations/list", slug),
-      { pool: POOL_A, rows: [{ email: "people-refused@example.org", lang: "en" }] },
+      {
+        id: "00000000-0000-4000-8000-00000000a001",
+        pool: POOL_A,
+        rows: [{ email: "people-refused@example.org", lang: "en" }],
+      },
     ],
     ["POST", at(`/invitations/${waitingId}/resend`, slug), {}],
     ["POST", at(`/invitations/${waitingId}/cancel`, slug), {}],
@@ -2208,6 +2212,9 @@ describe("a chair removed between a route's check and its transaction", () => {
         call(t.public, "POST", at("/invitations/list", INFLIGHT), {
           cookie,
           body: {
+            // The same list each time it is asked for: refused for a chair who was removed,
+            // and so not kept, it is still free for the chair who is not.
+            id: "00000000-0000-4000-8000-00000000a002",
             pool: POOL_A,
             rows: [
               { email: "people-inflight-listed-1@example.org", lang: "en" },

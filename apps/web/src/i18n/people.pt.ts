@@ -54,6 +54,8 @@ export const peoplePt: Record<keyof typeof peopleEn, string> = {
     "Esta lista tem {rows} linhas. Uma lista pode ter no máximo {max}: cole-a por partes.",
   peopleListTooWide:
     "Esta lista tem {columns} colunas. Uma lista pode ter no máximo {max}: cole apenas as colunas que dizem respeito às pessoas.",
+  peopleListTooLong:
+    "Um pedaço deste texto tem {characters} caracteres. Nada sobre uma pessoa passa de {max}, pelo que isto não é lido como uma lista. Ponha uma pessoa em cada linha, com vírgulas ou tabulações entre os seus dados.",
   peopleListUnderstoodTitle: "O que foi entendido",
   peopleListSummary:
     "Linhas lidas: {rows}. Pessoas que podem ser convidadas: {usable}. Linhas que não podem ser usadas: {unusable}.",
@@ -64,6 +66,19 @@ export const peoplePt: Record<keyof typeof peopleEn, string> = {
   peopleListColumnsTitle: "Colunas",
   peopleListColumnsHint:
     "Cada coluna é usada como aqui se diz. Altere uma se foi tomada pelo que não é.",
+  peopleListUnsure_name_affiliation:
+    "Não foi possível saber qual das colunas é o nome: verifique as colunas {a} e {b}. Foram tomadas pela ordem habitual, primeiro o nome e depois a afiliação.",
+  peopleListUnsure_given_family:
+    "Não foi possível saber o que são as colunas {a} e {b}: verifique-as. Cada uma tem palavras soltas, pelo que foram tomadas por um nome próprio e um apelido.",
+  peopleListCountriesTitle: "Que país?",
+  peopleListCountriesHint:
+    "Um nome que corresponde a mais de um país não é adivinhado. O que escolher aqui é usado em todas as linhas que dizem esse nome.",
+  peopleListCountryAsk:
+    "«{typed}» corresponde a mais de um país. A qual se referem as linhas que o dizem? (Linhas: {n})",
+  peopleListCountryNotChosen: "Por escolher: o país fica de fora",
+  peopleListCountryChoose:
+    "«{typed}» corresponde a mais de um país ({countries}). Diga qual é em «Que país?», mais acima. Até lá fica de fora.",
+  peopleListName: "Nome: {value}",
   peopleListColumn: "Coluna {n}: {sample}",
   peopleListColumnEmpty: "Coluna {n}",
   peopleListRole_email: "Endereço de email",

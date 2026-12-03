@@ -8,19 +8,27 @@ import {
   addressesIn,
   type ColumnRole,
   checkRows,
+  countryAsText,
+  editOf,
   isAddress,
   type ListRow,
   listAsText,
   listRows,
+  MOST_CELL,
   mailLanguage,
   parseCountry,
   parseLanguages,
   personName,
   type ReadList,
+  type RowEdit,
+  readCountry,
   readList,
   recognizeColumns,
+  recognizeList,
   sentRow,
+  shortened,
   understand,
+  withEdit,
   withRole,
 } from "./reviewerList";
 
@@ -532,7 +540,7 @@ describe("a name", () => {
 });
 
 describe("a country", () => {
-  it("is known by its name in the three languages, by its code, and by a few other names", () => {
+  it("is known by its name in the three languages, by its code, and by another name it has", () => {
     const known: [string, string][] = [
       ["Colombia", "CO"],
       ["colombia", "CO"],
@@ -546,52 +554,146 @@ describe("a country", () => {
       ["United Kingdom", "GB"],
       ["UK", "GB"],
       ["U.K.", "GB"],
-      ["England", "GB"],
+      ["Great Britain", "GB"],
       ["GB", "GB"],
       ["USA", "US"],
-      ["U.S.", "US"],
       ["U.S.A.", "US"],
       ["United States of America", "US"],
       ["Estados Unidos", "US"],
-      ["EE. UU.", "US"],
-      ["EUA", "US"],
-      ["Países Bajos", "NL"],
-      ["Países Baixos", "NL"],
-      ["the Netherlands", "NL"],
+      ["los Estados Unidos", "US"],
+      ["Holland", "NL"],
+      ["Holanda", "NL"],
       ["Alemania", "DE"],
       ["Alemanha", "DE"],
       ["Germany.", "DE"],
       ["Czech Republic", "CZ"],
       ["Turkey", "TR"],
       ["South Korea", "KR"],
+      ["Republic of Korea", "KR"],
+      ["Hong Kong", "HK"],
+      ["El Salvador", "SV"],
+      ["la India", "IN"],
     ];
     for (const lang of LANGS) {
       for (const [text, code] of known) expect(parseCountry(text, lang), text).toBe(code);
     }
   });
 
-  it("is never guessed: what names no country, or could name two, is given back as typed", () => {
-    for (const text of ["Atlantis", "Korea", "Colomb", "co", "Europe", "N/A", ""]) {
+  it("a name that fits more than one country is not looked up at all: it is asked about, with the countries it fits", () => {
+    // In whichever language the page is, and in whichever of the three the name is written.
+    const fits: [string, string[]][] = [
+      ["Congo", ["CD", "CG"]],
+      ["congo", ["CD", "CG"]],
+      ["el Congo", ["CD", "CG"]],
+      ["Korea", ["KP", "KR"]],
+      ["Corea", ["KP", "KR"]],
+      ["Coreia", ["KP", "KR"]],
+      ["Guinea", ["GN", "GQ", "GW", "PG"]],
+      ["Guiné", ["GN", "GQ", "GW", "PG"]],
+      ["Sudan", ["SD", "SS"]],
+      ["Sudán", ["SD", "SS"]],
+      ["Sudão", ["SD", "SS"]],
+      ["China", ["CN", "HK", "MO"]],
+      ["Georgia", ["GE", "GS"]],
+      ["Samoa", ["AS", "WS"]],
+      ["Netherlands", ["BQ", "NL"]],
+      ["the Netherlands", ["BQ", "NL"]],
+      ["Países Baixos", ["BQ", "NL"]],
+      ["Virgin Islands", ["VG", "VI"]],
+      ["U.S.", ["UM", "US", "VI"]],
+      ["EE. UU.", ["UM", "US", "VI"]],
+      ["EUA", ["UM", "US", "VI"]],
+    ];
+    for (const lang of LANGS) {
+      for (const [text, codes] of fits) {
+        const read = readCountry(text, lang);
+        expect(read.code, text).toBeNull();
+        expect([...read.candidates].sort(), text).toEqual(codes);
+        expect(parseCountry(text, lang), text).toBeNull();
+      }
+    }
+    // Which of them a name is, is the chair's to say; and then it is that one, in every row.
+    const meant = new Map([[readCountry("Congo", "en").key, "CD"]]);
+    expect(readCountry("Congo", "en", meant)).toMatchObject({ code: "CD", candidates: [] });
+    expect(readCountry("el CONGO.", "es", meant).code).toBe("CD");
+    // An answer that is none of the countries the name fits decides nothing.
+    expect(readCountry("Congo", "en", new Map([["congo", "CO"]])).code).toBeNull();
+    // A code is a code, whatever names it is a part of; and a whole name that fits one only.
+    for (const [text, code] of [
+      ["CD", "CD"],
+      ["CN", "CN"],
+      ["Congo - Kinshasa", "CD"],
+      ["South Sudan", "SS"],
+      ["Equatorial Guinea", "GQ"],
+      ["Guinea-Bissau", "GW"],
+      ["Papua New Guinea", "PG"],
+      ["North Korea", "KP"],
+      ["Niger", "NE"],
+      ["Dominica", "DM"],
+      ["Ireland", "IE"],
+    ] as const) {
+      expect(readCountry(text, "en"), text).toMatchObject({ code, candidates: [] });
+    }
+    // The list is made from the app's own lists of names: every whole name of a country that
+    // is also a part of another country's name is asked about, in each language.
+    for (const lang of LANGS) {
+      for (const code of COUNTRY_CODES) {
+        const name = countryAsText(code, lang);
+        expect(readCountry(name, lang).code, `${code} ${name}`).toBe(code);
+      }
+    }
+    // A word that is in the names of many countries is no name of a country at all.
+    for (const text of ["Islands", "Islas", "de"]) {
+      expect(readCountry(text, "en"), text).toMatchObject({ code: null, candidates: [] });
+    }
+  });
+
+  it("a part of a country is not another name for it, and is given back as typed", () => {
+    for (const text of ["England", "Scotland", "Wales", "Inglaterra", "Britain"]) {
+      for (const lang of LANGS) {
+        expect(readCountry(text, lang), text).toMatchObject({ code: null, candidates: [] });
+      }
+    }
+  });
+
+  it("is never guessed: what names no country, or more than one, is given back as typed", () => {
+    for (const text of ["Atlantis", "Korea", "Congo", "Colomb", "co", "Europe", "N/A", ""]) {
       expect(parseCountry(text, "en"), text).toBeNull();
     }
     const { roles, rows } = read(
-      "a@example.org\tColombia\nb@example.org\tAtlantis\nc@example.org\tBrasil\nd@example.org\tKorea\ne@example.org\t-",
+      "a@example.org\tColombia\nb@example.org\tAtlantis\nc@example.org\tBrasil\nd@example.org\tKorea\ne@example.org\t-\nf@example.org\tCongo",
     );
+    // A name that fits several countries is still a country's name: the column is found.
     expect(roles).toEqual(["email", "country"]);
-    expect(rows.map((r) => [r.country, r.countryUnknown])).toEqual([
-      ["CO", ""],
-      [null, "Atlantis"],
-      ["BR", ""],
-      [null, "Korea"],
-      [null, ""],
+    expect(rows.map((r) => [r.country, r.countryUnknown, r.countryChoice?.candidates])).toEqual([
+      ["CO", "", undefined],
+      [null, "Atlantis", undefined],
+      ["BR", "", undefined],
+      [null, "Korea", ["KP", "KR"]],
+      [null, "", undefined],
+      [null, "Congo", ["CD", "CG"]],
     ]);
     // What was not understood keeps a row from nothing, and is not sent.
-    expect(rows.map((r) => r.problem)).toEqual([null, null, null, null, null]);
-    expect(sentRow(rows[1] as ListRow, "en")).toEqual({
-      email: "b@example.org",
-      languages: [],
-      lang: "en",
-    });
+    expect(rows.map((r) => r.problem)).toEqual([null, null, null, null, null, null]);
+    for (const row of [rows[1], rows[3], rows[5]]) {
+      expect(sentRow(row as ListRow, "en")).toEqual({
+        email: row?.email,
+        languages: [],
+        lang: "en",
+      });
+    }
+    // Once the chair has said which Congo, the rows that say Congo have it; the others stay.
+    const got = readList("a@example.org\tCongo\nb@example.org\tKorea\nc@example.org\tcongo");
+    if (!got.ok) throw new Error("not read");
+    const meant = new Map([["congo", "CG"]]);
+    const chosen = listRows(got.grid, recognizeColumns(got.grid, "en"), "en", meant);
+    expect(chosen.map((r) => [r.country, r.countryUnknown, r.countryChoice === null])).toEqual([
+      ["CG", "", true],
+      [null, "Korea", false],
+      ["CG", "", true],
+    ]);
+    // And the row's form, read again with what the chair said, is the same row.
+    for (const row of chosen) expect(understand(row.text, row.line, "en", meant)).toEqual(row);
   });
 
   it("every code and every name the profile form offers is read back", () => {
@@ -606,6 +708,11 @@ describe("a country", () => {
         expect(parseCountry(text.country, lang), `${code} ${text.country}`).toBe(code);
       }
     }
+    // By its name where the name reads back; by its code where the name fits several.
+    expect(countryAsText("CO", "en")).toBe("Colombia");
+    expect(countryAsText("CN", "en")).toBe("CN");
+    expect(countryAsText("SD", "es")).toBe("SD");
+    expect(countryAsText("CN", "en", new Map([["china", "CN"]]))).toBe("China");
   });
 });
 
@@ -624,6 +731,9 @@ describe("the languages", () => {
       ["Spanish (native), English (fluent)", ["es", "en"]],
       ["Chinese (Mandarin)", ["zh"]],
       ["Castellano", ["es"]],
+      ["Castilian", ["es"]],
+      ["Castelhano", ["es"]],
+      ["Farsi", ["fa"]],
       ["Norwegian Bokmål", ["nb"]],
       ["Nahuatl | Wayuunaiki", ["nah", "guc"]],
       ["Spanish, spanish, ES", ["es"]],
@@ -647,6 +757,38 @@ describe("the languages", () => {
       unknown: ["a bit of Spanish"],
     });
     expect(parseLanguages("many", "en")).toEqual({ codes: [], unknown: ["many"] });
+    // In brackets after a name is the kind that is meant, which the list does not hold; but
+    // where the two together are an entry of the list, they are that entry and no other.
+    for (const [text, codes] of [
+      ["Portuguese (Brazil)", ["pt"]],
+      ["English (US)", ["en"]],
+      ["French (CA)", ["fr"]],
+      ["Norwegian", ["no"]],
+      ["Norwegian (Nynorsk)", ["nn"]],
+      ["Norwegian (Bokmål)", ["nb"]],
+      ["Sami (Northern)", ["se"]],
+      ["Gaelic (Scottish)", ["gd"]],
+    ] as const) {
+      expect(parseLanguages(text, "en"), text).toEqual({ codes, unknown: [] });
+    }
+    expect(parseLanguages("(Mandarin)", "en")).toEqual({ codes: [], unknown: ["(Mandarin)"] });
+    // A language the list does not have is not rewritten into one it has.
+    for (const lang of LANGS) {
+      for (const text of [
+        "Cantonese",
+        "Mandarin",
+        "Mandarin Chinese",
+        "Mandarim",
+        "Brazilian Portuguese",
+        "Português do Brasil",
+      ]) {
+        expect(parseLanguages(text, lang), text).toEqual({ codes: [], unknown: [text] });
+      }
+      expect(parseLanguages("English, Cantonese", lang)).toEqual({
+        codes: ["en"],
+        unknown: ["Cantonese"],
+      });
+    }
     // A code that is in no list of the app is not one the page knows.
     expect(parseLanguages("quc, pt-BR", "en")).toEqual({ codes: [], unknown: ["quc", "pt-BR"] });
   });
@@ -790,6 +932,7 @@ describe("what the chair corrects", () => {
       affiliation: "Universidad del Norte",
       country: "CO",
       countryUnknown: "",
+      countryChoice: null,
       languages: ["es"],
       languagesUnknown: ["klingon"],
       problem: null,
@@ -833,10 +976,94 @@ describe("rows given back as text", () => {
     expect(listAsText(rows, "en")).toBe(
       [
         "Email,Name,Affiliation,Country,Languages",
-        'ana@example.org,"Ana Pérez, PhD","University of California, Berkeley",Colombia,Spanish; English',
-        'joao@example.org,"João ""Jo"" Silva",,Portugal,Portuguese',
-        "kim@example.org,,,,",
+        '"ana@example.org","Ana Pérez, PhD","University of California, Berkeley","Colombia","Spanish; English"',
+        '"joao@example.org","João ""Jo"" Silva","","Portugal","Portuguese"',
+        '"kim@example.org","","","",""',
       ].join("\n"),
+    );
+  });
+
+  it("cannot run as a formula in a spreadsheet, and pasted here again are the same rows", () => {
+    // What a spreadsheet would run: a cell that begins with =, +, - or @.
+    const { rows } = read(
+      [
+        "Name\tEmail\tAffiliation",
+        '=IMPORTDATA("https://example.org/x")\ta@example.org\t=1+1',
+        "+Ana\t+b@example.org\t-Dept",
+        "@handle\t-c@example.org\t@example",
+        "'=kept as typed\td@example.org\t''+two",
+      ].join("\n"),
+    );
+    expect(rows.map((r) => [r.email, r.name, r.affiliation, r.problem])).toEqual([
+      ["a@example.org", '=IMPORTDATA("https://example.org/x")', "=1+1", null],
+      ["+b@example.org", "+Ana", "-Dept", null],
+      ["-c@example.org", "@handle", "@example", null],
+      // An apostrophe before such a character is the safe form, taken off as it is read.
+      ["d@example.org", "=kept as typed", "'+two", null],
+    ]);
+    const text = listAsText(rows, "en");
+    expect(text.split("\n")).toEqual([
+      "Email,Name,Affiliation,Country,Languages",
+      `"a@example.org","'=IMPORTDATA(""https://example.org/x"")","'=1+1","",""`,
+      `"'+b@example.org","'+Ana","'-Dept","",""`,
+      `"'-c@example.org","'@handle","'@example","",""`,
+      `"d@example.org","'=kept as typed","''+two","",""`,
+    ]);
+    expect(people(text)).toEqual(rows.map(said));
+  });
+
+  it("no cell of it begins as a formula does, and it reads back, whatever the rows hold", () => {
+    // (Not "'@x": something, an at sign, something is an address wherever it stands.)
+    const start = fc.constantFrom("=", "+", "-", "@", "'", "'=", "''+", "'-", "", "", "");
+    const rest = fc.constantFrom(
+      "1+1",
+      "SUM(A1:A9)",
+      'HYPERLINK("https://example.org","x")',
+      "Ana",
+      "Pérez",
+      "cmd|' /C calc'!A0",
+      "Universidad del Norte",
+      "a, b",
+      'say "hi"',
+    );
+    const value = fc.tuple(start, rest).map(([a, b]) => `${a}${b}`);
+    const person = fc.record({
+      n: fc.integer({ min: 1, max: 60 }),
+      lead: fc.constantFrom("", "+", "-", "'", "_"),
+      name: value,
+      affiliation: value,
+    });
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(person, { minLength: 1, maxLength: 10, selector: (p) => p.n }),
+        fc.constantFrom(...LANGS),
+        (list, lang) => {
+          const rows = list.map((p, i) =>
+            understand(
+              {
+                email: `${p.lead}person-${p.n}@example.org`,
+                name: p.name,
+                affiliation: p.affiliation,
+                country: "",
+                languages: "",
+              },
+              i + 1,
+              lang,
+            ),
+          );
+          expect(rows.every((r) => r.problem === null)).toBe(true);
+          const text = listAsText(rows, lang);
+          // Every cell is in quotes, and none begins, inside them, with what starts a formula.
+          for (const line of text.split("\n").slice(1)) {
+            const cells = line.match(/"(?:[^"]|"")*"/g) ?? [];
+            expect(cells).toHaveLength(5);
+            for (const cell of cells) expect(cell, line).not.toMatch(/^"[=+\-@\t\r]/);
+          }
+          // And pasted here again, it is the rows it was made from.
+          expect(people(text, lang)).toEqual(rows.map(said));
+        },
+      ),
+      RUNS,
     );
   });
 
@@ -889,6 +1116,278 @@ describe("rows given back as text", () => {
       ),
       RUNS,
     );
+  });
+});
+
+describe("a name and an affiliation are never told apart silently", () => {
+  /** What the columns were taken for, what the page was unsure of, and who the rows are. */
+  const told = (text: string) => {
+    const got = readList(text);
+    if (!got.ok) throw new Error(`not read: ${got.problem}`);
+    const { roles, unsure } = recognizeList(got.grid, "en");
+    return {
+      roles,
+      unsure,
+      who: listRows(got.grid, roles, "en").map((r) => [r.name, r.affiliation]),
+    };
+  };
+
+  it("two columns that could each be the name are taken in the usual order, and the page is told to say so", () => {
+    // No headings, and institutions with none of the words the page knows them by.
+    const usual = told(
+      "Ana Pérez,Tinderbox Arts,ana@example.org\nJoão Silva,Babel Ink,joao@example.org",
+    );
+    expect(usual.roles).toEqual(["name", "affiliation", "email"]);
+    expect(usual.unsure).toEqual({ columns: [0, 1], taken: "name_affiliation" });
+    expect(usual.who).toEqual([
+      ["Ana Pérez", "Tinderbox Arts"],
+      ["João Silva", "Babel Ink"],
+    ]);
+    // An institution of several words is not the name because it has more words.
+    const longer = told(
+      "Ana Pérez,Electronic Literature Org,ana@example.org\nJoão Silva,The Babel Ink Works,joao@example.org",
+    );
+    expect(longer.who[0]).toEqual(["Ana Pérez", "Electronic Literature Org"]);
+    expect(longer.unsure).toEqual({ columns: [0, 1], taken: "name_affiliation" });
+    // Written the other way round, the page cannot know: the same order, and the same warning,
+    // which is what lets the chair put it right.
+    const turned = told(
+      "Tinderbox Arts,Ana Pérez,ana@example.org\nBabel Ink,João Silva,joao@example.org",
+    );
+    expect(turned.unsure).toEqual({ columns: [0, 1], taken: "name_affiliation" });
+    // With the address between them, too.
+    expect(
+      told("Ana Pérez,ana@example.org,Tinderbox Arts\nJoão Silva,joao@example.org,Babel Ink")
+        .unsure,
+    ).toEqual({ columns: [0, 2], taken: "name_affiliation" });
+  });
+
+  it("the reviewer's rows are read as they were meant: the person is the name, in either order of clear words", () => {
+    // An institution called by a word institutions are called by is plainly the affiliation.
+    const first = told(
+      "Ana Pérez,Electronic Literature Organization,ana@example.org\nJoão Silva,Museum of Imaginary Books,joao@example.org",
+    );
+    expect(first.roles).toEqual(["name", "affiliation", "email"]);
+    expect(first.who).toEqual([
+      ["Ana Pérez", "Electronic Literature Organization"],
+      ["João Silva", "Museum of Imaginary Books"],
+    ]);
+    expect(first.unsure).toBeNull();
+    // The institution first, then the name: decided by the same words, and nothing to ask.
+    const second = told(
+      "Universidad del Norte,Ana Pérez,ana@example.org\nUniversidade de Lisboa,João Silva,joao@example.org",
+    );
+    expect(second.roles).toEqual(["affiliation", "name", "email"]);
+    expect(second.who).toEqual([
+      ["Ana Pérez", "Universidad del Norte"],
+      ["João Silva", "Universidade de Lisboa"],
+    ]);
+    expect(second.unsure).toBeNull();
+    // The reviewer's institution, written first: the one word it is called by decides.
+    const third = told(
+      "Electronic Literature Organization,Ana Pérez,ana@example.org\nInvented Letters Organisation,João Silva,joao@example.org",
+    );
+    expect(third.roles).toEqual(["affiliation", "name", "email"]);
+    expect(third.who).toEqual([
+      ["Ana Pérez", "Electronic Literature Organization"],
+      ["João Silva", "Invented Letters Organisation"],
+    ]);
+    expect(third.unsure).toBeNull();
+  });
+
+  it("with headings, both orders are read by the headings, and nothing is asked", () => {
+    const named = told("Name,Affiliation,Email\nAna Pérez,Tinderbox Arts,ana@example.org");
+    expect(named.roles).toEqual(["name", "affiliation", "email"]);
+    expect(named.who).toEqual([["Ana Pérez", "Tinderbox Arts"]]);
+    expect(named.unsure).toBeNull();
+    const turned = told("Affiliation,Name,Email\nTinderbox Arts,Ana Pérez,ana@example.org");
+    expect(turned.roles).toEqual(["affiliation", "name", "email"]);
+    expect(turned.who).toEqual([["Ana Pérez", "Tinderbox Arts"]]);
+    expect(turned.unsure).toBeNull();
+    // In Spanish and in Portuguese alike.
+    expect(told("Institución;Nombre;Correo\nTinderbox Arts;Ana Pérez;ana@example.org").who).toEqual(
+      [["Ana Pérez", "Tinderbox Arts"]],
+    );
+    expect(told("Instituição\tNome\tE-mail\nBabel Ink\tJoão Silva\tjoao@example.org").who).toEqual([
+      ["João Silva", "Babel Ink"],
+    ]);
+  });
+
+  it("where the name is plain, the other column is the affiliation, and nothing is asked", () => {
+    // The words before an address in angle brackets are the person's name.
+    const angle = told(
+      "Ana Pérez <ana@example.org>, Tinderbox Arts\nJoão Silva <joao@example.org>, Babel Ink",
+    );
+    expect(angle.who).toEqual([
+      ["Ana Pérez", "Tinderbox Arts"],
+      ["João Silva", "Babel Ink"],
+    ]);
+    expect(angle.unsure).toBeNull();
+    // So are names written family name first, wherever their column stands.
+    const family = told(
+      'Tinderbox Arts,"Pérez, Ana",ana@example.org\nBabel Ink,"Silva, João",joao@example.org',
+    );
+    expect(family.roles).toEqual(["affiliation", "name", "email"]);
+    expect(family.who).toEqual([
+      ["Ana Pérez", "Tinderbox Arts"],
+      ["João Silva", "Babel Ink"],
+    ]);
+    expect(family.unsure).toBeNull();
+  });
+
+  it("two columns of single words are taken for a given name and a family name, and that is said too", () => {
+    const single = told("Ana,Brown,ana@example.org\nJoão,Acme,joao@example.org");
+    expect(single.roles).toEqual(["givenName", "familyName", "email"]);
+    expect(single.unsure).toEqual({ columns: [0, 1], taken: "given_family" });
+    // Beside a column that is plainly the affiliation, they are the two halves of a name.
+    const clear = told(
+      "Ana,Pérez,Universidad del Norte,ana@example.org\nJoão,Silva,Universidade de Lisboa,joao@example.org",
+    );
+    expect(clear.roles).toEqual(["givenName", "familyName", "affiliation", "email"]);
+    expect(clear.unsure).toBeNull();
+  });
+});
+
+describe("a correction is one detail of one row", () => {
+  const text = [
+    "Name\tEmail\tAffiliation",
+    "Row One\tone@example.org\tInstitute One",
+    "Row Two\ttwo@example.org\tInstitute Two",
+    "Row Three\tthree@example.org\tInstitute Three",
+  ].join("\n");
+  const got = readList(text);
+  if (!got.ok) throw new Error("not read");
+  const { grid } = got;
+  const roles = recognizeColumns(grid, "en");
+
+  it("everything else of the row follows the columns as they now stand: what is sent is what is shown", () => {
+    const base = listRows(grid, roles, "en");
+    // The chair corrects the address of the second row, and nothing else of it.
+    const row = base[1] as ListRow;
+    const edit = editOf(row, { ...row.text, email: " SECOND@Example.org " }, row.text);
+    expect(edit).toEqual({ email: " SECOND@Example.org " });
+    expect(sentRow(withEdit(row, edit, "en"), "en")).toEqual({
+      email: "second@example.org",
+      name: "Row Two",
+      affiliation: "Institute Two",
+      languages: [],
+      lang: "en",
+    });
+    // Then the third column is said to be nothing the page uses.
+    const after = listRows(grid, withRole(roles, 2, "none"), "en");
+    const corrected = withEdit(after[1] as ListRow, edit, "en");
+    // The row keeps the address the chair typed, and has no affiliation: no row has one.
+    expect(sentRow(corrected, "en")).toEqual({
+      email: "second@example.org",
+      name: "Row Two",
+      languages: [],
+      lang: "en",
+    });
+    expect(corrected.affiliation).toBe("");
+    expect(after.map((r) => r.affiliation)).toEqual(["", "", ""]);
+    // And the column given back, the row has what the column says again.
+    expect(withEdit(base[1] as ListRow, edit, "en").affiliation).toBe("Institute Two");
+  });
+
+  it("a detail the chair corrected stays corrected whatever the columns become, and only that detail", () => {
+    const base = listRows(grid, roles, "en");
+    const row = base[2] as ListRow;
+    const edit = editOf(row, { ...row.text, affiliation: "Typed By The Chair" }, row.text);
+    expect(edit).toEqual({ affiliation: "Typed By The Chair" });
+    // The name's column is taken away: the name goes, the corrected affiliation stays.
+    const after = listRows(grid, withRole(roles, 0, "none"), "en");
+    expect(said(withEdit(after[2] as ListRow, edit, "en"))).toEqual({
+      ...nobody("three@example.org"),
+      affiliation: "Typed By The Chair",
+    });
+  });
+
+  it("corrections add up, and one put back as the columns give it is no correction any more", () => {
+    const row = listRows(grid, roles, "en")[0] as ListRow;
+    let edit: RowEdit = editOf(row, { ...row.text, name: "Corrected Name" }, row.text);
+    let shown = withEdit(row, edit, "en").text;
+    // The form is opened again, showing the corrected name; now the address is changed.
+    edit = editOf(row, { ...shown, email: "first@example.org" }, shown, edit);
+    expect(edit).toEqual({ name: "Corrected Name", email: "first@example.org" });
+    shown = withEdit(row, edit, "en").text;
+    // The name is typed back as it was pasted: it follows the column again.
+    edit = editOf(row, { ...shown, name: "Row One" }, shown, edit);
+    expect(edit).toEqual({ email: "first@example.org" });
+    // Leaving the form without changing anything changes nothing.
+    shown = withEdit(row, edit, "en").text;
+    expect(editOf(row, shown, shown, edit)).toEqual(edit);
+    expect(withEdit(row, {}, "en")).toBe(row);
+    expect(withEdit(row, undefined, "en")).toBe(row);
+  });
+});
+
+describe("what is no list is refused before anything is built from it", () => {
+  it("a piece of text longer than anything about a person is, at once", () => {
+    // The reviewer's line: 300,000 characters shaped like an address.
+    const line = `${"a".repeat(299_980)}@example.org`;
+    const started = performance.now();
+    expect(readList(line)).toEqual({ ok: false, problem: "too_long", characters: line.length });
+    expect(performance.now() - started).toBeLessThan(200);
+    // A cell of a thousand characters is the longest there is.
+    const cell = (n: number) => `ana@example.org\t${"n".repeat(n)}`;
+    expect(readList(cell(MOST_CELL)).ok).toBe(true);
+    expect(readList(cell(MOST_CELL + 1))).toEqual({
+      ok: false,
+      problem: "too_long",
+      characters: MOST_CELL + 1,
+    });
+    // Measured as the cell it is: one that holds commas, in a list divided by tabs.
+    const withCommas = `ana@example.org\t${"word, ".repeat(250)}`;
+    expect(readList(withCommas)).toMatchObject({ ok: false, problem: "too_long" });
+    // And one in quotes, over several lines.
+    expect(readList(`ana@example.org,"${"line\n".repeat(400)}"`)).toMatchObject({
+      ok: false,
+      problem: "too_long",
+    });
+  });
+
+  it("more rows than a list may have, at once, with how many people it has", () => {
+    const rows = (n: number) =>
+      Array.from({ length: n }, (_, i) => `Person ${i}\tperson-${i}@example.org\tColombia`);
+    const started = performance.now();
+    expect(readList(rows(5000).join("\n"))).toEqual({ ok: false, problem: "too_many", rows: 5000 });
+    expect(performance.now() - started).toBeLessThan(200);
+    // A row of headings is no person.
+    expect(readList(["Name\tEmail\tCountry", ...rows(5000)].join("\n"))).toEqual({
+      ok: false,
+      problem: "too_many",
+      rows: 5000,
+    });
+    expect(readList(["Name\tEmail\tCountry", ...rows(500)].join("\n")).ok).toBe(true);
+    expect(readList(["Name,Email,Country", ...rows(501)].join("\n").replace(/\t/g, ","))).toEqual({
+      ok: false,
+      problem: "too_many",
+      rows: 501,
+    });
+    // Cells in quotes may run over lines: then the rows are counted as rows.
+    const quoted = Array.from({ length: 300 }, (_, i) => `"Person\n${i}",p${i}@example.org`);
+    const read = readList(quoted.join("\n"));
+    expect(read.ok && read.grid.rows.length).toBe(300);
+  });
+
+  it("is measured first: among thousands of lines, the endless piece is what is said", () => {
+    // Counting the rows as rows would mean building them: the piece is found before that.
+    const rows = Array.from({ length: 5000 }, (_, i) => `Person ${i}\tperson-${i}@example.org`);
+    rows[2500] = `Person\t${"x".repeat(2000)}@example.org`;
+    expect(readList(rows.join("\n"))).toEqual({
+      ok: false,
+      problem: "too_long",
+      characters: 2012,
+    });
+  });
+
+  it("text that is shown and cannot be used is shown by its beginning", () => {
+    expect(shortened("ana@example.org")).toBe("ana@example.org");
+    expect(shortened("x".repeat(80))).toBe("x".repeat(80));
+    expect(shortened("x".repeat(81))).toBe(`${"x".repeat(79)}…`);
+    expect(shortened("abcdef", 4)).toBe("abc…");
+    // Cut between characters, never inside one.
+    expect(shortened("😀😀😀😀😀", 3)).toBe("😀😀…");
   });
 });
 
@@ -950,7 +1449,7 @@ describe("whatever is pasted", () => {
         const got: ReadList = readList(text);
         if (!got.ok) {
           // (A row of many cells, each an address beside a name, is wider than a list may be.)
-          expect(["empty", "too_wide"]).toContain(got.problem);
+          expect(["empty", "too_wide", "too_long"]).toContain(got.problem);
           return;
         }
         const roles = recognizeColumns(got.grid, lang);

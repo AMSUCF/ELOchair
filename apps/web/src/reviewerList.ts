@@ -1,4 +1,5 @@
 import {
+  csvCell,
   isTestAddress,
   LIMITS,
   ROLE_INVITATIONS,
@@ -25,6 +26,11 @@ import { COUNTRY_CODES, countryCode, countryName, languageCode, languageName } f
  * Only an address is ever certain: it is the one thing a row needs, and it is found wherever
  * it stands in the row. A country and a language count only if they are in the lists the app
  * already has (names.ts): their names in English, Spanish and Portuguese, and their codes.
+ *
+ * Nothing is decided silently. A name that fits more than one country is asked about, with the
+ * countries it fits. Two columns of text that could each be the name are taken in the usual
+ * order, and the page is told to say so (recognizeList). And a list that is no list (too many
+ * rows, a piece of text too long to be about a person) is refused before anything is built.
  */
 
 /**
@@ -80,9 +86,9 @@ const plain = (text: string): string =>
 /* ------------------------------------------------------------------------------------------ */
 
 /**
- * Names people write for a country that are not the names the lists have. Each stands for one
- * country and no other; a name that could be two countries ("Korea", "Congo") is not here, and
- * is shown as not understood.
+ * Other names for a country of the list: each is another name for that one entry, and for no
+ * other. A part of a country (England, Scotland) is not its name, and is not here. Written as
+ * `plain` writes them.
  */
 const COUNTRY_ALSO: Readonly<Record<string, string>> = {
   usa: "US",
@@ -97,16 +103,8 @@ const COUNTRY_ALSO: Readonly<Record<string, string>> = {
   uk: "GB",
   "u k": "GB",
   "great britain": "GB",
-  britain: "GB",
-  england: "GB",
-  scotland: "GB",
-  wales: "GB",
-  "northern ireland": "GB",
   "gran bretana": "GB",
   "gra bretanha": "GB",
-  inglaterra: "GB",
-  escocia: "GB",
-  "the netherlands": "NL",
   holland: "NL",
   holanda: "NL",
   "czech republic": "CZ",
@@ -132,46 +130,167 @@ const COUNTRY_ALSO: Readonly<Record<string, string>> = {
   vatican: "VA",
 };
 
-/**
- * The country a cell names, as its two-letter code, or null: a name in any of the app's three
- * languages, a code of the list in capitals ("CO"), or one of the few other names above.
- */
-export function parseCountry(text: string, lang: Lang): string | null {
-  const typed = clean(text);
-  if (!typed) return null;
-  // As it is written ("EE. UU." ends in a dot), then without what may follow it in a list.
-  const listed = countryCode(typed, lang) ?? countryCode(typed.replace(/[.,;]+$/, ""), lang);
-  if (listed) return listed;
-  const also = COUNTRY_ALSO[plain(typed)];
-  return also && COUNTRY_CODES.includes(also) ? also : null;
+/** The languages names are read in: the app's three, and Brazil's Portuguese (as in names.ts). */
+const NAME_LOCALES = ["en", "es", "pt-PT", "pt"];
+
+/** A country as the page read it: its code; or, where the name fits several, which they are. */
+export type CountryRead = {
+  code: string | null;
+  /**
+   * The countries the name fits, when it fits more than one and nobody has said which is
+   * meant (their codes, in the order of the list); else none.
+   */
+  candidates: string[];
+  /** What a choice among them is kept under: the name as it is compared. */
+  key: string;
+};
+
+/** More candidates than these is no name of a country at all ("islands", "de"). */
+const MOST_CANDIDATES = 5;
+
+let everyName: { code: string; words: string[] }[] | null = null;
+/** Every name of every country of the list, in every language names are read in, as words. */
+function countryNames(): { code: string; words: string[] }[] {
+  if (everyName) return everyName;
+  const all: { code: string; words: string[] }[] = [];
+  for (const locale of NAME_LOCALES) {
+    const display = new Intl.DisplayNames([locale], { type: "region", fallback: "none" });
+    for (const code of COUNTRY_CODES) {
+      const name = display.of(code);
+      if (name) all.push({ code, words: plain(name).split(" ") });
+    }
+  }
+  for (const [name, code] of Object.entries(COUNTRY_ALSO)) {
+    all.push({ code, words: name.split(" ") });
+  }
+  everyName = all;
+  return all;
 }
 
-/** Names people write for a language that the lists do not have. */
+const fitted = new Map<string, string[]>();
+/**
+ * The countries a name fits: those with a name, in any of the languages, that holds these
+ * words as whole words, one after the other. "Congo" fits two, "Guinea" four, "Colombia" one.
+ * Made from the lists the app has, not from a list kept by hand.
+ */
+function countriesNamed(key: string): string[] {
+  const known = fitted.get(key);
+  if (known) return known;
+  const words = key.split(" ");
+  const fits = new Set<string>();
+  for (const name of countryNames()) {
+    for (let at = 0; at + words.length <= name.words.length; at++) {
+      if (words.every((word, i) => name.words[at + i] === word)) {
+        fits.add(name.code);
+        break;
+      }
+    }
+  }
+  const codes = COUNTRY_CODES.filter((code) => fits.has(code));
+  // (A list of people names a few dozen countries: the memory this takes is small.)
+  if (fitted.size < 5000) fitted.set(key, codes);
+  return codes;
+}
+
+/** The article some languages put before a country's name: "the Netherlands", "la India". */
+const ARTICLE = /^(?:the|el|la|los|las|o|a|os|as)\s+/i;
+
+/**
+ * The country a cell names.
+ * - A code of the list in capitals ("CO") is that country.
+ * - A name that fits more than one country is not looked up at all: "Congo" is two countries
+ *   and "Guinea" is part of four names, "Sudan" and "China" among such names although each is
+ *   one country's own. It is given back with the countries it fits, for the chair to say which
+ *   is meant; `meant` holds what the chair said, by the name as it is compared.
+ * - Otherwise: a name in any of the app's three languages, or one of the few other names
+ *   above. With its article ("El Salvador") before without it ("the Netherlands").
+ */
+export function readCountry(
+  text: string,
+  lang: Lang,
+  meant?: ReadonlyMap<string, string>,
+): CountryRead {
+  const typed = clean(text);
+  const nothing = { code: null, candidates: [], key: "" };
+  if (!typed) return nothing;
+  if (/^[A-Z]{2}$/.test(typed) && COUNTRY_CODES.includes(typed)) {
+    return { code: typed, candidates: [], key: "" };
+  }
+  const forms = ARTICLE.test(typed) ? [typed, typed.replace(ARTICLE, "")] : [typed];
+  for (const form of forms) {
+    // As it is written ("EE. UU." ends in a dot), then without what may follow it in a list.
+    const bare = form.replace(/[.,;]+$/, "");
+    const key = plain(bare);
+    if (!key) continue;
+    const fits = countriesNamed(key);
+    if (fits.length > 1) {
+      const chosen = meant?.get(key);
+      if (chosen && fits.includes(chosen)) return { code: chosen, candidates: [], key };
+      return { code: null, candidates: fits.length <= MOST_CANDIDATES ? fits : [], key };
+    }
+    const code = countryCode(form, lang) ?? countryCode(bare, lang) ?? COUNTRY_ALSO[key] ?? null;
+    if (code && COUNTRY_CODES.includes(code)) return { code, candidates: [], key };
+  }
+  return nothing;
+}
+
+/** The country a cell names, as its code; null when it names none, or more than one. */
+export const parseCountry = (text: string, lang: Lang): string | null =>
+  readCountry(text, lang).code;
+
+/** A cell that speaks of a country: one it names, or a name that fits several. */
+const countryCell = (text: string, lang: Lang): boolean => {
+  const read = readCountry(text, lang);
+  return read.code !== null || read.candidates.length > 0;
+};
+
+/**
+ * A country as text that reads back as that country: its name in the language of the page, or
+ * its code where the name alone fits more than one country.
+ */
+export function countryAsText(
+  code: string,
+  lang: Lang,
+  meant?: ReadonlyMap<string, string>,
+): string {
+  const name = countryName(code, lang);
+  return readCountry(name, lang, meant).code === code ? name : code;
+}
+
+/**
+ * Other names for a language of the list: each is another name for that one entry. A language
+ * that the list does not have is not rewritten into one it has ("Cantonese" and "Mandarin" are
+ * not "Chinese", and "Brazilian Portuguese" is not the list's "Portuguese"): it is shown as
+ * not understood.
+ */
 const LANGUAGE_ALSO: Readonly<Record<string, string>> = {
   castellano: "es",
   castilian: "es",
   castelhano: "es",
-  mandarin: "zh",
-  "mandarin chinese": "zh",
-  mandarim: "zh",
-  cantonese: "zh",
   farsi: "fa",
-  "brazilian portuguese": "pt",
-  "portugues brasileiro": "pt",
-  "portugues de brasil": "pt",
-  "portugues do brasil": "pt",
 };
 
-/** One language by its name in any of the app's languages, or by its code in the list. */
+/**
+ * One language by its name in any of the app's languages, or by its code in the list.
+ *
+ * What stands in brackets after a name says which kind is meant ("Portuguese (Brazil)",
+ * "Chinese (Mandarin)"), and the list holds no kinds: the name before the brackets is the
+ * language the person said. Unless the two together are an entry of the list themselves:
+ * "Norwegian (Nynorsk)" is Norwegian Nynorsk, not Norwegian.
+ */
 function oneLanguage(text: string, lang: Lang): string | null {
   const typed = clean(text);
   if (!typed) return null;
-  const without = clean(typed.replace(/\([^()]*\)/g, " "));
+  const named = (name: string): string | null =>
+    languageCode(name, lang) ?? LANGUAGE_ALSO[plain(name)] ?? null;
+  const whole = named(typed);
+  if (whole) return whole;
+  const inside = [...typed.matchAll(/\(([^()]*)\)/g)].map((m) => clean(m[1] ?? "")).join(" ");
+  const outside = clean(typed.replace(/\([^()]*\)/g, " "));
+  if (!outside || outside === typed) return null;
   return (
-    languageCode(typed, lang) ??
-    (without ? languageCode(without, lang) : null) ??
-    LANGUAGE_ALSO[plain(without || typed)] ??
-    null
+    (inside ? (named(`${outside} ${inside}`) ?? named(`${inside} ${outside}`)) : null) ??
+    named(outside)
   );
 }
 
@@ -219,6 +338,13 @@ const SEPARATORS: Record<Exclude<Separator, "none">, string> = {
 };
 
 type RawRow = { line: number; cells: string[] };
+
+/**
+ * A cell as it was before it was made safe for a spreadsheet. The app writes a cell that could
+ * run as a formula with an apostrophe before it (csvCell), and so do people in a spreadsheet:
+ * the apostrophe is no part of what the cell says.
+ */
+const unguarded = (cell: string): string => cell.replace(/^'(?='*[=+\-@])/, "");
 
 /**
  * The text cut into rows, and each row into cells at `sep` ("" for no separator: one cell to a
@@ -273,7 +399,7 @@ function cut(text: string, sep: string): RawRow[] {
       cell += text[i];
       i += 1;
     }
-    cells.push(clean(cell));
+    cells.push(unguarded(clean(cell)));
     if (i >= end || text[i] === "\n") {
       finishRow();
       if (i >= end) break;
@@ -336,6 +462,38 @@ const AFFILIATION_WORDS = new RegExp(
     "independiente",
     "independente",
     "freelance\\p{L}*",
+    "organi[sz]ation",
+    "organización",
+    "organização",
+    "association",
+    "asociación",
+    "associação",
+    "society",
+    "sociedad",
+    "sociedade",
+    "council",
+    "consejo",
+    "conselho",
+    "ministry",
+    "ministerio",
+    "ministério",
+    "consortium",
+    "agency",
+    "agencia",
+    "agência",
+    "hospital",
+    "archives?",
+    "archivo",
+    "arquivo",
+    "gallery",
+    "galería",
+    "galeria",
+    "theatre",
+    "theater",
+    "teatro",
+    "publish\\p{L}*",
+    "editorial",
+    "editora",
   ].join("|")})(?![\\p{L}\\p{N}])`,
   "iu",
 );
@@ -356,7 +514,7 @@ const familyFirst = (first: string, given: string): boolean =>
   NAME_WORDS.test(first) &&
   NAME_WORDS.test(given) &&
   !AFFILIATION_WORDS.test(first) &&
-  parseCountry(first, "en") === null &&
+  !countryCell(first, "en") &&
   !languageWord(first);
 
 /** A name as it stands before an address in angle brackets: a few words, no digits. */
@@ -572,14 +730,23 @@ export type Grid = {
   rows: { line: number; cells: string[] }[];
   /** How many columns there are. */
   width: number;
+  /**
+   * The columns that are the words written before an address in angle brackets ("Ana Pérez
+   * <ana@example.org>"): what stands there is the person's name, beyond doubt.
+   */
+  named: number[];
 };
 
 export type ReadList =
   | { ok: true; grid: Grid }
-  /** Nothing to read; more rows than a list may have; or more columns (each says how many). */
+  /**
+   * Nothing to read; more rows than a list may have; more columns; or a piece of text longer
+   * than anything about a person is (each says how many).
+   */
   | { ok: false; problem: "empty" }
   | { ok: false; problem: "too_many"; rows: number }
-  | { ok: false; problem: "too_wide"; columns: number };
+  | { ok: false; problem: "too_wide"; columns: number }
+  | { ok: false; problem: "too_long"; characters: number };
 
 /** The most characters a pasted list may have: far more than 500 rows of people need. */
 const MOST_CHARACTERS = 400_000;
@@ -588,6 +755,55 @@ const MOST_CHARACTERS = 400_000;
  * hundreds of cells is something else that was pasted by mistake, and is not laid out.
  */
 export const MOST_COLUMNS = 40;
+/**
+ * The most characters one cell may have. The longest thing kept about a person is an
+ * affiliation of 300 characters; a cell with a name and an address in it is a few hundred. A
+ * longer piece of text is something else, pasted by mistake.
+ */
+export const MOST_CELL = 1000;
+/** A piece of text too long to be about a person. */
+const tooLong = (characters: number): boolean => characters > MOST_CELL;
+
+/**
+ * How much there is, before anything is built from it: how many lines hold something, and how
+ * long the longest piece of text is between two of the things that can stand between cells (a
+ * tab, a comma, a semicolon, a line break). One pass, which keeps nothing.
+ */
+function measure(text: string): { lines: number; longest: number } {
+  let lines = 0;
+  let longest = 0;
+  let piece = 0;
+  let held = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    // 10 line feed, 9 tab, 44 comma, 59 semicolon.
+    if (c === 10 || c === 9 || c === 44 || c === 59) {
+      if (piece > longest) longest = piece;
+      piece = 0;
+      if (c === 10) {
+        if (held) lines += 1;
+        held = false;
+      }
+    } else {
+      piece += 1;
+      // 32 space.
+      if (c !== 32) held = true;
+    }
+  }
+  if (piece > longest) longest = piece;
+  if (held) lines += 1;
+  return { lines, longest };
+}
+
+/** Whether the cells of a row are headings: none holds an address, and one is a known word. */
+const isHeadings = (cells: readonly string[]): boolean =>
+  cells.every((c) => addressesIn(c).length === 0) && cells.some((c) => HEADING_OF.has(plain(c)));
+
+/** Whether a text begins with a row of headings, whatever stands between its cells. */
+function headed(text: string): boolean {
+  const first = text.split("\n", 30).find((line) => /\S/.test(line)) ?? "";
+  return ["\t", ",", ";"].some((sep) => isHeadings(cut(first, sep)[0]?.cells ?? []));
+}
 
 /**
  * The pasted text as a grid.
@@ -600,6 +816,10 @@ export const MOST_COLUMNS = 40;
  *   heading the page knows.
  */
 export function readList(text: string): ReadList {
+  // Refused before anything is built from it: a text far longer than a list of people is.
+  if (text.length > MOST_CHARACTERS) {
+    return { ok: false, problem: "too_many", rows: measure(text.replace(/\r\n?/g, "\n")).lines };
+  }
   const raw = text
     .replace(/^\u{FEFF}/u, "")
     .replace(/\r\n?|[\u{2028}\u{2029}]/gu, "\n")
@@ -607,8 +827,15 @@ export function readList(text: string): ReadList {
     // A name in a writer's quotes is a name in quotes.
     .replace(/[\u{201C}\u{201D}]/gu, '"');
   if (!/\S/.test(raw)) return { ok: false, problem: "empty" };
-  if (raw.length > MOST_CHARACTERS) {
-    return { ok: false, problem: "too_many", rows: raw.split("\n").length };
+  // And so are: a piece of text too long to be about a person, and more lines than a list has
+  // rows. (A cell in quotes may run over several lines: then the rows are counted below.)
+  const size = measure(raw);
+  if (tooLong(size.longest)) {
+    return { ok: false, problem: "too_long", characters: size.longest };
+  }
+  if (!raw.includes('"')) {
+    const people = size.lines - (headed(raw) ? 1 : 0);
+    if (people > ROLE_INVITATIONS.listRows) return { ok: false, problem: "too_many", rows: people };
   }
 
   let separator: Separator = "none";
@@ -657,11 +884,7 @@ export function readList(text: string): ReadList {
   // Headings: a first row without an address that has a heading the page knows.
   let headings: string[] | null = null;
   const first = rows[0] as RawRow;
-  if (
-    !addresses &&
-    first.cells.every((c) => addressesIn(c).length === 0) &&
-    first.cells.some((c) => HEADING_OF.has(plain(c)))
-  ) {
+  if (!addresses && isHeadings(first.cells)) {
     headings = first.cells;
     rows = rows.slice(1);
     if (rows.length === 0) return { ok: false, problem: "empty" };
@@ -669,14 +892,26 @@ export function readList(text: string): ReadList {
   if (rows.length > ROLE_INVITATIONS.listRows) {
     return { ok: false, problem: "too_many", rows: rows.length };
   }
+  // A cell may hold the commas of a list that is divided by tabs: measured again as it is.
+  let longest = 0;
+  for (const r of rows) for (const c of r.cells) if (c.length > longest) longest = c.length;
+  if (tooLong(longest)) return { ok: false, problem: "too_long", characters: longest };
 
   // A column in which a cell holds an address beside other words ("Ana Pérez
   // <ana@example.org>", "ana@example.org (Ana Pérez)") becomes three columns, for every row:
   // what stands before the address, the address, and what stands after it.
   let width = rows.reduce((most, r) => Math.max(most, r.cells.length), headings?.length ?? 0);
   if (width > MOST_COLUMNS) return { ok: false, problem: "too_wide", columns: width };
+  /** Columns of names beyond doubt, as they are numbered once every column is in its place. */
+  let named: number[] = addresses ? [0] : [];
   for (let col = width - 1; col >= 0; col--) {
     if (!rows.some((r) => beside(r.cells[col] ?? "") !== null)) continue;
+    // The columns to its right move two places; and the words before an address in angle
+    // brackets, where most of its cells are written so, are the name.
+    const angled = rows.filter((r) => ANGLE.test(r.cells[col] ?? "")).length;
+    const written = rows.filter((r) => (r.cells[col] ?? "") !== "").length;
+    named = named.map((n) => (n > col ? n + 2 : n));
+    if (angled * 2 >= written) named.push(col);
     const split = (cell: string): [string, string, string] =>
       beside(cell) ?? (addressesIn(cell).length > 0 ? ["", cell, ""] : [cell, "", ""]);
     rows = rows.map((r) => {
@@ -704,6 +939,7 @@ export function readList(text: string): ReadList {
     if (rows.some((r) => (r.cells[col] ?? "") !== "")) continue;
     for (const r of rows) r.cells.splice(col, 1);
     headings?.splice(col, 1);
+    named = named.filter((n) => n !== col).map((n) => (n > col ? n - 1 : n));
     width -= 1;
   }
   const wide = (cells: string[]) => [
@@ -717,6 +953,7 @@ export function readList(text: string): ReadList {
       headings: headings ? wide(headings) : null,
       rows: rows.map((r) => ({ line: r.line, cells: wide(r.cells) })),
       width,
+      named: named.sort((a, b) => a - b),
     },
   };
 }
@@ -755,7 +992,7 @@ function nameLike(cell: string, lang: Lang): boolean {
     (cell.match(/,/g) ?? []).length <= 1 &&
     /^["(]?[\p{L}\p{M}][\p{L}\p{M}.'’"()-]*(?: [\p{L}\p{M}.'’"()-]+){0,5}$/u.test(words) &&
     !AFFILIATION_WORDS.test(cell) &&
-    parseCountry(cell, lang) === null &&
+    !countryCell(cell, lang) &&
     !languageWord(cell)
   );
 }
@@ -775,19 +1012,43 @@ const TITLE =
   /^(?:dr|dra|prof|profa|professor|professora|profesor|profesora|mr|mrs|ms|mx|miss|sr|sra|srta|mtro|mtra|lic|ing)\.?[ªº]?$/iu;
 
 /**
+ * Two columns the page could not tell apart, and what it took them for: the usual order (the
+ * name, then the affiliation), or a given name and a family name. The page says so at the
+ * columns, so that the chair checks them.
+ */
+export type Unsure = {
+  columns: [number, number];
+  taken: "name_affiliation" | "given_family";
+};
+
+/** A name written family name first: "Pérez, Ana". */
+const familyGiven = (cell: string): boolean => {
+  const [first, given, more] = cell.split(",").map((part) => part.trim());
+  return more === undefined && given !== undefined && familyFirst(first ?? "", given);
+};
+
+/**
  * What each column of a list holds: by its heading where the first row is headings and the
  * heading is one the page knows, and otherwise by what is in it.
  * - The address: the column in which most cells hold an address.
  * - The country and the languages: a column in which half the cells or more are a country, or
- *   name languages, of the lists the app has. Capitals decide between the two codes ("ES" is Spain,
- *   "es" is Spanish).
- * - The affiliation: a column with the words institutions are called by; or else the column of
- *   text that is left once the name is found.
- * - The name: the first column of names. Two columns of single names side by side are the
- *   given name and the family name.
+ *   name languages, of the lists the app has. Capitals decide between the two codes ("ES" is
+ *   Spain, "es" is Spanish).
+ * - The affiliation, where it is plain: a column in which half the cells or more have a word
+ *   institutions are called by.
+ * - The name, where it is plain: the words before an address in angle brackets, or a column of
+ *   names written family name first ("Pérez, Ana").
+ * - Between a name and an affiliation NOTHING IS DECIDED SILENTLY. Where one of the two is
+ *   plain, the other column of text is the other. Where neither is, two columns that could each
+ *   be either are taken in the usual order (the first is the name, the second the
+ *   affiliation), or for a given name and a family name if both hold single words, and
+ *   `unsure` names the two, for the page to say so.
  * Whatever is not recognized is "none": it is shown, and not used.
  */
-export function recognizeColumns(grid: Grid, lang: Lang): ColumnRole[] {
+export function recognizeList(
+  grid: Grid,
+  lang: Lang,
+): { roles: ColumnRole[]; unsure: Unsure | null } {
   const roles: ColumnRole[] = Array.from({ length: grid.width }, () => "none");
   /** Columns whose heading says what they are: what is in them decides nothing. */
   const headed = new Set<number>();
@@ -840,18 +1101,20 @@ export function recognizeColumns(grid: Grid, lang: Lang): ColumnRole[] {
     if (col !== null && !taken(role)) roles[col] = role;
   };
 
-  const isCountry = (cell: string) => parseCountry(cell, lang) !== null;
+  // A name that fits several countries is still a country's name: the column is the country's.
+  const isCountry = (cell: string) => countryCell(cell, lang);
   const isLanguages = (cell: string) => {
     const { codes, unknown } = parseLanguages(cell, lang);
     // A column of short words with one capital ("Li", "An") is names before it is codes.
     return codes.length > 0 && unknown.length === 0 && !/^\p{Lu}\p{Ll}{1,2}$/u.test(cell);
   };
 
-  if (!taken("email"))
+  if (!taken("email")) {
     give(
       "email",
       best((c) => addressesIn(c).length > 0, 0.5),
     );
+  }
   if (!taken("country")) {
     // A column that is as much languages as countries is languages, unless it is codes in
     // capitals: "ES", "PT" and "BR" are countries, "es" and "pt" languages.
@@ -863,40 +1126,62 @@ export function recognizeColumns(grid: Grid, lang: Lang): ColumnRole[] {
     give("country", col);
   }
   if (!taken("languages")) give("languages", best(isLanguages, 0.5));
-  if (!taken("affiliation"))
+  // Plainly institutions: half the cells or more have a word institutions are called by.
+  if (!taken("affiliation")) {
     give(
       "affiliation",
-      best((c) => AFFILIATION_WORDS.test(c), 0.3),
+      best((c) => AFFILIATION_WORDS.test(c), 0.5),
     );
+  }
 
+  let unsure: Unsure | null = null;
   const named = taken("name") || taken("givenName") || taken("familyName");
   const texts = Array.from({ length: grid.width }, (_, col) => col).filter(
     (col) => free(col) && share(col, wordy) >= 0.6,
   );
-  const names = texts.filter((col) => share(col, (c) => nameLike(c, lang)) >= 0.6);
   const words = (col: number) => {
     const cells = columns[col] as string[];
     return cells.reduce((n, c) => n + c.split(" ").length, 0) / Math.max(1, cells.length);
   };
-  if (!named && names.length > 0) {
-    const [a, b] = names as [number, number | undefined];
-    if (b === a + 1 && words(a) <= 1.6 && words(b) <= 1.6) {
+  if (!named) {
+    // Plainly the name: the words before an address, or names written family name first.
+    const plainly = texts.find((col) => grid.named.includes(col) || share(col, familyGiven) >= 0.5);
+    const names = texts.filter((col) => share(col, (c) => nameLike(c, lang)) >= 0.6);
+    const [a, b] = names as [number | undefined, number | undefined];
+    const single = (col: number) => words(col) <= 1.6;
+    if (plainly !== undefined) {
+      roles[plainly] = "name";
+    } else if (a !== undefined && b === a + 1 && single(a) && single(b)) {
+      // Two columns of single words side by side: a given name and a family name, most
+      // often. Without headings and without a column that is plainly the affiliation, the
+      // second could as well be where they work ("Ana", "Brown"): the page says so.
       roles[a] = "givenName";
       roles[b] = "familyName";
-    } else {
-      // A whole name has more words than whatever else reads like one.
-      const whole = names.reduce((most, col) => (words(col) > words(most) ? col : most), a);
-      roles[whole] = "name";
+      if (!grid.headings && !taken("affiliation"))
+        unsure = { columns: [a, b], taken: "given_family" };
+    } else if (a !== undefined) {
+      roles[a] = "name";
+      // Another column that reads like names, with nothing to say which of the two is the
+      // name: the usual order, said plainly.
+      if (b !== undefined && !grid.headings && !taken("affiliation")) {
+        roles[b] = "affiliation";
+        unsure = { columns: [a, b], taken: "name_affiliation" };
+      }
     }
   }
   if (!taken("affiliation") && !grid.headings) {
-    // What is left of the text, once the name is found, is most likely where they work. Under
-    // headings it is not guessed: a column the page has no word for ("Notes") is left alone.
+    // What is left of the text, once the name is known, is where they work: it reads like no
+    // name, or the name is plain. Under headings it is not taken for anything: a column the
+    // page has no word for ("Notes") is left alone.
     const left = texts.find((col) => roles[col] === "none");
-    if (left !== undefined && names.length > 0) roles[left] = "affiliation";
+    if (left !== undefined && (taken("name") || taken("givenName"))) roles[left] = "affiliation";
   }
-  return roles;
+  return { roles, unsure };
 }
+
+/** What each column of a list holds (recognizeList, without what it was unsure of). */
+export const recognizeColumns = (grid: Grid, lang: Lang): ColumnRole[] =>
+  recognizeList(grid, lang).roles;
 
 /**
  * The roles once the chair says that column `col` holds `role`: the column that had that role,
@@ -945,8 +1230,13 @@ export type ListRow = {
   affiliation: string;
   /** The country's two-letter code, or null. */
   country: string | null;
-  /** What the row says for a country that is no country of the list; "" when it says none. */
+  /** What the row says for a country that was not understood; "" when it says none. */
   countryUnknown: string;
+  /**
+   * Set where that name fits more than one country: the countries it fits (their codes), and
+   * the key a choice among them is kept under. The row has no country until the chair says.
+   */
+  countryChoice: { key: string; candidates: string[] } | null;
   /** The languages' codes. */
   languages: string[];
   /** What the row says for languages that is no language of the list. */
@@ -962,16 +1252,28 @@ const AFTER_A_NAME =
 
 /**
  * A person's name as it is kept: "Pérez, Ana" is Ana Pérez. A name with two commas, or with a
- * title after its one comma, stays as it was written.
+ * title after its one comma, stays as it was written. Read again, a name is the same name.
  */
 export function personName(text: string): string {
-  const typed = says(clean(text).replace(/^["“'](.*)["”']$/, "$1"));
+  // A name in quotes is the name: "Ana Pérez". (Until none is left: read again, a name is the
+  // same name.)
+  let unquoted = clean(text);
+  for (;;) {
+    const inside = /^["“'](.*)["”']$/.exec(unquoted)?.[1];
+    if (inside === undefined) break;
+    unquoted = inside.trim();
+  }
+  const typed = says(unquoted);
   const parts = typed.split(",").map((p) => p.trim());
   // "Smith, John, PhD" is John Smith, PhD.
   const title = parts.length === 3 && AFTER_A_NAME.test(parts[2] as string) ? parts.pop() : null;
   if (parts.length !== 2) return typed;
   const [family, given] = parts as [string, string];
-  if (!family || !given || AFTER_A_NAME.test(given)) return typed;
+  // Turned round only where both are the words of a name: a comma in anything else (a formula,
+  // an address, a sentence) is a comma.
+  if (!NAME_WORDS.test(family) || !NAME_WORDS.test(given) || AFTER_A_NAME.test(given)) {
+    return typed;
+  }
   return `${given} ${family}${title ? `, ${title}` : ""}`;
 }
 
@@ -980,14 +1282,21 @@ export function personName(text: string): string {
  * it from being sent. The same reading serves a row of the pasted list and a row the chair
  * has corrected by hand.
  */
-export function understand(text: RowText, line: number, lang: Lang): ListRow {
+export function understand(
+  text: RowText,
+  line: number,
+  lang: Lang,
+  /** Which country the chair said a name means, where it fits several (readCountry). */
+  meant?: ReadonlyMap<string, string>,
+): ListRow {
   const found = addressesIn(text.email);
   const typedAddress = clean(text.email);
   const address = found.length === 1 ? (found[0] as string) : "";
   const name = personName(text.name);
   const affiliation = says(clean(text.affiliation));
   const countryText = says(clean(text.country));
-  const country = countryText ? parseCountry(countryText, lang) : null;
+  const read = readCountry(countryText, lang, meant);
+  const country = read.code;
   const languages = parseLanguages(text.languages, lang);
   const problem: RowProblem | null =
     found.length > 1
@@ -1009,6 +1318,10 @@ export function understand(text: RowText, line: number, lang: Lang): ListRow {
     affiliation,
     country,
     countryUnknown: country === null ? countryText : "",
+    countryChoice:
+      country === null && read.candidates.length > 0
+        ? { key: read.key, candidates: read.candidates }
+        : null,
     languages: languages.codes,
     languagesUnknown: languages.unknown,
     problem,
@@ -1016,7 +1329,7 @@ export function understand(text: RowText, line: number, lang: Lang): ListRow {
       email: found.length > 0 ? found.join(", ") : typedAddress,
       name,
       affiliation,
-      country: country === null ? countryText : countryName(country, lang),
+      country: country === null ? countryText : countryAsText(country, lang, meant),
       languages: [...languages.codes.map((c) => languageName(c, lang)), ...languages.unknown].join(
         ", ",
       ),
@@ -1029,7 +1342,12 @@ export function understand(text: RowText, line: number, lang: Lang): ListRow {
  * the one thing found wherever it stands: a row whose address column holds none is given the
  * address written elsewhere in it, if there is exactly one.
  */
-export function listRows(grid: Grid, roles: readonly ColumnRole[], lang: Lang): ListRow[] {
+export function listRows(
+  grid: Grid,
+  roles: readonly ColumnRole[],
+  lang: Lang,
+  meant?: ReadonlyMap<string, string>,
+): ListRow[] {
   const at = (role: ColumnRole) => roles.indexOf(role);
   const cols = {
     email: at("email"),
@@ -1060,8 +1378,60 @@ export function listRows(grid: Grid, roles: readonly ColumnRole[], lang: Lang): 
       },
       row.line,
       lang,
+      meant,
     );
   });
+}
+
+/**
+ * What a chair corrected in one row, detail by detail: only the details the chair changed.
+ * Every other detail of the row goes on following the columns as they stand, so that what is
+ * shown is what the columns and the chair's own corrections say, and nothing left over from
+ * an earlier reading of the columns.
+ */
+export type RowEdit = Partial<RowText>;
+
+const DETAILS: readonly (keyof RowText)[] = [
+  "email",
+  "name",
+  "affiliation",
+  "country",
+  "languages",
+];
+
+/**
+ * The corrections once the chair has left a row's form. `typed` is what the form holds, `row`
+ * the row as the columns give it (without any correction), and `before` what was corrected
+ * earlier. A detail is a correction while it is not what the columns give; one the chair put
+ * back as it was is no correction any more.
+ */
+export function editOf(
+  row: ListRow,
+  typed: RowText,
+  shown: RowText,
+  before: RowEdit = {},
+): RowEdit {
+  const edit: RowEdit = {};
+  for (const detail of DETAILS) {
+    // Left as the form showed it: what it was before stays (a correction, or none).
+    if (typed[detail] === shown[detail]) {
+      if (before[detail] !== undefined) edit[detail] = before[detail];
+    } else if (typed[detail] !== row.text[detail]) {
+      edit[detail] = typed[detail];
+    }
+  }
+  return edit;
+}
+
+/** A row with the chair's corrections laid over what the columns give. */
+export function withEdit(
+  row: ListRow,
+  edit: RowEdit | undefined,
+  lang: Lang,
+  meant?: ReadonlyMap<string, string>,
+): ListRow {
+  if (!edit || Object.keys(edit).length === 0) return row;
+  return understand({ ...row.text, ...edit }, row.line, lang, meant);
 }
 
 /** Why a row is set apart from the ones that will be sent. */
@@ -1135,14 +1505,21 @@ export function sentRow(row: ListRow, lang: Lang): SentRow {
   };
 }
 
-/** A value between commas: in quotes if it holds a comma, a quote or a space at either end. */
-const quoted = (value: string): string =>
-  /[",\n]|^\s|\s$/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+/**
+ * A value as one cell of the text that is given back: in quotes, and written so that a
+ * spreadsheet cannot run it (csvCell, which the app's CSV exports use). A value that begins
+ * with an apostrophe before such a character gets one more, so that taking the safe form off
+ * again (unguarded) gives the value back as it was.
+ */
+const safeCell = (value: string): string => csvCell(/^'+[=+\-@]/.test(value) ? `'${value}` : value);
 
 /**
- * Rows given back as text, to paste again another day (the ones over the day's limit). The
- * first line is headings, so that every column is read again as what it is; countries and
- * languages are written by the names the page reads back.
+ * Rows given back as text, to paste again another day (the ones over the day's limit).
+ * - The first line is headings, so that every column is read again as what it is.
+ * - Countries and languages are written by the names the page reads back; a country whose
+ *   name alone fits several is written by its code.
+ * - Pasted into a spreadsheet instead, no cell runs as a formula; pasted here, it is read
+ *   again as the same rows.
  */
 export function listAsText(rows: readonly ListRow[], lang: Lang): string {
   const lines = rows.map((row) =>
@@ -1150,11 +1527,21 @@ export function listAsText(rows: readonly ListRow[], lang: Lang): string {
       row.email,
       row.name,
       row.affiliation,
-      row.country === null ? "" : countryName(row.country, lang),
+      row.country === null ? "" : countryAsText(row.country, lang),
       row.languages.map((code) => languageName(code, lang)).join("; "),
     ]
-      .map(quoted)
+      .map(safeCell)
       .join(","),
   );
   return ["Email,Name,Affiliation,Country,Languages", ...lines].join("\n");
+}
+
+/**
+ * Text cut short for showing, with an ellipsis: what a row holds that is no address, or far
+ * too long, is shown by its beginning. The text itself is cut, so that a screen reader is
+ * read the short text too.
+ */
+export function shortened(text: string, most = 80): string {
+  const chars = Array.from(text);
+  return chars.length > most ? `${chars.slice(0, most - 1).join("")}…` : text;
 }

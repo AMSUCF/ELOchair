@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   assignedCount,
   invitedPools,
@@ -32,6 +33,7 @@ import {
   conferenceRoles,
   people,
   reviewerProfiles,
+  roleInvitationLists,
   roleInvitationSends,
   roleInvitations,
 } from "../db/schema";
@@ -210,6 +212,18 @@ const advisoryLock = (tx: Db, key: string) =>
 type InvitationLimit = "per_inviter" | "per_recipient";
 
 /**
+ * Which of the day's limits keeps an invitation email from going out, or none: the sender's
+ * first, then the address's. It is asked for a single invitation, for one that is sent again
+ * and for each row of a list alike, so that the same case is answered, and audited, as the
+ * same limit whichever way it was asked.
+ */
+function limitReached(sent: { byInviter: number; toRecipient: number }): InvitationLimit | null {
+  if (sent.byInviter >= ROLE_INVITATIONS.perInviterPerDay) return "per_inviter";
+  if (sent.toRecipient >= ROLE_INVITATIONS.perRecipientPerDay) return "per_recipient";
+  return null;
+}
+
+/**
  * The daily limits, counted from the send ledger, which cancelling an invitation cannot touch.
  * First invitations and resends both count. Locks the inviter's and the address's budgets until
  * the transaction ends, so that concurrent requests cannot both pass the count; that lock on
@@ -241,16 +255,11 @@ async function invitationBudget(tx: Db, v: { inviterId: string; email: string; n
       .where(and(eq(column, personId), gt(roleInvitationSends.sentAt, since)));
     return row?.n ?? 0;
   };
-  const over = async (): Promise<InvitationLimit | null> => {
-    if ((await sentSince("inviter", v.inviterId)) >= ROLE_INVITATIONS.perInviterPerDay)
-      return "per_inviter";
-    if (
-      recipientId &&
-      (await sentSince("recipient", recipientId)) >= ROLE_INVITATIONS.perRecipientPerDay
-    )
-      return "per_recipient";
-    return null;
-  };
+  const over = async (): Promise<InvitationLimit | null> =>
+    limitReached({
+      byInviter: await sentSince("inviter", v.inviterId),
+      toRecipient: recipientId ? await sentSince("recipient", recipientId) : 0,
+    });
   return { recipientId, over };
 }
 
@@ -482,22 +491,37 @@ async function sendInvitation(
  * checked again here, and each gets its own answer, in the order of the request.
  *
  * ONE TRANSACTION FOR THE WHOLE LIST. Either every invitation it answers `sent` for is written
- * and queued, or none is: a request that fails halfway has sent nothing. And a list cannot be
- * sent twice, by a second press or by a request that is made again:
- * - the transaction holds the sender's lock on the day's invitations, so a second request by
- *   the same chair waits until the first has committed;
- * - it holds the lock of every address in the list, and reads under them who is invited. The
- *   second request therefore finds each invitation the first one sent, and answers
- *   `already_invited` for that row, with no email. Another chair's request for one of the
- *   same addresses waits and finds the same.
+ * and queued, or none is: a request that fails halfway has sent nothing.
+ *
+ * ONE PRESS OF THE SEND BUTTON IS ONE SENDING. The page makes an id when the chair confirms a
+ * list, and every request for that confirmation carries it. What was answered is kept under
+ * the id, in the transaction that sent (role_invitation_lists). A request that arrives again
+ * under an id that is kept is answered with what happened the first time, row by row, and
+ * sends nothing: whatever became of the first answer on its way, and whatever the invited
+ * people or another chair have done since (someone who declined, or whose invitation was
+ * cancelled, is not written to again by a request that was already carried out).
+ * - The record is read under the sender's lock, so a second request by the same chair waits
+ *   until the first has committed, and then finds it.
+ * - A request under a kept id that asks for something else (other rows, another committee),
+ *   or comes from someone else or for another conference, is not that list: 409
+ *   `different_list`, and nothing is sent.
+ * - A request that failed left no record: the same id sends when it is asked again.
+ * - Rows are kept, as invitations are. They hold ids, a hash of what was asked and the
+ *   answers' words: no address and nothing a chair typed.
+ * Inviting the same people again on purpose is a new confirmation, with a new id, and is
+ * held only to what any invitation is held to:
+ * - the transaction holds the lock of every address in the list, and reads under them who is
+ *   invited, so a row whose invitation still waits is answered `already_invited`, with no
+ *   email, and another chair's request for one of the same addresses waits and finds the same.
  * The locks are the ones a single invitation takes, in the one order (services/roles.ts): the
  * roles lock, the conference's row, the sender's lock, then the addresses' locks. A list takes
  * the locks of many addresses, always in the order of the addresses themselves, so that two
  * lists that share addresses cannot wait for each other.
  *
  * Over a limit a row is not sent and not kept (`over_limit`): the page gives those rows back
- * as text. The chair's limit is audited once for the list, with how many rows it held back,
- * and an address's limit once for each address, as a single invitation's refusal is.
+ * as text. Which limit it was is decided as for a single invitation (limitReached: the
+ * sender's first). The chair's limit is audited once for the list, with every row it held
+ * back, and an address's limit once for each address, as a single invitation's refusal is.
  */
 export async function inviteListToRole(
   deps: Deps,
@@ -530,16 +554,34 @@ export async function inviteListToRole(
       rows.push({ at, email, row: parsed.data });
     }
   }
+  const listId = input.id.toLowerCase();
+  const asked = requestHash({ pool: input.pool, rows: input.rows });
   return change(deps, viewer, async (tx) => {
     await stillChair(tx, viewer, k.id);
     // The configuration as it is when this commits says which pools there are.
     const conference = await shareConference(tx, k.id);
     if (!conference) throw new Refusal(404, "not_found");
+    await advisoryLock(tx, `role_invitations:inviter:${viewer.personId}`);
+    // A request that was carried out before is answered as it was then, and sends nothing.
+    const [before] = await tx
+      .select()
+      .from(roleInvitationLists)
+      .where(eq(roleInvitationLists.id, listId));
+    if (before) {
+      const same =
+        before.conferenceId === conference.id &&
+        before.inviterPersonId === viewer.personId &&
+        before.requestHash === asked;
+      if (!same) throw new Refusal(409, "different_list");
+      return {
+        results: before.results as ListRowResult[],
+        sentByViewer: await sentByInviter(tx, viewer.personId, now),
+      };
+    }
     if (unknownPools(conference, [input.pool]).length) {
       const issues: PeopleIssue[] = [{ path: "pool", code: "unknown_pool" }];
       throw new Refusal(422, "invalid", { issues });
     }
-    await advisoryLock(tx, `role_invitations:inviter:${viewer.personId}`);
     const emails = rows.map((r) => r.email).sort();
     for (const email of emails) await advisoryLock(tx, `role_invitations:recipient:${email}`);
 
@@ -610,21 +652,26 @@ export async function inviteListToRole(
     let heldBack = 0;
     for (const { at, email, row } of rows) {
       const personId = idOf.get(email);
-      // In the order a single invitation is refused in (refuseSecond, then the limits).
+      // In the order a single invitation is refused in (refuseSecond, then the limits), and
+      // by the one answer to which limit it was.
+      const limit = limitReached({
+        byInviter: sentByViewer,
+        toRecipient: personId ? (sentTo.get(personId) ?? 0) : 0,
+      });
       if (personId && holding.has(personId)) {
         results[at] = { outcome: "already_has_role" };
       } else if (waiting.has(email)) {
         results[at] = { outcome: "already_invited" };
-      } else if (personId && (sentTo.get(personId) ?? 0) >= ROLE_INVITATIONS.perRecipientPerDay) {
+      } else if (limit === "per_inviter") {
+        results[at] = { outcome: "over_limit" };
+        heldBack += 1;
+      } else if (limit === "per_recipient") {
         results[at] = { outcome: "over_limit" };
         await audit(tx, viewer, {
           action: "role_invitation.rate_limited",
           conferenceId: conference.id,
           details: { limit: "per_recipient", kind: "list", personId },
         });
-      } else if (sentByViewer >= ROLE_INVITATIONS.perInviterPerDay) {
-        results[at] = { outcome: "over_limit" };
-        heldBack += 1;
       } else {
         await sendInvitation(tx, viewer, conference, {
           email,
@@ -652,12 +699,44 @@ export async function inviteListToRole(
         details: { limit: "per_inviter", kind: "list", rows: heldBack },
       });
     }
-    return {
-      results: results.map((r) => r ?? { outcome: "refused", reason: "invalid", paths: [] }),
-      sentByViewer,
-    };
+    const answered = results.map(
+      (r): ListRowResult => r ?? { outcome: "refused", reason: "invalid", paths: [] },
+    );
+    // Kept with what it sent, in the same transaction. If the id was taken meanwhile it was by
+    // someone else's request (this chair's own waits for the sender's lock): not this list.
+    const kept = await tx
+      .insert(roleInvitationLists)
+      .values({
+        id: listId,
+        conferenceId: conference.id,
+        inviterPersonId: viewer.personId,
+        requestHash: asked,
+        results: answered,
+        createdAt: now,
+      })
+      .onConflictDoNothing()
+      .returning({ id: roleInvitationLists.id });
+    if (kept.length === 0) throw new Refusal(409, "different_list");
+    return { results: answered, sentByViewer };
   });
 }
+
+/** A value with the keys of its objects in one order, so that the same request has one text. */
+function inOneOrder(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(inOneOrder);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([key, inner]) => [key, inOneOrder(inner)]),
+  );
+}
+
+/** What a list asked for, as a hash: the committee and the rows, as they were sent. */
+const requestHash = (asked: { pool: string; rows: unknown[] }): string =>
+  createHash("sha256")
+    .update(JSON.stringify(inOneOrder(asked)))
+    .digest("hex");
 
 /** The invitation of this conference with that id, locked until the transaction ends. */
 async function lockInvitation(

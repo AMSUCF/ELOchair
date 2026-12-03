@@ -89,8 +89,10 @@ describe("one person of a pasted list", () => {
 });
 
 describe("a list sent in one request", () => {
+  /** The id the page makes for one confirmation of a list. */
+  const ID = "0f0e0d0c-0b0a-4908-8706-050403020100";
   const list = (rows: unknown, more: Record<string, unknown> = {}) =>
-    RoleInvitationListInput.safeParse({ pool: "scientific", rows, ...more });
+    RoleInvitationListInput.safeParse({ id: ID, pool: "scientific", rows, ...more });
 
   it("is one review pool and its rows, which the server reads one by one", () => {
     // A row that is not of its kind does not refuse the list: it is answered for itself.
@@ -110,6 +112,13 @@ describe("a list sent in one request", () => {
     // The page reads more rows than one request carries: what is over the day is given back.
     expect(ROLE_INVITATIONS.listRows).toBeGreaterThan(ROLE_INVITATIONS.listRequestRows);
     expect(ROLE_INVITATIONS.listLanguages).toBe(10);
+  });
+
+  it("carries the id of its confirmation: one press of the button is one sending", () => {
+    expect(list([row()]).data?.id).toBe(ID);
+    for (const id of [undefined, null, "", "one", 7, "0f0e0d0c0b0a49088706050403020100", [ID]]) {
+      expect(list([row()], { id }).success, JSON.stringify(id)).toBe(false);
+    }
   });
 
   it("names one pool, and neither a role nor a language for all", () => {

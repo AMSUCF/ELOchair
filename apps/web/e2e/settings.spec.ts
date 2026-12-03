@@ -7,6 +7,7 @@ import {
   type Page,
   type Request,
   type Response,
+  type Route,
   test,
 } from "@playwright/test";
 
@@ -3044,6 +3045,23 @@ test.describe("conference settings", () => {
     const pool = config.reviewPools[0]?.name.en ?? "";
     const poolKey = config.reviewPools[0]?.key ?? "";
     const listUrl = `/api/conferences/${CALL}/people/invitations/list`;
+    const isList = (r: Request) => r.method() === "POST" && r.url().endsWith(listUrl);
+    type ListBody = { id: string; pool: string; rows: Record<string, unknown>[] };
+    /** The next request that sends a list, as it leaves the page. */
+    const nextList = async () => (await chair.waitForRequest(isList)).postDataJSON() as ListBody;
+    /** An answer made up here, so that nothing is sent: every row of the request was sent. */
+    const allSent = (route: Route) => {
+      const rows = (route.request().postDataJSON() as ListBody).rows;
+      return route.fulfill({
+        json: {
+          view: "invited_list",
+          results: rows.map(() => ({ outcome: "sent" })),
+          sent: rows.length,
+          invitationsLeft: 9,
+        },
+      });
+    };
+    const AN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
     await openPeople(chair);
     const inviting = part(chair, "Invite someone");
@@ -3135,21 +3153,19 @@ test.describe("conference settings", () => {
     const usable = inviting.getByRole("list", { name: /^People who will be invited: \d+$/ });
     await expect(usable.getByRole("listitem")).toHaveCount(5);
     const ana = rowOf(usable, mail("ana"));
-    for (const said of [
-      "Ana Listed",
-      "Universidad Inventada del Norte",
-      "Country: Colombia",
-      "Languages: Spanish, English",
-    ]) {
-      await expect(ana).toContainText(said);
-    }
+    // Each detail is said by its name, in words, so that a mix-up shows on any one row.
+    await expect(
+      ana.getByText(
+        "Name: Ana Listed · Affiliation: Universidad Inventada del Norte · Country: Colombia · Languages: Spanish, English",
+        { exact: true },
+      ),
+    ).toBeVisible();
     // A name written family name first is turned round, and an address is kept in small letters.
-    await expect(rowOf(usable, mail("joao"))).toContainText("João Listado");
+    await expect(rowOf(usable, mail("joao"))).toContainText("Name: João Listado");
     await expect(rowOf(usable, mail("joao"))).toContainText("Languages: Portuguese");
     // What is pasted is text and nothing else: a tag is shown as it was typed, and is no tag.
     const bold = rowOf(usable, mail("bold"));
-    await expect(bold).toContainText("<b>Bold</b>");
-    await expect(bold).toContainText("=1+1");
+    await expect(bold).toContainText("Name: <b>Bold</b> · Affiliation: =1+1");
     await expect(bold.locator("b")).toHaveCount(0);
     // What was not understood is said at its row, in words.
     const kim = rowOf(usable, mail("kim"));
@@ -3171,9 +3187,37 @@ test.describe("conference settings", () => {
     ]);
     await expectAccessibleInBothThemes(chair);
     await expectNoHorizontalScroll(chair);
-    // On the narrowest phone too: rows are cards, and nothing is wider than the page.
+    // On the narrowest phone too, nothing is wider than the page; and a row is a line or two
+    // under its address, not a card: five people take less than a screen and a half.
     await chair.setViewportSize({ width: 360, height: 740 });
     await expectNoHorizontalScroll(chair);
+    const place = async (part: Locator) =>
+      (await part.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
+    const tall = async (part: Locator) => Math.round((await place(part)).height);
+    expect(await tall(ana)).toBeLessThan(140);
+    expect(await tall(usable)).toBeLessThan(5 * 140 + 120);
+    // "Edit" and "Remove" are small, beside the address, and still large enough for a finger.
+    const anaEdit = ana.getByRole("button", { name: `Edit the row for ${mail("ana")}` });
+    await expectTouchTarget(anaEdit);
+    await expectTouchTarget(ana.getByRole("button", { name: `Remove the row for ${mail("ana")}` }));
+    expect((await place(anaEdit)).width).toBeLessThan(80);
+    // A row is its address, with the buttons on that line, and its details: nothing else is
+    // as tall as a line (no card's padding, no row of buttons under the text).
+    const whole = await place(ana);
+    const address = await place(ana.getByText(mail("ana"), { exact: true }));
+    const details = await place(ana.getByText(/^Name: Ana Listed · /));
+    const button = await place(anaEdit);
+    expect(button.y - whole.y).toBeLessThan(8);
+    expect(address.y - whole.y).toBeLessThan(16);
+    expect(whole.height).toBeLessThanOrEqual(
+      Math.max(address.height, button.height) + details.height + 16,
+    );
+    // What is wrong with a row is on the row, with nothing to open.
+    await expect(
+      rowOf(usable, mail("kim")).getByText(
+        "Country not understood: “Atlantis”. It is left out unless you correct it.",
+      ),
+    ).toBeVisible();
     await chair.setViewportSize({ width: 390, height: 844 });
 
     // A column taken for the wrong thing is changed, and the rows follow.
@@ -3284,11 +3328,15 @@ test.describe("conference settings", () => {
 
     // Confirmed: one request, with the rows the chair confirmed and no others.
     await send.click();
-    const posted = chair.waitForRequest((r) => r.method() === "POST" && r.url().endsWith(listUrl));
+    const posted = nextList();
     const yes = inviting.getByRole("button", { name: "Yes, send 5" });
     await expectTouchTarget(yes);
     await yes.click();
-    expect((await posted).postDataJSON()).toEqual({
+    // It carries an id of its own, made for this confirmation.
+    const firstId = (await posted).id;
+    expect(firstId).toMatch(AN_ID);
+    expect(await posted).toEqual({
+      id: firstId,
       pool: poolKey,
       rows: [
         {
@@ -3429,13 +3477,13 @@ test.describe("conference settings", () => {
     await expect(box).toHaveValue(/^Person 0\t/);
 
     // What the server may answer about a row that the page took for a good one, and no answer
-    // at all. These two answers are made up here, so that nothing is sent for them.
-    await box.fill(
-      [mail("answered-1"), mail("answered-2"), mail("answered-3"), mail("answered-4")].join("\n"),
-    );
+    // at all. These answers are made up here, so that nothing is sent for them.
+    const four = [1, 2, 3, 4].map((i) => mail(`answered-${i}`));
+    await box.fill(four.join("\n"));
     await read.click();
     const sendFour = inviting.getByRole("button", { name: "Send 4 invitations" });
     await chair.route(`**${listUrl}`, (route) => route.fulfill({ status: 500, json: {} }));
+    const unanswered = nextList();
     await sendFour.click();
     await inviting.getByRole("button", { name: "Yes, send 4" }).click();
     // No answer the page can read: it says so, where the focus goes, and the list stays.
@@ -3446,6 +3494,16 @@ test.describe("conference settings", () => {
     await expect(inviting.getByRole("heading", { name: /now\?$/ })).toHaveCount(0);
     await expect(usable.getByRole("listitem")).toHaveCount(4);
     await expectAccessibleInBothThemes(chair);
+    const unansweredId = (await unanswered).id;
+    expect(unansweredId).toMatch(AN_ID);
+    expect(unansweredId).not.toBe(firstId);
+    // Confirmed again, the list that got no answer is the same sending, and says so by its id:
+    // the server then answers what happened the first time, and sends nothing twice.
+    const asked2 = nextList();
+    await sendFour.click();
+    await inviting.getByRole("button", { name: "Yes, send 4" }).click();
+    expect(await asked2).toEqual(await unanswered);
+    await expect(unconfirmed).toBeFocused();
     await chair.unroute(`**${listUrl}`);
     await chair.route(`**${listUrl}`, (route) =>
       route.fulfill({
@@ -3462,8 +3520,11 @@ test.describe("conference settings", () => {
         },
       }),
     );
+    const asked3 = nextList();
     await sendFour.click();
     await inviting.getByRole("button", { name: "Yes, send 4" }).click();
+    // Still the confirmation that got no answer: the same id, the same rows.
+    expect(await asked3).toEqual(await unanswered);
     await expect(inviting.getByText("Invitations sent: 0.")).toBeFocused();
     const answers = inviting.locator(".plain-list");
     await expect(
@@ -3476,11 +3537,218 @@ test.describe("conference settings", () => {
     await expect(answers.nth(2)).toHaveText(
       `${mail("answered-3")}: nobody can be invited at this address`,
     );
+    // What is given back is text that a spreadsheet cannot run: every cell in quotes.
     await expect(inviting.getByLabel("Rows to paste again")).toHaveValue(
-      `Email,Name,Affiliation,Country,Languages\n${mail("answered-4")},,,,`,
+      `Email,Name,Affiliation,Country,Languages\n"${mail("answered-4")}","","","",""`,
     );
     await expectAccessibleInBothThemes(chair);
     await chair.unroute(`**${listUrl}`);
+
+    // Once an answer has come, that confirmation is over. The same people pasted and confirmed
+    // again are a new sending, with a new id; and so is a list the chair changed after no
+    // answer came.
+    await chair.route(`**${listUrl}`, (route) => route.fulfill({ status: 500, json: {} }));
+    await inviting.getByRole("button", { name: "Paste another list" }).click();
+    await box.fill(four.join("\n"));
+    await read.click();
+    const asked4 = nextList();
+    await sendFour.click();
+    await inviting.getByRole("button", { name: "Yes, send 4" }).click();
+    await expect(unconfirmed).toBeFocused();
+    expect((await asked4).rows).toEqual((await unanswered).rows);
+    expect((await asked4).id).toMatch(AN_ID);
+    expect((await asked4).id).not.toBe(unansweredId);
+    await rowOf(usable, mail("answered-4"))
+      .getByRole("button", { name: /^Remove the row for/ })
+      .click();
+    const asked5 = nextList();
+    await inviting.getByRole("button", { name: "Send 3 invitations" }).click();
+    await inviting.getByRole("button", { name: "Yes, send 3" }).click();
+    await expect(unconfirmed).toBeFocused();
+    expect((await asked5).rows.map((r) => r.email)).toEqual(four.slice(0, 3));
+    expect((await asked5).id).toMatch(AN_ID);
+    expect([unansweredId, (await asked4).id]).not.toContain((await asked5).id);
+    await chair.unroute(`**${listUrl}`);
+
+    // What is sent is what is shown. A row is removed, another's address is corrected, and then
+    // a column is said to hold nothing the page uses: no row keeps anything from that column,
+    // the corrected row among them, and the corrected address stays.
+    await inviting.getByRole("button", { name: "Start again from the text" }).click();
+    await box.fill(
+      [
+        "Name\tEmail\tAffiliation",
+        `Row One\t${mail("shown-1")}\tInstitute One`,
+        `Row Two\t${mail("shown-2")}\tInstitute Two`,
+        `Row Three\t${mail("shown-3")}\tInstitute Three`,
+      ].join("\n"),
+    );
+    await read.click();
+    await rowOf(usable, mail("shown-3"))
+      .getByRole("button", { name: /^Remove the row for/ })
+      .click();
+    await rowOf(usable, mail("shown-2"))
+      .getByRole("button", { name: /^Edit the row for/ })
+      .click();
+    await expect(usable.getByLabel("Affiliation")).toHaveValue("Institute Two");
+    await usable.getByLabel("Email address").fill(mail("shown-2-corrected"));
+    await usable.getByRole("button", { name: "Done" }).click();
+    const corrected = rowOf(usable, mail("shown-2-corrected"));
+    await expect(corrected).toContainText("Name: Row Two · Affiliation: Institute Two");
+    await columns.getByLabel("Column 3: “Affiliation”").selectOption("none");
+    await expect(
+      corrected.getByText("Name: Row Two · Email in: Español", { exact: true }),
+    ).toBeVisible();
+    await expect(usable).not.toContainText("Institute");
+    await expect(usable.getByRole("listitem")).toHaveCount(2);
+    await chair.route(`**${listUrl}`, allSent);
+    const shownSent = nextList();
+    await inviting.getByRole("button", { name: "Send 2 invitations" }).click();
+    await inviting.getByRole("button", { name: "Yes, send 2" }).click();
+    expect((await shownSent).rows).toEqual([
+      { email: mail("shown-1"), name: "Row One", languages: [], lang: "es" },
+      { email: mail("shown-2-corrected"), name: "Row Two", languages: [], lang: "es" },
+    ]);
+    await expect(inviting.getByText("Invitations sent: 2.")).toBeFocused();
+
+    // Without headings, two columns of text could each be the name. They are taken in the
+    // usual order, and the page says so at the columns, in a line that names them. A name that
+    // fits more than one country is not looked up: the chair is asked which is meant.
+    await inviting.getByRole("button", { name: "Paste another list" }).click();
+    await box.fill(
+      [
+        `Tinderbox Arts,Ana Unsure,${mail("unsure-1")},Congo`,
+        `Babel Ink,João Unsure,${mail("unsure-2")},Colombia`,
+        `Paper Lantern,Kim Unsure,${mail("unsure-3")},congo`,
+      ].join("\n"),
+    );
+    await read.click();
+    const notTold =
+      "We could not tell which column is the name: check Columns 1 and 2. They were taken in the usual order, the name first and the affiliation after it.";
+    await expect(columns.getByText(notTold)).toBeVisible();
+    const first = columns.getByLabel("Column 1: “Tinderbox Arts”");
+    const second = columns.getByLabel("Column 2: “Ana Unsure”");
+    await expect(first).toHaveValue("name");
+    await expect(second).toHaveValue("affiliation");
+    // The line is said with each of the two selects it is about, and with no other.
+    await expect(first).toHaveAccessibleDescription(notTold);
+    await expect(second).toHaveAccessibleDescription(notTold);
+    await expect(columns.getByLabel(/^Column 3: /)).toHaveAccessibleDescription("");
+    // On any one row, what was taken for what is in words.
+    const unsure1 = rowOf(usable, mail("unsure-1"));
+    await expect(unsure1).toContainText("Name: Tinderbox Arts · Affiliation: Ana Unsure");
+    await expectAccessibleInBothThemes(chair);
+    await expectNoHorizontalScroll(chair);
+    // The chair says which is which, and the line has nothing more to ask.
+    await second.selectOption("name");
+    await expect(columns.getByText(notTold)).toHaveCount(0);
+    await first.selectOption("affiliation");
+    await expect(unsure1).toContainText("Name: Ana Unsure · Affiliation: Tinderbox Arts");
+    // "Congo" is two countries: the rows that say it have none, and say why.
+    await expect(
+      unsure1.getByText(
+        "“Congo” fits more than one country (Congo - Kinshasa, Congo - Brazzaville). Say which is meant under “Which country?”, above. Until then it is left out.",
+      ),
+    ).toBeVisible();
+    await expect(unsure1).not.toContainText("Country:");
+    await expect(rowOf(usable, mail("unsure-2"))).toContainText("Country: Colombia");
+    const which = inviting.getByRole("group", { name: "Which country?" });
+    await expect(
+      which.getByText(
+        "A name that fits more than one country is not guessed. What you choose here is used for every row that says that name.",
+      ),
+    ).toBeVisible();
+    const congo = which.getByLabel(
+      "“Congo” fits more than one country. Which one do the rows that say it mean? (Rows: 2)",
+    );
+    await expectTouchTarget(congo);
+    await expect(congo).toHaveValue("");
+    await expect(congo.getByRole("option")).toHaveText([
+      "Not chosen: the country is left out",
+      "Congo - Kinshasa",
+      "Congo - Brazzaville",
+    ]);
+    await expectAccessibleInBothThemes(chair);
+    await congo.selectOption("CG");
+    await expect(unsure1).toContainText("Country: Congo - Brazzaville");
+    await expect(rowOf(usable, mail("unsure-3"))).toContainText("Country: Congo - Brazzaville");
+    await expect(usable).not.toContainText("fits more than one country");
+    // The question stays, so that the answer can be changed.
+    await expect(congo).toHaveValue("CG");
+    const unsureSent = nextList();
+    await inviting.getByRole("button", { name: "Send 3 invitations" }).click();
+    await inviting.getByRole("button", { name: "Yes, send 3" }).click();
+    expect((await unsureSent).rows).toEqual([
+      {
+        email: mail("unsure-1"),
+        name: "Ana Unsure",
+        affiliation: "Tinderbox Arts",
+        country: "CG",
+        languages: [],
+        lang: "es",
+      },
+      {
+        email: mail("unsure-2"),
+        name: "João Unsure",
+        affiliation: "Babel Ink",
+        country: "CO",
+        languages: [],
+        lang: "es",
+      },
+      {
+        email: mail("unsure-3"),
+        name: "Kim Unsure",
+        affiliation: "Paper Lantern",
+        country: "CG",
+        languages: [],
+        lang: "es",
+      },
+    ]);
+    await expect(inviting.getByText("Invitations sent: 3.")).toBeFocused();
+    await chair.unroute(`**${listUrl}`);
+
+    // What is no list is refused at once, before anything is built from it: one endless piece
+    // of text, and ten times the rows a list may have. Nothing of either is put on the page.
+    await inviting.getByRole("button", { name: "Paste another list" }).click();
+    const pageHeight = () => chair.evaluate(() => document.documentElement.scrollHeight);
+    const heightBefore = await pageHeight();
+    let began = Date.now();
+    await box.fill(`${"a".repeat(299_980)}@example.org`);
+    await read.click();
+    await expect(box).toHaveAccessibleDescription(
+      /One piece of this text is 299992 characters long\. Nothing about a person is longer than 1000, so this is not read as a list\. Put one person on each line, with commas or tabs between their details\.$/,
+    );
+    expect(Date.now() - began).toBeLessThan(3000);
+    await expect(box).toBeFocused();
+    expect(Math.abs((await pageHeight()) - heightBefore)).toBeLessThan(300);
+    began = Date.now();
+    await box.fill(
+      Array.from(
+        { length: 5000 },
+        (_, i) => `Person ${i}\t${tag}-far-${i}@example.org\tUniversidad Inventada\tColombia\tes`,
+      ).join("\n"),
+    );
+    await read.click();
+    await expect(box).toHaveAccessibleDescription(
+      /This list has 5000 rows\. A list can have at most 500: paste it in parts\.$/,
+    );
+    expect(Date.now() - began).toBeLessThan(3000);
+    expect(Math.abs((await pageHeight()) - heightBefore)).toBeLessThan(300);
+    // Text that cannot be used, where a row does show it, is shown by its beginning: in the
+    // page, and in the name of the row's buttons alike.
+    const endless = `${"n".repeat(400)}@@example.org`;
+    await box.fill(`Name\tEmail\n${"N".repeat(900)}\t${endless}`);
+    await read.click();
+    const cut = unusable.getByRole("listitem");
+    await expect(cut).toHaveCount(1);
+    await expect(cut.getByText(`${"n".repeat(79)}…`, { exact: true })).toBeVisible();
+    await expect(cut.getByText(`Name: ${"N".repeat(119)}…`, { exact: true })).toBeVisible();
+    await expect(
+      cut.getByRole("button", { name: `Edit the row for ${"n".repeat(79)}…`, exact: true }),
+    ).toBeVisible();
+    await expect(cut).not.toContainText("n".repeat(81));
+    await expectNoHorizontalScroll(chair);
+    await inviting.getByRole("button", { name: "Start again from the text" }).click();
+    await box.fill("");
 
     // Over the day's limit. The page is told that two invitations are left (the answer about
     // the People page is changed on its way); the server is the real one, and is sent two rows.
@@ -3500,7 +3768,9 @@ test.describe("conference settings", () => {
     await box.fill(
       [
         "Email, Name, Country",
-        ...[1, 2, 3, 4, 5].map((i) => `${mail(`over-${i}`)}, Over Limit ${i}, Colombia`),
+        ...[1, 2, 3, 4].map((i) => `${mail(`over-${i}`)}, Over Limit ${i}, Colombia`),
+        // A name that a spreadsheet would run as a formula.
+        `${mail("over-5")}, =SUM(A1:A9), Colombia`,
       ].join("\n"),
     );
     await read.click();
@@ -3520,11 +3790,9 @@ test.describe("conference settings", () => {
     ).toBeVisible();
     await expectAccessibleInBothThemes(chair);
     await expectNoHorizontalScroll(chair);
-    const two = chair.waitForRequest((r) => r.method() === "POST" && r.url().endsWith(listUrl));
+    const two = nextList();
     await inviting.getByRole("button", { name: "Yes, send 2" }).click();
-    expect(
-      ((await two).postDataJSON() as { rows: { email: string }[] }).rows.map((r) => r.email),
-    ).toEqual([mail("over-1"), mail("over-2")]);
+    expect((await two).rows.map((r) => r.email)).toEqual([mail("over-1"), mail("over-2")]);
     await expect(inviting.getByText("Invitations sent: 2.")).toBeFocused();
     await expect(
       inviting.getByRole("heading", { name: "Not sent because of today's limit: 3" }),
@@ -3534,14 +3802,15 @@ test.describe("conference settings", () => {
         "These were not sent and are not kept anywhere. Copy this text, and paste it here again tomorrow.",
       ),
     ).toBeVisible();
-    // The rows come back as text that the page reads again as the same rows.
+    // The rows come back as text that the page reads again as the same rows; in a spreadsheet,
+    // no cell of it can run as a formula (the apostrophe is what the app's exports put there).
     const back = inviting.getByLabel("Rows to paste again");
-    await expect(back).toHaveValue(
-      [
-        "Email,Name,Affiliation,Country,Languages",
-        ...[3, 4, 5].map((i) => `${mail(`over-${i}`)},Over Limit ${i},,Colombia,`),
-      ].join("\n"),
-    );
+    const given = [
+      "Email,Name,Affiliation,Country,Languages",
+      ...[3, 4].map((i) => `"${mail(`over-${i}`)}","Over Limit ${i}","","Colombia",""`),
+      `"${mail("over-5")}","'=SUM(A1:A9)","","Colombia",""`,
+    ].join("\n");
+    await expect(back).toHaveValue(given);
     await expectTouchTarget(inviting.getByRole("button", { name: "Copy the text" }));
     await inviting.getByRole("button", { name: "Copy the text" }).click();
     await expect(
@@ -3557,6 +3826,18 @@ test.describe("conference settings", () => {
     await leaving(0);
     await chair.reload();
     await part(chair, "Invite someone").getByRole("button", { name: "Paste a list" }).click();
+    // Pasted here again, the text that was given back is the same rows: the formula is the
+    // name it was typed as, without the apostrophe that kept a spreadsheet from running it.
+    await box.fill(given);
+    await read.click();
+    await expect(rowOf(usable, mail("over-5"))).toContainText(
+      "Name: =SUM(A1:A9) · Country: Colombia",
+    );
+    await expect(rowOf(usable, mail("over-4"))).toContainText(
+      "Name: Over Limit 4 · Country: Colombia",
+    );
+    await expect(back).toHaveValue(given);
+    await inviting.getByRole("button", { name: "Start again from the text" }).click();
     await box.fill(`${mail("tomorrow")}, Tomorrow Person, Brasil`);
     await read.click();
     await expect(
@@ -3565,7 +3846,7 @@ test.describe("conference settings", () => {
       ),
     ).toBeVisible();
     await expect(back).toHaveValue(
-      `Email,Name,Affiliation,Country,Languages\n${mail("tomorrow")},Tomorrow Person,,Brazil,`,
+      `Email,Name,Affiliation,Country,Languages\n"${mail("tomorrow")}","Tomorrow Person","","Brazil",""`,
     );
     await expect(inviting.getByRole("button", { name: "Send 0 invitations" })).toHaveAttribute(
       "aria-disabled",

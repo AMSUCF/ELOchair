@@ -9,18 +9,23 @@ import {
   COLUMN_ROLES,
   type ColumnRole,
   checkRows,
+  editOf,
   type Grid,
   type ListRow,
   listAsText,
   listRows,
+  MOST_CELL,
   MOST_COLUMNS,
   mailLanguage,
+  type RowEdit,
   type RowText,
   readList,
-  recognizeColumns,
+  recognizeList,
   sentRow,
+  shortened,
+  type Unsure,
   type Unusable,
-  understand,
+  withEdit,
   withRole,
 } from "../reviewerList";
 import { Localized } from "../ui";
@@ -33,6 +38,13 @@ import { Localized } from "../ui";
  * Reading the list is done here, in the browser (reviewerList.ts): nothing is sent, and
  * nothing leaves the page, until the chair has confirmed. The one request that sends carries
  * the rows the chair confirmed and no others, and the server checks each of them again.
+ *
+ * What is sent is what is shown, always. A row is what the columns give, as they stand now,
+ * with the chair's own corrections laid over it detail by detail, and nothing else.
+ *
+ * One press of the send button is one sending: each confirmation has an id of its own, which
+ * every request for it carries. If no answer comes and the chair confirms the same list
+ * again, it goes under the same id, and the server answers what happened the first time.
  */
 
 /** How many rows are shown at first, and with each "Show more". */
@@ -40,6 +52,23 @@ const SHOWN_AT_ONCE = 50;
 
 /** One row of the list as the page keeps it: by its place in the list that was read. */
 type Kept = { key: number; row: ListRow };
+
+/**
+ * Text put into the box in one go that is longer than this is put there by the page itself,
+ * not by the browser's way of typing, which takes seconds over thousands of lines. A list of
+ * 500 people is well under it, and keeps the browser's own undo.
+ */
+const BIG_INSERTION = 50_000;
+
+/** An id for one confirmation of a list: random, and never made twice. */
+function newListId(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = ((b[6] as number) & 0x0f) | 0x40;
+  b[8] = ((b[8] as number) & 0x3f) | 0x80;
+  const hex = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 
 /** What the page says once a list was sent. */
 type Sent = {
@@ -55,7 +84,12 @@ type Sent = {
   }[];
 };
 
-const who = (row: ListRow, fallback: string) => row.email || row.name || fallback;
+/**
+ * A row by a few words: its address, or what was typed for one, or its name. Cut short, since
+ * what is no address may be any length, and a screen reader reads all of a button's name.
+ */
+const who = (row: ListRow, fallback: string) =>
+  shortened(row.email || row.text.email || row.name || fallback);
 
 export function PasteList({
   slug,
@@ -77,9 +111,16 @@ export function PasteList({
   const [problem, setProblem] = useState("");
   const [grid, setGrid] = useState<Grid | null>(null);
   const [roles, setRoles] = useState<ColumnRole[]>([]);
-  /** Rows the chair corrected by hand, and rows the chair removed, by their place in the list. */
-  const [edits, setEdits] = useState<ReadonlyMap<number, ListRow>>(new Map());
+  /** Two columns the page could not tell apart, until the chair has changed one of them. */
+  const [unsure, setUnsure] = useState<Unsure | null>(null);
+  /**
+   * What the chair corrected by hand, by the row's place in the list and by detail, and the
+   * rows the chair removed. Whatever was not corrected follows the columns as they stand.
+   */
+  const [edits, setEdits] = useState<ReadonlyMap<number, RowEdit>>(new Map());
   const [removed, setRemoved] = useState<ReadonlySet<number>>(new Set());
+  /** Which country the chair said a name means, where it fits several: by the name. */
+  const [meant, setMeant] = useState<ReadonlyMap<string, string>>(new Map());
   const [editing, setEditing] = useState<number | null>(null);
   // A conference with one committee has nothing to choose.
   const [pool, setPool] = useState(
@@ -91,6 +132,11 @@ export function PasteList({
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
+  /**
+   * The confirmation whose answer never came: its id, and exactly what it asked for. The same
+   * list confirmed again goes under the same id; anything else is a new confirmation.
+   */
+  const unanswered = useRef<{ id: string; asked: string } | null>(null);
   /** Said inside the open confirmation, or above the rows: what went wrong. */
   const [note, setNote] = useState("");
   /** Said where the rows are, without moving the focus: a row was removed or changed. */
@@ -117,6 +163,24 @@ export function PasteList({
   useEffect(() => {
     textRef.current?.focus();
   }, []);
+  // A very long text is put into the box by the page: see BIG_INSERTION.
+  const pasting = grid === null && sent === null;
+  useEffect(() => {
+    const box = textRef.current;
+    if (!pasting || !box) return;
+    const take = (e: InputEvent) => {
+      if (!["insertText", "insertFromPaste", "insertFromDrop"].includes(e.inputType)) return;
+      const data = e.data ?? e.dataTransfer?.getData("text/plain") ?? "";
+      if (data.length < BIG_INSERTION) return;
+      e.preventDefault();
+      const at = box.selectionStart ?? box.value.length;
+      const to = box.selectionEnd ?? at;
+      setText(box.value.slice(0, at) + data + box.value.slice(to));
+      setProblem("");
+    };
+    box.addEventListener("beforeinput", take);
+    return () => box.removeEventListener("beforeinput", take);
+  }, [pasting]);
 
   /** Who reviews already and who has an invitation to review waiting: the page shows both. */
   const known = useMemo(
@@ -130,10 +194,14 @@ export function PasteList({
     }),
     [people],
   );
-  const read = useMemo(() => (grid ? listRows(grid, roles, lang) : []), [grid, roles, lang]);
+  /** Each row as the columns give it now, without any correction. */
+  const read = useMemo(
+    () => (grid ? listRows(grid, roles, lang, meant) : []),
+    [grid, roles, lang, meant],
+  );
   const { usable, unusable } = useMemo(() => {
     const kept: Kept[] = read
-      .map((row, key) => ({ key, row: edits.get(key) ?? row }))
+      .map((row, key) => ({ key, row: withEdit(row, edits.get(key), lang, meant) }))
       .filter((k) => !removed.has(k.key));
     const why = checkRows(
       kept.map((k) => k.row),
@@ -143,7 +211,28 @@ export function PasteList({
       usable: kept.filter((_, i) => why[i] === null),
       unusable: kept.flatMap((k, i) => (why[i] ? [{ ...k, why: why[i] as Unusable }] : [])),
     };
-  }, [read, edits, removed, known]);
+  }, [read, edits, removed, known, lang, meant]);
+  /**
+   * The names that fit more than one country, each once, with the countries it fits and how
+   * many rows say it: asked whether or not the chair has answered, so that an answer can be
+   * changed.
+   */
+  const countries = useMemo(() => {
+    if (!grid) return [];
+    const asked = new Map<
+      string,
+      { key: string; typed: string; candidates: string[]; n: number }
+    >();
+    listRows(grid, roles, lang).forEach((row, key) => {
+      if (removed.has(key)) return;
+      const choice = withEdit(row, edits.get(key), lang).countryChoice;
+      if (!choice) return;
+      const typed = withEdit(row, edits.get(key), lang).countryUnknown;
+      const before = asked.get(choice.key);
+      asked.set(choice.key, { ...choice, typed: before?.typed ?? typed, n: (before?.n ?? 0) + 1 });
+    });
+    return [...asked.values()];
+  }, [grid, roles, lang, edits, removed]);
 
   const left = people.invitationsLeft;
   /** How many of the rows go out now: what is left of the day, and of one request. */
@@ -182,15 +271,20 @@ export function PasteList({
           ? t("peopleListEmpty")
           : got.problem === "too_wide"
             ? t("peopleListTooWide", { columns: got.columns, max: MOST_COLUMNS })
-            : t("peopleListTooMany", { rows: got.rows, max: ROLE_INVITATIONS.listRows }),
+            : got.problem === "too_long"
+              ? t("peopleListTooLong", { characters: got.characters, max: MOST_CELL })
+              : t("peopleListTooMany", { rows: got.rows, max: ROLE_INVITATIONS.listRows }),
       );
       textRef.current?.focus();
       return;
     }
+    const recognized = recognizeList(got.grid, lang);
     setProblem("");
     setGrid(got.grid);
-    setRoles(recognizeColumns(got.grid, lang));
+    setRoles(recognized.roles);
+    setUnsure(recognized.unsure);
     setEdits(new Map());
+    setMeant(new Map());
     setRemoved(new Set());
     setEditing(null);
     setShown(SHOWN_AT_ONCE);
@@ -221,10 +315,17 @@ export function PasteList({
     focusAfter.current = next ? `people-list-row-${next.key}-remove` : "people-list-summary";
   }
 
-  function saveEdit(key: number, row: ListRow) {
-    setEdits((was) => new Map([...was, [key, row]]));
+  /**
+   * The chair has left a row's form. What was changed in it is kept, detail by detail; what
+   * was left alone goes on following the columns.
+   */
+  function saveEdit(key: number, typed: RowText, shown: RowText) {
+    const base = read[key];
+    if (!base) return;
+    const edit = editOf(base, typed, shown, edits.get(key));
+    setEdits((was) => new Map([...was, [key, edit]]));
     setEditing(null);
-    toSay.current = t("peopleListEdited", { who: who(row, nobody) });
+    toSay.current = t("peopleListEdited", { who: who(withEdit(base, edit, lang, meant), nobody) });
     // Corrected, a row may have moved between the two lists: the focus follows it.
     focusAfter.current = `people-list-row-${key}-edit`;
   }
@@ -247,15 +348,24 @@ export function PasteList({
     inFlight.current = true;
     setBusy(true);
     setNote("");
+    const asked = {
+      pool,
+      rows: sending.map((k) => sentRow(k.row, mailLanguage(k.row, mailLang, own))),
+    };
+    // One press is one sending. The id is new for this confirmation, unless it is the very
+    // list whose answer never came: then it is that confirmation again, and says so.
+    const text = JSON.stringify(asked);
+    const id = unanswered.current?.asked === text ? unanswered.current.id : newListId();
+    unanswered.current = { id, asked: text };
     const res = await api<InvitedList>(`/api/conferences/${slug}/people/invitations/list`, {
       method: "POST",
-      body: {
-        pool,
-        rows: sending.map((k) => sentRow(k.row, mailLanguage(k.row, mailLang, own))),
-      },
+      body: { id, ...asked },
     });
     inFlight.current = false;
     setBusy(false);
+    // An answer, or a refusal that says nothing was done: that confirmation is over. With no
+    // answer at all (the network, or a failure of the server's) it is kept, to be asked again.
+    if (res.ok || (res.status >= 400 && res.status < 500)) unanswered.current = null;
     if (!res.ok || res.data.results.length !== sending.length) {
       // The question closes, and what went wrong is said where the focus goes.
       setAsking(false);
@@ -312,18 +422,22 @@ export function PasteList({
     }
   }
 
-  /** One row as it will be sent, or its form while the chair corrects it. */
+  /**
+   * One row as it will be sent, or its form while the chair corrects it. A row is its address
+   * and, under it, each detail by its name in words (so that a name taken for an affiliation
+   * shows on any one row); "Edit" and "Remove" stand beside the address. What is wrong with a
+   * row is said on the row, without opening anything.
+   */
   const card = (k: Kept, among: Kept[], why?: Unusable) => {
     const { row } = k;
     const name = who(row, nobody);
     if (editing === k.key) {
       return (
         <li key={k.key}>
-          <RowEdit
+          <RowForm
             id={`people-list-row-${k.key}`}
             row={row}
-            lang={lang}
-            onDone={(next) => saveEdit(k.key, next)}
+            onDone={(typed) => saveEdit(k.key, typed, row.text)}
             onCancel={() => {
               setEditing(null);
               focusAfter.current = `people-list-row-${k.key}-edit`;
@@ -341,38 +455,72 @@ export function PasteList({
       row.languagesUnknown.length > 0 && languagesId,
       why && whyId,
     ].filter(Boolean);
+    /** Each detail under its name. What cannot be used is shown by its beginning. */
+    const details = [
+      row.name && t("peopleListName", { value: why ? shortened(row.name, 120) : row.name }),
+      row.affiliation &&
+        t("peopleAffiliation", {
+          value: why ? shortened(row.affiliation, 120) : row.affiliation,
+        }),
+      row.country && t("peopleListCountry", { country: countryName(row.country, lang) }),
+      row.languages.length > 0 &&
+        t("peopleListLanguages", {
+          languages: row.languages.map((code) => languageName(code, lang)).join(", "),
+        }),
+      own &&
+        !why &&
+        t("peopleListMailIn", { language: LANG_NAMES[mailLanguage(row, mailLang, true)] }),
+    ].filter((detail): detail is string => Boolean(detail));
     return (
       <li key={k.key}>
-        <p className="who">{row.email || row.text.email || nobody}</p>
-        {row.name && <p>{row.name}</p>}
-        {row.affiliation && <p className="meta">{row.affiliation}</p>}
-        {row.country && (
-          <p className="meta">
-            {t("peopleListCountry", { country: countryName(row.country, lang) })}
+        <div className="paste-row">
+          <p className="who">{shortened(row.email || row.text.email || nobody)}</p>
+          <p className="paste-row-actions">
+            <button
+              type="button"
+              className="secondary"
+              id={`people-list-row-${k.key}-edit`}
+              aria-label={t("peopleListEditFor", { who: name })}
+              aria-describedby={about.length > 0 ? about.join(" ") : undefined}
+              onClick={() => {
+                setEditing(k.key);
+                focusAfter.current = `people-list-row-${k.key}-email`;
+              }}
+            >
+              {t("peopleListEdit")}
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              id={`people-list-row-${k.key}-remove`}
+              aria-label={t("peopleListRemoveFor", { who: name })}
+              onClick={() => remove(k, among)}
+            >
+              {t("peopleListRemove")}
+            </button>
           </p>
-        )}
-        {row.languages.length > 0 && (
-          <p className="meta">
-            {t("peopleListLanguages", {
-              languages: row.languages.map((code) => languageName(code, lang)).join(", "),
-            })}
-          </p>
-        )}
-        {own && !why && (
-          <p className="meta">
-            {t("peopleListMailIn", { language: LANG_NAMES[mailLanguage(row, mailLang, true)] })}
-          </p>
-        )}
+        </div>
+        {details.length > 0 && <p className="paste-row-details">{details.join(" · ")}</p>}
         {/* What was not understood is said at the row it is in, and never guessed. */}
         {row.countryUnknown && (
           <p className="field-error" id={countryId}>
-            {t("peopleListCountryUnknown", { typed: row.countryUnknown })}
+            {row.countryChoice
+              ? t("peopleListCountryChoose", {
+                  typed: shortened(row.countryUnknown, 60),
+                  countries: row.countryChoice.candidates
+                    .map((code) => countryName(code, lang))
+                    .join(", "),
+                })
+              : t("peopleListCountryUnknown", { typed: shortened(row.countryUnknown, 60) })}
           </p>
         )}
         {row.languagesUnknown.length > 0 && (
           <p className="field-error" id={languagesId}>
             {t("peopleListLanguagesUnknown", {
-              typed: row.languagesUnknown.map((x) => `“${x}”`).join(", "),
+              typed: shortened(
+                row.languagesUnknown.map((x) => `“${shortened(x, 60)}”`).join(", "),
+                160,
+              ),
             })}
           </p>
         )}
@@ -383,30 +531,6 @@ export function PasteList({
             {t(`peopleListWhy_${why}`, { name: LIMITS.name, affiliation: LIMITS.affiliation })}
           </p>
         )}
-        <p className="actions">
-          <button
-            type="button"
-            className="secondary"
-            id={`people-list-row-${k.key}-edit`}
-            aria-label={t("peopleListEditFor", { who: name })}
-            aria-describedby={about.length > 0 ? about.join(" ") : undefined}
-            onClick={() => {
-              setEditing(k.key);
-              focusAfter.current = `people-list-row-${k.key}-email`;
-            }}
-          >
-            {t("peopleListEdit")}
-          </button>
-          <button
-            type="button"
-            className="secondary"
-            id={`people-list-row-${k.key}-remove`}
-            aria-label={t("peopleListRemoveFor", { who: name })}
-            onClick={() => remove(k, among)}
-          >
-            {t("peopleListRemove")}
-          </button>
-        </p>
       </li>
     );
   };
@@ -550,6 +674,18 @@ export function PasteList({
           return (
             // biome-ignore lint/suspicious/noArrayIndexKey: a column is its place in the list
             <div key={col} className="paste-column">
+              {/*
+                Never decided silently: which of two columns is the name is said where the two
+                are, in a line that names them, and is read with each of their selects.
+              */}
+              {unsure?.columns[0] === col && (
+                <p className="notice" id="people-list-unsure">
+                  {t(`peopleListUnsure_${unsure.taken}`, {
+                    a: unsure.columns[0] + 1,
+                    b: unsure.columns[1] + 1,
+                  })}
+                </p>
+              )}
               <label htmlFor={id}>
                 {cell
                   ? t("peopleListColumn", { n: col + 1, sample: `“${short(cell)}”` })
@@ -558,8 +694,11 @@ export function PasteList({
               <select
                 id={id}
                 value={role}
+                aria-describedby={unsure?.columns.includes(col) ? "people-list-unsure" : undefined}
                 onChange={(e) => {
                   setRoles((was) => withRole(was, col, e.target.value as ColumnRole));
+                  // The chair has looked at it: the page has nothing more to ask about it.
+                  if (unsure?.columns.includes(col)) setUnsure(null);
                   toSay.current = "";
                 }}
               >
@@ -573,6 +712,46 @@ export function PasteList({
           );
         })}
       </fieldset>
+
+      {countries.length > 0 && (
+        <fieldset aria-describedby="people-list-countries-hint">
+          <legend>{t("peopleListCountriesTitle")}</legend>
+          <p className="setting-hint" id="people-list-countries-hint">
+            {t("peopleListCountriesHint")}
+          </p>
+          {countries.map((asked, i) => {
+            const id = `people-list-country-${i}`;
+            return (
+              <div key={asked.key} className="paste-column">
+                <label htmlFor={id}>
+                  {t("peopleListCountryAsk", { typed: shortened(asked.typed, 60), n: asked.n })}
+                </label>
+                <select
+                  id={id}
+                  value={meant.get(asked.key) ?? ""}
+                  onChange={(e) => {
+                    const code = e.target.value;
+                    setMeant((was) => {
+                      const next = new Map(was);
+                      if (code) next.set(asked.key, code);
+                      else next.delete(asked.key);
+                      return next;
+                    });
+                    toSay.current = "";
+                  }}
+                >
+                  <option value="">{t("peopleListCountryNotChosen")}</option>
+                  {asked.candidates.map((code) => (
+                    <option key={code} value={code}>
+                      {countryName(code, lang)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            );
+          })}
+        </fieldset>
+      )}
 
       {config.reviewPools.length > 1 && (
         <fieldset
@@ -649,7 +828,7 @@ export function PasteList({
       {usable.length === 0 ? (
         <p className="meta">{t("peopleListRowsNone")}</p>
       ) : (
-        <ul className="roster" aria-labelledby="people-list-usable">
+        <ul className="roster paste-rows" aria-labelledby="people-list-usable">
           {usable.slice(0, shown).map((k) => card(k, usable))}
         </ul>
       )}
@@ -671,7 +850,7 @@ export function PasteList({
             {t("peopleListUnusableTitle", { n: unusable.length })}
           </h4>
           <p className="meta">{t("peopleListUnusableHint")}</p>
-          <ul className="roster" aria-labelledby="people-list-unusable">
+          <ul className="roster paste-rows" aria-labelledby="people-list-unusable">
             {unusable.slice(0, shownUnusable).map((k) => card(k, unusable, k.why))}
           </ul>
           {unusable.length > shownUnusable && (
@@ -787,21 +966,19 @@ export function PasteList({
 }
 
 /**
- * One row, corrected by hand. What is typed here is read as a pasted row is (`understand`):
- * a country or a language that is in no list of the app is said at the row, and left out.
- * Nothing is sent by "Done": it changes the list on the page.
+ * One row, corrected by hand. What is typed here is read as a pasted row is: a country or a
+ * language that is in no list of the app is said at the row, and left out. Nothing is sent by
+ * "Done": it changes the list on the page, and only in the details that were changed here.
  */
-function RowEdit({
+function RowForm({
   id,
   row,
-  lang,
   onDone,
   onCancel,
 }: {
   id: string;
   row: ListRow;
-  lang: Lang;
-  onDone: (row: ListRow) => void;
+  onDone: (typed: RowText) => void;
   onCancel: () => void;
 }) {
   const { t } = useT();
@@ -810,7 +987,7 @@ function RowEdit({
     setText((was) => ({ ...was, [field]: value }));
   function done(e: FormEvent) {
     e.preventDefault();
-    onDone(understand(text, row.line, lang));
+    onDone(text);
   }
   const field = (
     name: keyof RowText,
@@ -840,12 +1017,12 @@ function RowEdit({
   );
   return (
     <form className="stack wide" onSubmit={done} noValidate>
-      {field("email", t("peopleListEditEmail"), { max: 600 })}
-      {field("name", t("peopleListEditName"), { max: 600 })}
-      {field("affiliation", t("peopleListEditAffiliation"), { max: 600 })}
+      {field("email", t("peopleListEditEmail"), { max: MOST_CELL })}
+      {field("name", t("peopleListEditName"), { max: MOST_CELL })}
+      {field("affiliation", t("peopleListEditAffiliation"), { max: MOST_CELL })}
       {field("country", t("peopleListEditCountry"), { max: 200 })}
       {field("languages", t("peopleListEditLanguages"), {
-        max: 600,
+        max: MOST_CELL,
         hint: t("peopleListEditLanguagesHint"),
       })}
       <p className="actions">
