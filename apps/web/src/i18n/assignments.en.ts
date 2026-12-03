@@ -19,7 +19,7 @@ export const assignmentsEn = {
   reviewersDoes_now: "A reviewer you assign here can read this proposal from then on, {how}.",
   reviewersHow_double: "anonymized: without the authors' names",
   reviewersHow_single: "with the authors' names and affiliations",
-  reviewersHow_open: "with the authors' names, affiliations and bios",
+  reviewersHow_open: "with the authors' names, affiliations, bios and links",
   reviewersMail_before:
     "They are told by email once it is, as often as they have chosen. Nobody is emailed when you remove one.",
   reviewersMail_now:

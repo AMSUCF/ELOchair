@@ -67,6 +67,60 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   editNone: "Nenhum",
   editPeople: "Pessoas",
   editOwnerNote: "quem a criou",
+  entryGuideOwner:
+    "Isto é o que o programa vai imprimir sobre cada pessoa: é mantido aqui por si, e quem tiver confirmado pode corrigir o que é seu.",
+  entryGuideCoauthor:
+    "Isto é o que o programa vai imprimir sobre cada pessoa: é mantido por quem criou a proposta, e pode corrigir o que é seu.",
+  entryGuideInvitee:
+    "Isto é o que o programa vai imprimir sobre cada pessoa: é mantido por quem criou a proposta, e poderá corrigir o que é seu depois de confirmar.",
+  entryGuideChair:
+    "Isto é o que o programa vai imprimir sobre cada pessoa: é mantido por quem criou a proposta, e quem tiver confirmado pode corrigir o que é seu.",
+  entryGuideClosed:
+    "Isto é o que o programa vai imprimir sobre cada pessoa. Já não pode ser alterado aqui.",
+  entryNoName: "Ainda sem nome",
+  entryNoBio: "Ainda sem biografia.",
+  entryWords: "{count} palavras",
+  entryWordsOfMax: "{count} palavras, de {max} no máximo",
+  entrySavedBy: "Guardado pela última vez por {name} em {when}.",
+  entrySavedByYou: "Guardado pela última vez por si em {when}.",
+  entrySavedAt: "Guardado pela última vez em {when}.",
+  entryEdit: "Editar nome, biografia e ligação",
+  entryFormFor: "Nome, instituição, biografia e ligação: {name}",
+  entryName: "Nome, tal como deve aparecer no programa",
+  entryBio: "Biografia (opcional)",
+  entryBioHelp: "Uma só biografia, no idioma em que a escrever.",
+  entryBioHelpMax: "Uma só biografia, no idioma em que a escrever, com {max} palavras no máximo.",
+  entryLink: "Ligação para um portefólio ou sítio web (opcional)",
+  entryLinkHelp: "Um só endereço web que comece por https://",
+  entrySave: "Guardar",
+  entryCancel: "Cancelar",
+  entryNoChanges: "Não há alterações para guardar.",
+  entrySaved: "Foi guardado o que o programa vai imprimir sobre {name}.",
+  entryNameRequired: "Escreva o nome tal como deve aparecer.",
+  entryNameInvalid:
+    "Este nome não pode ser guardado assim. Use uma só linha com pelo menos uma letra ou um algarismo, no máximo {max} caracteres, sem caracteres de formatação ocultos.",
+  entryAffiliationInvalid:
+    "Esta instituição não pode ser guardada assim. Use uma só linha com pelo menos uma letra ou um algarismo, no máximo {max} caracteres, sem caracteres de formatação ocultos.",
+  entryBioInvalid:
+    "Esta biografia não pode ser guardada assim. Use texto simples, com {max} caracteres no máximo.",
+  entryLinkInvalid:
+    "Escreva um só endereço web completo que comece por https://, como https://example.org/portefolio, sem nome de utilizador nem palavra-passe.",
+  entryLinkTooLong: "Este endereço é demasiado longo: no máximo {max} caracteres.",
+  entryRestored:
+    "O que escreveu aqui e não guardou foi restaurado a partir deste dispositivo. Reveja-o e guarde.",
+  entryNewer:
+    "Estes dados foram guardados de novo depois de ter escrito o que está no formulário abaixo. O que escreveu não substituiu nada. Escolha:",
+  entrySavedNow: "Guardado agora:",
+  entryUseSaved: "Usar o que está guardado",
+  entryKeepTyped: "Manter o que escrevi",
+  entryUsedSaved: "O que está guardado fica. O que tinha escrito foi retirado.",
+  entryKeptTyped:
+    "O que escreveu está no formulário e ainda não foi guardado. Prima Guardar para substituir com isso o que está guardado.",
+  entryChooseFirst: "Escolha primeiro acima: usar o que está guardado ou manter o que escreveu.",
+  entryBioAll: "Mostrar tudo",
+  entryBioLess: "Mostrar menos",
+  entryStale:
+    "Esta proposta foi alterada noutro lugar e voltou a ser carregada. O que escreveu continua no formulário: reveja-o e guarde de novo.",
   peopleNeedsMore:
     "Esta proposta tem {count} das {min} pessoas de que precisa. Acrescente mais {missing} antes de a submeter.",
   peopleOfMax: "Esta proposta tem {count} das {max} pessoas que pode ter.",
@@ -141,6 +195,8 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   editRead: "Ler",
   editErrors: "Corrija o seguinte antes de submeter:",
   editReadOnly: "Só quem criou a proposta a pode editar.",
+  editReadOnlyCoauthor:
+    "Só quem criou a proposta a pode editar. Em Pessoas pode corrigir o que ela vai imprimir sobre si.",
   editInviteeIntro: "Foi convidado/a a participar nesta proposta.",
   reviewIntro: "Está a ler esta proposta como uma das pessoas que a reveem.",
   reviewNamesHidden: "A revisão é anónima: os nomes de quem a apresenta não são mostrados.",
@@ -174,9 +230,10 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
     "Se submeter esta proposta, ficará com {count} de um máximo de {max} papéis de autoria principal ou apresentação em propostas submetidas.",
   capOverDraft:
     "Se submeter esta proposta, ficará com {count} papéis de autoria principal ou apresentação; no máximo {max} podem estar no programa. Se forem aceites mais, a coordenação vai pedir-lhe que escolha.",
-  missingBios: "Algumas pessoas ainda não acrescentaram a biografia (ver A sua conta).",
+  missingBios:
+    "Algumas pessoas ainda não têm biografia. Acrescente-a em Pessoas, com «Editar nome, biografia e ligação» junto dessa pessoa.",
   longBios:
-    "Algumas biografias têm mais de {max} palavras. Cada pessoa pode encurtar a sua em A sua conta.",
+    "Algumas biografias têm mais de {max} palavras. Encurte cada uma em Pessoas, com «Editar nome, biografia e ligação» junto dessa pessoa.",
 
   issue_too_few_words: "São necessárias pelo menos {min} palavras (agora {count}).",
   issue_too_many_words: "No máximo {max} palavras (agora {count}).",
@@ -191,7 +248,7 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   issue_lead_unconfirmed_as: "A pessoa com o papel «{role}» tem de ter confirmado.",
   issue_role_not_offered: "Este formato não oferece esse papel. Escolha um da lista.",
   issue_contributor_name_missing:
-    "Cada pessoa precisa de um nome. Quem ainda não o acrescentou tem de o fazer em A sua conta.",
+    "Cada pessoa precisa de um nome. Acrescente-o em Pessoas, com «Editar nome, biografia e ligação» junto dessa pessoa.",
   issue_unknown_language: "Escolha um dos idiomas do congresso.",
   issue_too_long: "Demasiado longo (no máximo {max} caracteres).",
   issue_locked: "O formato só pode mudar enquanto for um rascunho.",
@@ -238,7 +295,8 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   profilePronouns: "Pronomes (opcional)",
   profileOrcid: "ORCID (opcional)",
   profileBio: "Biografia em {lang}",
-  profileBioHelp: "Vista pela coordenação, nunca por quem revê de forma anónima.",
+  profileBioHelp:
+    "Uma proposta que criar toma a biografia do idioma dela como ponto de partida da sua. Depois a proposta guarda a sua própria, que se altera na página da proposta.",
   profileSave: "Guardar perfil",
   profileSaving: "A guardar…",
   profileNoChanges: "Não há alterações para guardar.",
@@ -258,8 +316,9 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
     "Este papel conta para o limite de {max} papéis de autoria principal ou apresentação. Se confirmar, ficaria com {count}.",
   invCapNot: "Este papel não conta para o limite de papéis de apresentação.",
   invYourName: "O seu nome",
-  invNameHelp: "O seu próprio nome, tal como deve aparecer no programa.",
-  invNameOwnerTyped: "Quem criou a proposta escreveu o seu nome como «{name}».",
+  invNameHelp: "O seu próprio nome, para a sua conta.",
+  invNameOwnerTyped:
+    "Esta proposta indica o seu nome como «{name}». Depois de confirmar, pode corrigi-lo na página da proposta.",
   invNameRequired: "Escreva o seu nome para confirmar.",
   invNameInvalid:
     "Use letras ou algarismos, no máximo {max} caracteres, sem caracteres de formatação ocultos.",

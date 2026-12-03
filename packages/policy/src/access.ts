@@ -40,6 +40,11 @@ export type SubmissionContext = {
 export type Access =
   | "none"
   | "public"
+  /**
+   * What an agent of tier M is given of a published proposal: what the public is, without the
+   * bios and the links of its people, which are a person's text (spec 05, §1.4).
+   */
+  | "public_metadata"
   | "metadata"
   /** Tier M view of the owner's own submission: no reviewer assignments. */
   | "metadata_own"
@@ -180,11 +185,16 @@ export function submissionAccess(viewer: Viewer, ctx: SubmissionContext): Access
 
   // Agents: only for conferences their token names, only while the owner chairs it.
   if (viewer.conferenceId !== ctx.submission.conferenceId) return "none";
-  if (!isConferenceChair(viewer.owner, ctx.submission.conferenceId)) return baseline;
+  // Of a published record an agent of tier M is given what the public is, less its people's
+  // bios and links (spec 05, §1.4): whoever its owner is, it never gets the public's own view.
+  const published: Access = viewer.tier === "M" ? "public_metadata" : "public";
+  if (!isConferenceChair(viewer.owner, ctx.submission.conferenceId)) {
+    return baseline === "public" ? published : baseline;
+  }
   const owner = personAccess(viewer.owner, ctx, baseline);
   if (viewer.tier === "C") return owner;
   // Tier M: published records are public anyway; everything else collapses to metadata.
-  if (ctx.submission.status === "published") return "public";
+  if (ctx.submission.status === "published") return published;
   if (owner === "none") return "none";
   // A chair's agent looking at the chair's own submission must not learn who reviews it.
   return owner === "submitter" || owner === "invitee" ? "metadata_own" : "metadata";

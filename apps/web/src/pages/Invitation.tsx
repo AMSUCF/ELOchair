@@ -297,6 +297,11 @@ function Answer({
       ) : (
         !info.conference.callOpen && <p className="notice">{t("invClosed")}</p>
       )}
+      {/* What the proposal calls them (its own entry for them, spec 05, §1.4), and where they
+          can correct it: said to whoever can still confirm, whether or not a name is asked. */}
+      {canConfirm && info.invitedName && (
+        <p className="meta">{t("invNameOwnerTyped", { name: info.invitedName })}</p>
+      )}
       <div className="stack wide">
         {canConfirm && (
           <>
@@ -307,9 +312,6 @@ function Answer({
                 </label>
                 <div id="inv-name-help">
                   <p className="meta">{t("invNameHelp")}</p>
-                  {info.invitedName && (
-                    <p className="meta">{t("invNameOwnerTyped", { name: info.invitedName })}</p>
-                  )}
                 </div>
                 {/* Starts empty: the owner's typing is never written into the invitee's profile. */}
                 <input

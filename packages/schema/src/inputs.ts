@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ContributionRole, Key } from "./config";
 import { DECISION_OUTCOMES } from "./decisions";
 import { FieldValue, Id, InvitableRole, ParticipationMode, SubmissionStatus } from "./domain";
+import { entryLinkProblem } from "./entry";
 import { LanguageCode } from "./i18n";
 import { hasStrayInvisible } from "./invisible";
 import { LIMITS, REVIEW_EMAILS, ROLE_INVITATIONS } from "./limits";
@@ -145,6 +146,36 @@ export const ContributorChangeInput = z
     position: z.int().min(0).max(50).optional(),
   })
   .strict();
+
+/**
+ * A save of what a proposal holds about one of its people (spec 05, §1.4). The proposal and
+ * the person are named by the address, and whoever is signed in saves: nothing here can name
+ * another. The whole entry is sent every time: a value sent as null is a value taken away.
+ * - `name`: as it should appear in the program. One line, and never empty.
+ * - `bio`: one text, in whatever language. Its length in words is the conference's rule
+ *   (`rules.bio`), which the server holds it to; the character cap here bounds storage.
+ * - `link`: one https address (entryLinkProblem says what is refused).
+ * - `base`: which saved entry the save was typed on (entryRevision of it). The server refuses
+ *   a save whose base is not the entry as it is saved now: what someone typed is never saved
+ *   over a newer entry unless they have seen it and chosen to, which is when the page names
+ *   the newer one here.
+ */
+export const EntryInput = z
+  .object({
+    version: Version,
+    base: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
+    name: OneLine(LIMITS.name),
+    affiliation: OneLine(LIMITS.affiliation).nullable(),
+    bio: Text(LIMITS.bio).nullable(),
+    link: z
+      .string()
+      .trim()
+      .min(1)
+      .refine((v) => entryLinkProblem(v) === null, "one https:// address")
+      .nullable(),
+  })
+  .strict();
+export type EntryInput = z.infer<typeof EntryInput>;
 
 export const AnswerInvitationInput = z
   .object({

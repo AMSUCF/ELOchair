@@ -18,7 +18,7 @@ import { fixtureCall } from "./fixtures";
 import type { MemoryTransport } from "./mail";
 import { RateLimiter } from "./ratelimit";
 import { createApiToken, getConference, grantRole, saveConference } from "./repo";
-import { call, makeTestApp, personId, signIn, type TestApp } from "./testkit";
+import { call, entryBase, makeTestApp, personId, signIn, type TestApp } from "./testkit";
 
 /*
  * The people of a proposal (spec 05, step 1): roles that match the format, and the address
@@ -729,22 +729,28 @@ describe("the address check of “Add a person”", () => {
       body: { version: sent.version, title: "Sent in", abstract: words(260) },
     });
     expect(filled.status, JSON.stringify(filled.json)).toBe(200);
-    // Its owner has no name yet: they give one, then send it in.
-    await call(t.public, "PUT", "/api/me/profile", {
-      cookie: cookies.stranger,
-      body: {
-        displayName: "Sam Stranger",
-        affiliation: null,
-        country: null,
-        languages: ["en"],
-        pronouns: null,
-        orcid: null,
-        bios: {},
+    // Its owner had no name when they started it, so the proposal has none for them: they
+    // give it one, on the proposal (spec 05, §1.4), then send it in.
+    const named = await call(
+      t.public,
+      "PUT",
+      `/api/submissions/${sent.id}/contributors/${ids.stranger}/entry`,
+      {
+        cookie: cookies.stranger,
+        body: {
+          version: filled.json.version,
+          base: await entryBase(t, cookies.stranger, sent.id, ids.stranger ?? ""),
+          name: "Sam Stranger",
+          affiliation: null,
+          bio: null,
+          link: null,
+        },
       },
-    });
+    );
+    expect(named.status, JSON.stringify(named.json)).toBe(200);
     const submitted = await call(t.public, "POST", `/api/submissions/${sent.id}/submit`, {
       cookie: cookies.stranger,
-      body: { version: filled.json.version, acceptedAgreements: AGREEMENTS },
+      body: { version: named.json.version, acceptedAgreements: AGREEMENTS },
     });
     expect(submitted.status, JSON.stringify(submitted.json)).toBe(200);
     // While the call is open its owner still adds people, and so still checks.

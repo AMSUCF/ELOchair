@@ -31,7 +31,7 @@ export const settingsEs: Record<keyof typeof settingsEn, string> = {
   settingsPoolOwnMode_single:
     "En {format}, quienes revisan ven siempre los nombres y las instituciones de las personas autoras, se elija lo que se elija abajo.",
   settingsPoolOwnMode_open:
-    "En {format}, quienes revisan ven siempre los nombres, las instituciones y las biografías de las personas autoras, se elija lo que se elija abajo.",
+    "En {format}, quienes revisan ven siempre los nombres, las instituciones, las biografías y los enlaces de las personas autoras, se elija lo que se elija abajo.",
   settingsCriterion: "Criterio: {name}",
   settingsLabel_title: "Título",
   settingsLabel_theme: "Tema",
@@ -53,6 +53,7 @@ export const settingsEs: Record<keyof typeof settingsEn, string> = {
   settingsLabel_dates_end: "Último día del congreso",
   settingsLabel_placeholder: "Indicar en la página del congreso que es provisional",
   settingsLabel_rules_presenterCap_max: "Máximo de roles principales y de presentación por persona",
+  settingsLabel_rules_bio_requested: "Pedir una biografía de cada persona de una propuesta",
   settingsLabel_rules_bio_maxWords: "Máximo de palabras de una biografía",
   settingsLabel_rules_reviewReminderDays:
     "Recordatorio a quienes revisan: días antes de la entrega de las revisiones",
@@ -112,7 +113,7 @@ export const settingsEs: Record<keyof typeof settingsEn, string> = {
   settingsBlind_single:
     "Quienes revisan ven los nombres y las instituciones de las personas autoras",
   settingsBlind_open:
-    "Quienes revisan ven los nombres, las instituciones y las biografías de las personas autoras",
+    "Quienes revisan ven los nombres, las instituciones, las biografías y los enlaces de las personas autoras",
   settingsBlindHint:
     "Una revisión anónima sigue siendo anónima una vez que se ha asignado a alguien para revisar, aunque después se le quite: a partir de entonces ya no se puede cambiar para mostrar a las personas autoras.",
   settingsGuidelinesHint:

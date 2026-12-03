@@ -15,6 +15,12 @@ export type SubmissionAction =
   | "edit"
   /** Invite, re-role, reorder, resend to or remove co-authors. */
   | "manage_contributors"
+  /**
+   * Save what the proposal holds about one of its people (spec 05, §1.4). The owner saves
+   * anyone's; someone who was invited and has confirmed saves their own. Whose entry it is, is
+   * a second question, which canEditEntry answers.
+   */
+  | "edit_entry"
   | "submit"
   /** Back to draft (before the close), e.g. to change format or swap a whole panel. */
   | "unsubmit"
@@ -38,6 +44,7 @@ export type SubmissionAction =
 export const ACTION_TIMING: Record<SubmissionAction, "open_call" | "withdraw_phases" | "always"> = {
   edit: "open_call",
   manage_contributors: "open_call",
+  edit_entry: "open_call",
   submit: "open_call",
   unsubmit: "open_call",
   delete_draft: "open_call",
@@ -87,6 +94,10 @@ export function canActOnSubmission(
     case "edit":
     case "manage_contributors":
       return isOwner && EDITABLE.has(status);
+    // The owner, or someone on it who has confirmed: never someone who is only invited, who
+    // has agreed to nothing yet, and never once the proposal is decided or withdrawn.
+    case "edit_entry":
+      return EDITABLE.has(status) && (isOwner || mine?.status === "confirmed");
     case "submit":
     case "delete_draft":
       return isOwner && status === "draft";
@@ -99,4 +110,30 @@ export function canActOnSubmission(
     case "leave":
       return !isOwner && mine?.status === "confirmed";
   }
+}
+
+/**
+ * Whether a person may save the entry of one person on a proposal (spec 05, §1.4): what the
+ * proposal holds about them, which the program will print. The proposal's owner keeps every
+ * entry, their own among them; someone who was invited and has confirmed can correct their
+ * own, and nobody else's. An entry is there for whoever is on the proposal, invited or
+ * confirmed: someone who declined or left has none to save. In person only, and while the
+ * proposal can still be changed (a draft, or submitted); whether the call allows it is the
+ * route's to ask (timingAllows), as for every other change.
+ *
+ * Nobody else: not someone who is only invited, not a chair, not a reviewer, not an agent.
+ */
+export function canEditEntry(
+  viewer: Viewer,
+  ctx: {
+    submission: Pick<Submission, "status" | "ownerPersonId">;
+    contributions: Pick<Contribution, "personId" | "status">[];
+  },
+  personId: string,
+): boolean {
+  if (viewer.kind !== "person") return false;
+  if (!canActOnSubmission(viewer, ctx, "edit_entry")) return false;
+  const theirs = ctx.contributions.find((c) => c.personId === personId);
+  if (!theirs || theirs.status === "declined") return false;
+  return ctx.submission.ownerPersonId === viewer.personId || personId === viewer.personId;
 }

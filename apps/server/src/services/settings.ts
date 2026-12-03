@@ -161,13 +161,9 @@ const issueKey = (i: SubmissionIssue) => `${i.path}:${i.code}`;
 
 /** The problems a proposal would have under `after` that it does not have now. */
 function gained(record: SubmissionRecord, after: ConferenceConfig): SubmissionIssue[] {
-  const { submission, contributions, people } = record;
-  const had = new Set(
-    submissionIssues(record.config, submission, contributions, people).map(issueKey),
-  );
-  return submissionIssues(after, submission, contributions, people).filter(
-    (i) => !had.has(issueKey(i)),
-  );
+  const { submission, contributions } = record;
+  const had = new Set(submissionIssues(record.config, submission, contributions).map(issueKey));
+  return submissionIssues(after, submission, contributions).filter((i) => !had.has(issueKey(i)));
 }
 
 /**

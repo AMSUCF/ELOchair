@@ -87,6 +87,16 @@ describe("the submission check on long text", () => {
         invitedEmail: i === 0 ? null : `invitada${i}@ficticia${i}.example`,
         invitedName: i === 0 ? null : displayName,
         invitedAffiliation: null,
+        // What the proposal holds about the person: the names and affiliations that are
+        // looked for in the anonymized text, and a bio that is counted.
+        entry: {
+          name: displayName,
+          affiliation: `Universidad Ficticia ${i}`,
+          bio: "Escribe poesía digital. ".repeat(40),
+          link: `https://ficticia${i}.example/obra`,
+          savedByPersonId: null,
+          savedAt: null,
+        },
       };
     });
     const abstract = longAbstract();

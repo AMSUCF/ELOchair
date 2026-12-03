@@ -19,7 +19,10 @@ export const Person = z.object({
   /** ISO 3166-1 alpha-2 */
   country: z.string().length(2).nullable(),
   languages: z.array(LanguageCode),
-  /** Bios per language ({ en: "...", es: "..." }); kept on the person, never on submissions. */
+  /**
+   * Bios per language ({ en: "...", es: "..." }): the account's own. A proposal holds one bio
+   * of its own for each of its people (PersonEntry), which may start from these.
+   */
   bios: z.record(LanguageCode, z.string()),
   pronouns: z.string().nullable(),
 });
@@ -78,6 +81,30 @@ export type Submission = z.infer<typeof Submission>;
 export const ContributionStatus = z.enum(["invited", "confirmed", "declined"]);
 export type ContributionStatus = z.infer<typeof ContributionStatus>;
 
+/**
+ * What a proposal holds about one of its people (spec 05, §1.4): the name as it should appear,
+ * an affiliation, a bio and one link (a portfolio or a website). It is what the program will
+ * print, and what every view of the proposal shows of that person: never their profile, which
+ * stays the account's own.
+ * - The proposal's owner keeps every entry, their own among them; someone who was invited and
+ *   has confirmed can correct their own. The last save stands.
+ * - It starts as the owner's profile for the owner, and as what the owner typed for someone
+ *   invited: nothing of an invited person's account is put into it.
+ * - `savedByPersonId` and `savedAt` say who last saved it and when. Both are null for an entry
+ *   nobody has saved since it was made.
+ */
+export const PersonEntry = z.object({
+  name: z.string().nullable(),
+  affiliation: z.string().nullable(),
+  /** One bio, in whatever language it was written in. */
+  bio: z.string().nullable(),
+  /** One https address. */
+  link: z.string().nullable(),
+  savedByPersonId: Id.nullable(),
+  savedAt: z.iso.datetime({ offset: true }).nullable(),
+});
+export type PersonEntry = z.infer<typeof PersonEntry>;
+
 export const Contribution = z.object({
   submissionId: Id,
   personId: Id,
@@ -86,12 +113,18 @@ export const Contribution = z.object({
   position: z.int().min(0),
   status: ContributionStatus,
   /**
-   * What the owner typed when inviting. Until the person confirms, every view shows these and
-   * never their profile, so an invitation reveals nothing about existing accounts.
+   * What the owner typed when inviting: where the person's entry starts, and what is left of
+   * them for the chairs once they decline or leave. An invitation reveals nothing about an
+   * existing account.
    */
   invitedEmail: z.string().nullable(),
   invitedName: z.string().nullable(),
   invitedAffiliation: z.string().nullable(),
+  /**
+   * What the proposal holds about the person (spec 05, §1.4), while they are on it. Absent for
+   * someone who declined or left: their entry went with them.
+   */
+  entry: PersonEntry.optional(),
 });
 export type Contribution = z.infer<typeof Contribution>;
 

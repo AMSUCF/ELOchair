@@ -58,8 +58,9 @@ export const es: Messages = {
   confRequired: "obligatorio",
   review_double: "Revisión anónima: quienes revisan no saben quién eres.",
   review_single:
-    "Quienes revisan ven nombres e instituciones, pero no biografías ni datos de contacto.",
-  review_open: "Revisión abierta: quienes revisan ven nombres, instituciones y biografías.",
+    "Quienes revisan ven nombres e instituciones, pero no biografías, enlaces ni datos de contacto.",
+  review_open:
+    "Revisión abierta: quienes revisan ven nombres, instituciones, biografías y enlaces.",
   confTracks: "Ejes",
   confTopics: "Temas de interés",
   confContact: "¿Preguntas? Escribe a {email}.",

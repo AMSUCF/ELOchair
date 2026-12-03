@@ -93,6 +93,9 @@ const STAGE_ONE = [
   { id: "deadlines.notification", pattern: "deadlines.notification", kind: "datetime" },
   { id: "deadlines.finalMaterials", pattern: "deadlines.finalMaterials", kind: "datetime" },
   { id: "rules.presenterCap.max", pattern: "rules.presenterCap.max", kind: "int" },
+  // What a proposal holds about its people (spec 05, §1.4): whether each is asked for a bio,
+  // and how long one may be. Neither is part of what keeps a proposal valid.
+  { id: "rules.bio.requested", pattern: "rules.bio.requested", kind: "bool" },
   { id: "rules.bio.maxWords", pattern: "rules.bio.maxWords", kind: "int" },
   { id: "type.name", pattern: "submissionTypes.*.name.@", kind: "text" },
   { id: "type.description", pattern: "submissionTypes.*.description.@", kind: "longtext" },

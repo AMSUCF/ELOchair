@@ -14,6 +14,7 @@ import {
 } from "./db/schema";
 import { fixtureCall } from "./fixture-call";
 import { grantRole, saveConference } from "./repo";
+import { giveEntries } from "./services/entries";
 
 /*
  * Synthetic, deterministic test data shaped like ELO 2026: the same submission types, in the
@@ -505,6 +506,9 @@ export async function seedSandbox(
       })),
     ),
   );
+  // What each proposal holds about its people (spec 05, §1.4): for everyone seeded as
+  // confirmed, it begins as their profile, as a proposal's owner's does.
+  await giveEntries(db, { conferenceId: conf.id });
 
   // Conflicts: shared institutions (as the system would detect them). ------------------------
   const conflictRows: (typeof conflicts.$inferInsert)[] = [];
@@ -796,6 +800,7 @@ export async function seedChairReviews(
     .values(
       made.map((s) => ({ submissionId: s.id, personId: author.id, role: "lead", position: 0 })),
     );
+  await giveEntries(db, { conferenceId: conf.id });
   await db
     .insert(assignments)
     .values(made.map((s) => ({ conferenceId: conf.id, reviewerId: chair.id, submissionId: s.id })));
@@ -961,6 +966,7 @@ export async function seedDecisionsRoom(
           ? [{ submissionId, personId: talk.coauthor, role: "coauthor", position: 1 }]
           : []),
       ]);
+    await giveEntries(db, { submissionId });
     for (const review of talk.sent) {
       await db
         .insert(assignments)

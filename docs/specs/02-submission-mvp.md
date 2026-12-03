@@ -23,8 +23,8 @@ The goal is to open a call for proposals that people can submit to from a phone,
 ### 1.2 Invitations protect the invitee
 - The invitation stores what the owner typed: `invited_email`, plus optionally `invited_name`, `invited_affiliation` and `invited_lang`.
   - Nothing the owner types is ever written to `people`.
-  - Until the invitee confirms, every view renders that contributor from the invitation fields only, never from their profile. Answers are therefore identical whether or not the address already has an account.
-  - This includes the chair view and both CSVs. An invited or declined contributor appears as the owner typed them (name, affiliation, email), with no country, pronouns, ORCID or bios. Someone who confirmed and later left reverts to the typed values.
+  - Every view renders a contributor from what the proposal itself holds about them (their entry: spec 05, §1.4), never from their profile. An invited person's entry begins as the invitation fields, and confirming puts nothing of a profile into it (but a name, where the owner typed none). Answers are therefore identical whether or not the address already has an account.
+  - This includes the chair view and both CSVs. An invited contributor appears by their entry and the address the owner typed, with no country, pronouns or ORCID; a declined one as the owner typed them when inviting (name, affiliation, email), with no bio and no link. Someone who confirmed and later left reverts to the typed values.
 - **Inviting creates a conflict** (`kind: coauthor, declared_by: system`) between the invitee and the submission. It survives declining or leaving, so someone who has seen the full submission can never be assigned to review it.
 - **Declining or leaving** sets status `declined`; the row is kept as evidence.
   - Declined contributors disappear from every view except the chair view, and from team counts and the presenter cap. A chair's tier M view of their own submission hides them too: it is the contributor's view, not the chair's.
@@ -133,9 +133,9 @@ The goal is to open a call for proposals that people can submit to from a phone,
 - **"Save profile" is there to press only when there is something to save**: what the form would send, trimmed as a save trims it, differs from the saved profile. Changes that the browser kept and put back (`apps/web/src/unsaved.ts`) count; a country and languages are kept there as codes.
   - With nothing to save the button stays in its place, so that the page does not jump, and is marked as unavailable (`aria-disabled`: it keeps its place in the tab order and the focus after a save). The line under it says that there are no changes to save, and is the button's description for a screen reader. Pressing it, or Enter in a field, sends nothing.
   - While a save is on its way the button sends nothing either, and the line says so. After a save the status line says that the profile was saved, until the next change.
-- Bios are stored per language (`bios: { en, es, … }`) and kept on the person, never on the submission.
-  - The configuration says whether a bio is requested and how long it may be (`rules.bio`).
-  - A missing requested bio, and a bio longer than `rules.bio.maxWords` in any language (`longBios`), are warnings, not blocks.
+- A profile's bios are stored per language (`bios: { en, es, … }`) and are the account's own. A proposal holds one bio of its own for each of its people (spec 05, §1.4): the owner's begins as the profile's bio in the proposal's language, and nobody else's begins from a profile.
+  - The configuration says whether a bio is requested and how long it may be (`rules.bio`). Both are about the bios on proposals.
+  - A missing requested bio, and a bio that is longer than `rules.bio.maxWords` (`longBios`), are notes on the proposal's page, not blocks. A bio over the limit is refused when it is saved; one can still be over it where it came over from a profile or the limit was lowered since.
 - **Input hygiene.** Title, abstract, custom-field text and bios accept tabs and line breaks but no other control characters, and no ill-formed Unicode (400 `invalid`). One-line fields (display name, affiliation, pronouns, invited name and affiliation) also refuse invisible characters (format characters and default-ignorable code points: bidi controls, zero-width spaces, soft hyphens, variation selectors, tag characters, combining grapheme joiners, Hangul fillers) and need at least one letter or digit. Any of these could carry hidden text, one character per byte. The exceptions are defined once in `packages/schema/src/invisible.ts`, which mail cleanup and the browser use too:
   - a zero-width joiner between letters, marks or digits of a script spelled with joiners (Arabic, Syriac, Thaana, N'Ko, Mongolian, the Indic scripts, Sinhala, Myanmar, Khmer) or between emoji. Nowhere else (Latin, Greek, Cyrillic, Han, kana, Hangul, Hebrew, Thai, Georgian…) does a spelling need one;
   - a joiner after an Indic virama (legacy Malayalam chillus, Bengali khanda ta);
@@ -179,7 +179,7 @@ Chairs adjust a conference's values in the app, at `/c/:slug/settings` ("Setting
   - **The screen offers the stage-one values**, the same to every chair. They are defined once, in `packages/schema/src/settings.ts`, which the screen renders from:
     - the conference: title, theme, what sets the edition apart, the invitation and the sentence that introduces the formats (all three optional; §1.10), host, place, modality, contact email, website, dates, the "provisional" mark
     - the four deadlines, and between the second and the third the day reviews are due, which a conference may do without (spec 03, §1.8): emptying its date takes it away. Right after it, how many days before that day reviewers are reminded (spec 03, §1.7): optional, and three where it is empty
-    - the presenter cap's number and the bio word limit (where the conference has those rules)
+    - the presenter cap's number; whether each person on a proposal is asked for a bio, and the bio word limit (where the conference has those rules; spec 05, §1.4)
     - of each existing format: name, description, what the abstract is called, its fewest and most words, minutes on the program, fewest and most people
     - of each existing field: label, help text, whether it is required, for a text field its most words, and for a number field its range and "whole numbers only". A value that the field's kind does not have (a word limit on a number or a link) is not offered, although the schema accepts it there.
     - of each existing review pool: name, how authors appear to its reviewers, reviews per proposal, and the guidelines for its reviewers. Under the pool's name the screen says which formats the pool reviews, and which of them has a mode of its own that the pool's choice does not change.
@@ -210,7 +210,7 @@ Chairs adjust a conference's values in the app, at `/c/:slug/settings` ("Setting
     - A removal takes the roles lock exclusive. It therefore waits for the changes already under way, which commit as a chair's, and every change that comes after it is refused.
     - Reads are checked once, when they are asked for. A CSV export is a read: what it writes is the record that it was made.
     - A site admin holds no role at a conference. Their flag is read again in the same place, so the check works for them too. Nothing in the app takes that flag away (it is unset by hand, in the database), and doing so waits for no lock: a request already past the check can still commit.
-  - **A profile save stays outside.** The only profile value the check reads is the display name. A profile save can give a name and cannot remove one, and whether a contributor needs a name does not depend on the configuration: such a save can end a problem and cannot cause one.
+  - **A profile save stays outside.** The check reads no profile value at all: whether a contributor has a name is read from the proposal's own entry for them (spec 05, §1.4), which is saved through `mutateSubmission` like every other change to a proposal.
 - **Guidelines for reviewers.** A pool may hold a text that the chairs want its reviewers to read before they review (`reviewPools[].guidelines`), in each language of the conference.
   - It is optional. When it is there it needs the conference's main language, like any other text.
   - A reviewer sees it under "Guidelines for reviewers", above every proposal assigned to them whose format that pool reviews: in their own language where it was written, otherwise in the main language, with its line breaks. A pool without guidelines shows nothing.
@@ -523,7 +523,7 @@ Write routes have a 64 KB body limit (256 KB for a whole configuration) and 60 w
   - contributors (`Name <email> (role, status)` joined with `; `)
   - pending invitations, issue codes, self-identification warning count, over-cap flag (only when a confirmed contributor in a counted role, on a type that counts, is over the cap)
   - one `<type>.<field>` column per custom field
-- **`contributors.csv`**, one row per contribution: reference, position, role, status, name, email, affiliation, country, pronouns, has-bio. Invited and declined rows come from the invitation fields only (§1.2).
+- **`contributors.csv`**, one row per contribution: reference, position, role, status, name, email, affiliation, country, pronouns, has-bio, bio, link. The name, the affiliation, the bio and the link are the proposal's entry for the person (spec 05, §1.4); the address, the country and the pronouns are the account's, for someone who has confirmed. A declined row comes from the invitation fields only (§1.2).
 - **Format:**
   - UTF-8 with a BOM, every cell quoted (RFC 4180)
   - any cell starting with `=`, `+`, `-`, `@`, tab or CR is prefixed with `'`
@@ -589,10 +589,10 @@ Write routes have a 64 KB body limit (256 KB for a whole configuration) and 60 w
 9. A panel of three invitees: one declines and is replaced.
 10. An exhibition work submitted by URL, on a phone whose clock is wrong.
 11. Invitees answer in the app: each gives their own name; one confirms then leaves, one declines.
-12. A new invitee must give their own name to confirm by link, and the owner then sees that name.
+12. A new invitee must give their own name to confirm by link: it is their account's, the proposal goes on showing what its owner typed, and takes that name only where the owner typed none (spec 05, §1.4).
 13. Withdrawn work: a pending invitee can only decline by link, and a confirmed co-author can leave.
 14. Reordering around a declined panelist changes the visible order, which a reload keeps.
-15. A co-author's bio longer than the call's limit gets a note in the owner's editor.
+15. The owner keeps each person's name, bio and link on the proposal, and a co-author corrects their own (spec 05, §1.4): the form in the card, a bio over the limit and a link that is no https address refused at their fields, Enter that saves nothing, unsaved text back after a reload, a save on an older version.
 16. A chair finds the submissions, opens one (with a declined contributor), sees localized problem labels, and downloads both CSVs through their links.
 17. Signed out, a visitor chooses a format on the conference's page, signs in on the Start page with the emailed link, and is back on it with that format chosen. A reviewer signs in on "My reviews" and a chair on "Manage conference", each with the code, and the page shows what they came for. Every page of §1.11 has the form on it and asks for a link that leads back to itself; a proposal that exists and one that does not read the same to a visitor; and no link, whatever it says, takes anyone out of the app.
 

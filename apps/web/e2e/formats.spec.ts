@@ -46,8 +46,8 @@ type Conference = {
 /** How each way of reviewing is said to the people who submit. */
 const REVIEW: Record<Mode, string> = {
   double: "Anonymized review: reviewers do not see who you are.",
-  single: "Reviewers see names and affiliations, but not bios or contact details.",
-  open: "Open review: reviewers see names, affiliations and bios.",
+  single: "Reviewers see names and affiliations, but not bios, links or contact details.",
+  open: "Open review: reviewers see names, affiliations, bios and links.",
 };
 
 const two = (n: number) => String(n).padStart(2, "0");
