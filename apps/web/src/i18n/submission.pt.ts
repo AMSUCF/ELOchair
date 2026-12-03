@@ -265,6 +265,10 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   issue_out_of_range_max: "Escreva um número igual ou inferior a {max}.",
   issue_not_integer: "Escreva um número inteiro.",
   issue_too_many_files: "Aqui cabem no máximo {max} (agora há {count}). Retire um.",
+  issue_file_kind_not_taken:
+    "Algumas imagens daqui ({count}) são de um tipo que este campo já não aceita. Retire-as e junte-as de novo num tipo que aceite.",
+  issue_file_too_large:
+    "Algumas imagens daqui ({count}) são maiores do que este campo aceita agora ({max} MB no máximo). Retire-as e junte cópias mais pequenas.",
 
   // Imagens no formulário de uma proposta (spec 05, §1.5).
   filesLimitOne: "Uma imagem ({kinds}), até {megabytes} MB.",
@@ -288,7 +292,8 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   filesSending: "A enviar a imagem…",
   filesAdded: "Imagem adicionada.",
   filesRemove: "Retirar",
-  filesRemoveConfirm: "Retirar esta imagem da proposta?",
+  filesRemoveConfirm:
+    "Retirar da proposta a imagem «{says}»? Não é possível recuperá-la: para a ter outra vez, teria de a juntar de novo.",
   filesRemoved: "Imagem retirada.",
   filesRequiredKept:
     "Uma proposta submetida tem de manter uma imagem aqui. Para a mudar, devolva a proposta a rascunho, mude a imagem e submeta de novo.",
@@ -322,6 +327,32 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
     "Este sítio não pode receber imagens neste momento. Escreva para {email}, por favor.",
   filesDescriptionRefused:
     "Escreva o que a imagem mostra numa só linha com até {characters} caracteres.",
+  filesShowLarge: "Ver maior",
+  filesShowSmall: "Ver mais pequena",
+  filesLength: "{count} de {max} caracteres",
+  filesTooLong:
+    "Tem {over} a mais: são {count} caracteres e o máximo é {characters}. Encurte o texto e junte a imagem.",
+  filesDescriptionKept:
+    "O que escreveu aqui antes ficou guardado neste dispositivo. A imagem não: escolha-a outra vez.",
+  filesSignedOut:
+    "A sua sessão terminou, por isso nada foi feito. Inicie sessão de novo no cimo desta página, com o código do email: a imagem que escolheu e tudo o que escreveu ficam como estão. Depois tente de novo.",
+  filesSignInHere:
+    "A sua sessão terminou. Inicie sessão de novo aqui, com o código do email, e esta página fica como está, com a imagem que escolheu e tudo o que escreveu. Se usar a ligação do email, a página abre de novo com o que escreveu, e escolhe a imagem outra vez.",
+  filesSignedInAgain: "Iniciou sessão de novo e nada se perdeu. Continue onde estava.",
+  filesNotYours:
+    "Esta proposta já não pode ser alterada a partir desta página, por isso nada foi feito às suas imagens: pode ter sido retirada ou decidida desde que a abriu. Recarregue a página para ver como está.",
+  filesGone:
+    "Esta proposta, ou esta pergunta do seu formulário, já não existe, por isso nada foi feito. Recarregue a página para ver como está a proposta.",
+  filesPageOld:
+    "Esta página é mais antiga do que o sítio, e a imagem não foi enviada como o sítio a recebe agora. Recarregue a página e junte a imagem outra vez: o que escreveu fica guardado. Se voltar a acontecer, escreva para {email}.",
+  filesWouldBreak:
+    "Esta proposta já foi submetida e esta alteração deixá-la-ia incompleta, por isso nada foi alterado. O formulário diz o que ficaria em falta.",
+  filesNoConnection:
+    "Não foi possível chegar ao sítio, por isso nada foi feito: a ligação perdeu-se pelo caminho. Verifique a sua ligação e tente de novo.",
+  filesUnreachable:
+    "O sítio não está a responder neste momento, por isso nada foi feito. Tente de novo dentro de alguns minutos.",
+  filesFailed:
+    "Algo falhou no sítio, não na sua imagem, e nada foi feito. Tente de novo dentro de alguns minutos; se voltar a acontecer, escreva para {email}.",
   issue_generic: "Verifique este valor.",
   issue_choose_country: "Escolha um país da lista ou deixe o campo vazio.",
   issue_choose_language:
@@ -460,6 +491,8 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   issueLabel_wrong_kind: "Uma resposta do tipo errado",
   issueLabel_unknown_option: "Opção desconhecida",
   issueLabel_too_many_files: "Ficheiros a mais",
+  issueLabel_file_kind_not_taken: "Uma imagem de um tipo que já não se aceita",
+  issueLabel_file_too_large: "Uma imagem maior do que o campo aceita",
   issueLabel_team_size: "Número de pessoas errado",
   issueLabel_no_lead: "Ninguém no papel principal",
   issueLabel_multiple_leads: "Mais de uma pessoa no papel principal",

@@ -257,6 +257,10 @@ export const submissionEn = {
   issue_out_of_range_max: "Enter a number that is {max} or less.",
   issue_not_integer: "Enter a whole number.",
   issue_too_many_files: "At most {max} here ({count} now). Remove one.",
+  issue_file_kind_not_taken:
+    "Some pictures here ({count}) are of a kind this field does not take any more. Remove them, and add them again as a kind it takes.",
+  issue_file_too_large:
+    "Some pictures here ({count}) are larger than this field takes now ({max} MB at most). Remove them, and add smaller copies.",
 
   // Pictures on a proposal's form (spec 05, §1.5).
   filesLimitOne: "One picture ({kinds}), of up to {megabytes} MB.",
@@ -281,7 +285,8 @@ export const submissionEn = {
   filesSending: "Sending the picture…",
   filesAdded: "Picture added.",
   filesRemove: "Remove",
-  filesRemoveConfirm: "Remove this picture from the proposal?",
+  filesRemoveConfirm:
+    "Remove the picture “{says}” from the proposal? It cannot be brought back: to have it again, you would add it again.",
   filesRemoved: "Picture removed.",
   filesRequiredKept:
     "A submitted proposal has to keep a picture here. To change it, return the proposal to a draft, change the picture, and submit again.",
@@ -312,6 +317,32 @@ export const submissionEn = {
   filesUnavailable: "This site cannot take pictures at the moment. Please write to {email}.",
   filesDescriptionRefused:
     "Write what the picture shows as one line of up to {characters} characters.",
+  filesShowLarge: "Show larger",
+  filesShowSmall: "Show smaller",
+  filesLength: "{count} of {max} characters",
+  filesTooLong:
+    "This is too long by {over}: it has {count} characters, and {characters} is the most. Shorten it, then add the picture.",
+  filesDescriptionKept:
+    "What you wrote here before was kept on this device. The picture itself was not: choose it again.",
+  filesSignedOut:
+    "You are no longer signed in, so nothing was done. Sign in again at the top of this page, with the code from the email: the picture you chose and everything you typed stay as they are. Then try again.",
+  filesSignInHere:
+    "You are no longer signed in. Sign in again here, with the code from the email, and this page stays as it is, with the picture you chose and everything you typed. If you use the link in the email instead, the page opens again with what you typed, and you choose the picture once more.",
+  filesSignedInAgain: "You are signed in again, and nothing was lost. Go on where you were.",
+  filesNotYours:
+    "This proposal can no longer be changed from this page, so nothing was done to its pictures: it may have been withdrawn or decided since you opened it. Reload the page to see how it stands.",
+  filesGone:
+    "This proposal, or this question on its form, is no longer there, so nothing was done. Reload the page to see how the proposal stands.",
+  filesPageOld:
+    "This page is older than the site, and the picture was not sent the way the site takes one now. Reload the page, then add the picture again: what you typed is kept. If it happens again, write to {email}.",
+  filesWouldBreak:
+    "This proposal has been submitted, and this change would leave it incomplete, so nothing was changed. The form says what would be missing.",
+  filesNoConnection:
+    "The site could not be reached, so nothing was done: the connection was lost on the way. Check your connection, then try again.",
+  filesUnreachable:
+    "The site is not answering at the moment, so nothing was done. Try again in a few minutes.",
+  filesFailed:
+    "Something went wrong on the site, not with your picture, and nothing was done. Try again in a few minutes; if it happens again, write to {email}.",
   issue_generic: "Check this value.",
   issue_choose_country: "Choose a country from the list, or leave the field empty.",
   issue_choose_language:
@@ -460,6 +491,8 @@ export const submissionEn = {
   issueLabel_wrong_kind: "An answer of the wrong kind",
   issueLabel_unknown_option: "Unknown option",
   issueLabel_too_many_files: "Too many files",
+  issueLabel_file_kind_not_taken: "A picture of a kind no longer taken",
+  issueLabel_file_too_large: "A picture larger than the field takes",
   issueLabel_team_size: "Wrong number of people",
   issueLabel_no_lead: "No lead",
   issueLabel_multiple_leads: "More than one lead",

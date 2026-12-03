@@ -32,8 +32,9 @@ import {
   revokeApiToken,
   saveConference,
 } from "./repo";
+import { everAssigned } from "./services/assignments";
 import { type FileStore, openFileStore } from "./services/fileStore";
-import { submittedWorkGains } from "./services/settings";
+import { fieldsRevealed, submittedWorkGains } from "./services/settings";
 import { resetTestData } from "./services/testPeople";
 
 const HELP = `ELOchair command line. Usage: npm run cli -- <command> [options]
@@ -148,6 +149,20 @@ function submittedWorkRefusal(
     ...lines,
     ...lead,
     "No flag overrides this: change the configuration so that submitted work stays valid.",
+  ].join("\n");
+}
+
+/**
+ * Why a configuration is not imported, where it would show anonymized reviewers a field that
+ * was kept from them (fieldsRevealed): each field by its path, and the one way that is open.
+ */
+function fieldsRevealedRefusal(slug: string, issues: ReturnType<typeof fieldsRevealed>): string {
+  const n = issues.length;
+  return [
+    `${slug} was not imported: it marks ${n === 1 ? "a field" : `${n} fields`} as no longer identifying, in a format that is reviewed anonymized and has proposals that were given a reviewer. Nothing was changed.`,
+    ...issues.map((i) => `  ${i.path}`),
+    "What authors wrote or added there was kept from reviewers, and would be shown to them at once.",
+    "No flag overrides this once a reviewer has been assigned. To show reviewers something more, add a new field that is not identifying: it holds nothing yet, and its form tells authors that reviewers will see it.",
   ].join("\n");
 }
 
@@ -364,10 +379,20 @@ async function runCommand(
               unread = true;
             }
             if (stored) {
-              const work = submittedWorkGains(await loadSubmissionRecords(tx, stored), config);
+              const records = await loadSubmissionRecords(tx, stored);
+              const work = submittedWorkGains(records, config);
               if (work.blocked.length > 0) {
                 fail(submittedWorkRefusal(config.slug, stored.config, work.blocked));
               }
+              // And what was kept from anonymized reviewers stays kept from them, as for a
+              // settings save: read under the same row, which an assignment shares.
+              const shown = fieldsRevealed(
+                stored.config,
+                config,
+                records,
+                await everAssigned(tx, stored.id),
+              );
+              if (shown.length > 0) fail(fieldsRevealedRefusal(config.slug, shown));
             }
           }
           // A new conference starts in the phase given. An existing one moves like set-phase:

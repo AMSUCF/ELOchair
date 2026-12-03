@@ -1193,9 +1193,40 @@ test.describe("conference settings", () => {
 
     // What the page can tell before anything is sent: no picture, nothing said of it.
     const uploads: string[] = [];
+    /** Every picture the page fetched, by what its address asks for: "?size=small", or "". */
+    const fetched: string[] = [];
     chair.on("request", (r) => {
       if (r.method() === "POST" && /\/fields\/[a-z_]+\/files/.test(r.url())) uploads.push(r.url());
+      if (r.method() === "GET" && /\/api\/submissions\/[^/]+\/files\//.test(r.url())) {
+        fetched.push(new URL(r.url()).search);
+      }
     });
+    /**
+     * No sideways scrolling at 320 pixels with the text at twice its size: the page as the
+     * proposal's owner has it. This session is a chair's, viewing as a test author, and the
+     * bar that says so (spec 04) keeps its button whole, which at this size is wider than
+     * the screen in Spanish and Portuguese: it is no part of an author's page, and is taken
+     * out of the measure.
+     */
+    const expectFitsLargeText = async () => {
+      await chair.setViewportSize({ width: 320, height: 740 });
+      await chair.evaluate(() => {
+        document.documentElement.style.fontSize = "200%";
+        for (const bar of document.querySelectorAll<HTMLElement>(".acting-bar")) {
+          bar.style.display = "none";
+        }
+      });
+      await expectNoHorizontalScroll(chair);
+      await chair.evaluate(() => {
+        document.documentElement.style.fontSize = "";
+        for (const bar of document.querySelectorAll<HTMLElement>(".acting-bar")) {
+          bar.style.display = "";
+        }
+      });
+      await chair.setViewportSize({ width: 390, height: 844 });
+    };
+    const removing = (says: string) =>
+      `Remove the picture \u201c${says}\u201d from the proposal? It cannot be brought back: to have it again, you would add it again.`;
     await add.click();
     await expect(images.getByText("Choose a picture first.")).toBeVisible();
     await expect(choose).toBeFocused();
@@ -1235,6 +1266,32 @@ test.describe("conference settings", () => {
     await expect(first).toContainText(/PNG, 64 × 40 pixels, \d+ KB/);
     await expectTouchTarget(first.getByRole("button", { name: `Remove: ${STILL}` }));
     await expect(images.getByText("1 of 3 added.")).toBeVisible();
+    // It is shown small, from its small copy: the picture itself has not been fetched. One
+    // button shows it larger in place and small again. It keeps the focus and says which of
+    // the two it is, and only then is the picture itself fetched.
+    await expect(shown).toHaveAttribute("src", /\/files\/[0-9a-f-]+\?size=small$/);
+    expect(fetched.length).toBeGreaterThan(0);
+    expect(fetched.filter((asked) => asked !== "?size=small")).toEqual([]);
+    const larger = first.getByRole("button", { name: `Show larger: ${STILL}` });
+    await expectTouchTarget(larger);
+    await expect(larger).toHaveAttribute("aria-expanded", "false");
+    await larger.focus();
+    const whole = chair.waitForResponse(
+      (r) => /\/files\/[0-9a-f-]+$/.test(r.url()) && r.status() === 200,
+    );
+    await chair.keyboard.press("Enter");
+    await whole;
+    const smaller = first.getByRole("button", { name: `Show smaller: ${STILL}` });
+    await expect(smaller).toBeFocused();
+    await expect(smaller).toHaveAttribute("aria-expanded", "true");
+    await expect(shown).toHaveAttribute("src", /\/files\/[0-9a-f-]+$/);
+    await expect(shown).toBeVisible();
+    await expectNoHorizontalScroll(chair);
+    await expectFitsLargeText();
+    await chair.keyboard.press("Enter");
+    await expect(larger).toBeFocused();
+    await expect(larger).toHaveAttribute("aria-expanded", "false");
+    await expect(shown).toHaveAttribute("src", /\?size=small$/);
     // The two controls are empty again, and what was typed in the rest of the form is there.
     await expect(says).toHaveValue("");
     await expect(choose).toHaveValue("");
@@ -1262,7 +1319,139 @@ test.describe("conference settings", () => {
     }
     await expectAccessibleInBothThemes(chair);
     await expectNoHorizontalScroll(chair);
-    await says.fill("");
+
+    // A description longer than the field takes is not cut: the whole of what was pasted is
+    // there, its length is shown against the limit, and words under the field say by how much
+    // it is over. The button adds nothing until it fits.
+    const long = "A long description of the table. ".repeat(16).trim();
+    expect(long.length).toBeGreaterThan(500);
+    await says.fill(long);
+    await expect(says).toHaveValue(long);
+    await expect(images.getByText(`${long.length} of 500 characters`)).toBeVisible();
+    const tooLong = images.getByText(
+      `This is too long by ${long.length - 500}: it has ${long.length} characters, and 500 is the most. Shorten it, then add the picture.`,
+    );
+    await expect(tooLong).toBeVisible();
+    await expect(says).toHaveAttribute("aria-invalid", "true");
+    expect(await says.getAttribute("aria-describedby")).toContain(await tooLong.getAttribute("id"));
+    const sentLong = uploads.length;
+    await add.click();
+    await expect(says).toBeFocused();
+    await expect(says).toHaveValue(long);
+    expect(uploads).toHaveLength(sentLong);
+    await expectAccessibleInBothThemes(chair);
+
+    // What is written about a picture is unsaved writing like the rest of the form's: a
+    // reload does not lose it. The picture that was chosen cannot be kept, and the page says so.
+    const WRITTEN = "A photograph from the opening, to be removed.";
+    await says.fill(WRITTEN);
+    await expect(images.getByText(`${WRITTEN.length} of 500 characters`)).toBeVisible();
+    await expect(tooLong).toHaveCount(0);
+    await expect
+      .poll(() =>
+        chair.evaluate(
+          (text) => Object.values({ ...window.localStorage }).some((kept) => kept.includes(text)),
+          WRITTEN,
+        ),
+      )
+      .toBe(true);
+    await chair.reload();
+    await expect(says).toHaveValue(WRITTEN);
+    await expect(choose).toHaveValue("");
+    await expect(
+      images.getByText(
+        "What you wrote here before was kept on this device. The picture itself was not: choose it again.",
+      ),
+    ).toBeVisible();
+    await expect(chair.getByLabel("Title")).toHaveValue(TITLE);
+    await expect(first).toHaveCount(1);
+
+    // The session ends while the form is open: the picture is refused in the field's own
+    // words, with the sign-in form under them, and never "something went wrong". The picture
+    // that was chosen, what was written about it and the rest of the form stay as they are.
+    await choose.setInputFiles({
+      name: "c.png",
+      mimeType: "image/png",
+      buffer: pngOf(30, 30, [120, 30, 30]),
+    });
+    await chair.route(
+      "**/fields/images/files?*",
+      (route) =>
+        route.fulfill({
+          status: 401,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "unauthenticated" }),
+        }),
+      { times: 1 },
+    );
+    await add.click();
+    const signedOut = images.getByText(
+      "You are no longer signed in, so nothing was done. Sign in again at the top of this page, with the code from the email: the picture you chose and everything you typed stay as they are. Then try again.",
+    );
+    await expect(signedOut).toBeVisible();
+    expect(await choose.getAttribute("aria-describedby")).toBe(await signedOut.getAttribute("id"));
+    await expect(chair.getByText("Something went wrong")).toHaveCount(0);
+    // The sign-in form is above the proposal's form, and what it says has the focus.
+    const again = chair.getByRole("region", {
+      name: /^You are no longer signed in\. Sign in again here/,
+    });
+    await expect(
+      again.getByText(/^You are no longer signed in\. Sign in again here/),
+    ).toBeFocused();
+    await expect(again.getByLabel("Email address")).toBeVisible();
+    expect(await again.evaluate((section) => section.closest("form"))).toBeNull();
+    await expectAccessibleInBothThemes(chair);
+    await expectNoHorizontalScroll(chair);
+    // Signed in again on the form itself, with the code from the email (the answer to the code
+    // is stood in for here: the person never was signed out). The page is not started again.
+    await chair.route(
+      "**/api/auth/verify-code",
+      (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ person: null }),
+        }),
+      { times: 1 },
+    );
+    await again.getByLabel("Email address").fill("someone@example.org");
+    await again.getByText("I already have a code").click();
+    await again.getByLabel("Code from the email").fill("1234 5678");
+    await again.getByRole("button", { name: "Sign in with code" }).click();
+    await expect(status).toHaveText(
+      "You are signed in again, and nothing was lost. Go on where you were.",
+    );
+    await expect(status).toBeFocused();
+    await expect(signedOut).toHaveCount(0);
+    await expect(again).toHaveCount(0);
+    await expect(says).toHaveValue(WRITTEN);
+    await expect(chair.getByLabel("Title")).toHaveValue(TITLE);
+    // The picture that was chosen is still chosen: it is added without choosing it again.
+    await add.click();
+    await expect(status).toHaveText("Picture added.");
+    await expect(first).toHaveCount(2);
+    await expect(says).toHaveValue("");
+    // Added, its description is no longer unsaved writing: nothing of it is kept.
+    await expect
+      .poll(() =>
+        chair.evaluate(
+          (text) => Object.values({ ...window.localStorage }).some((kept) => kept.includes(text)),
+          WRITTEN,
+        ),
+      )
+      .toBe(false);
+    // Taking it off again asks first, by what the picture shows, and says there is no undo.
+    chair.once("dialog", (dialog) => {
+      expect(dialog.message()).toBe(removing(WRITTEN));
+      void dialog.dismiss();
+    });
+    await images.getByRole("button", { name: `Remove: ${WRITTEN}` }).click();
+    await expect(first).toHaveCount(2);
+    chair.once("dialog", (dialog) => void dialog.accept());
+    await images.getByRole("button", { name: `Remove: ${WRITTEN}` }).click();
+    await expect(status).toHaveText("Picture removed.");
+    await expect(first).toHaveCount(1);
+
     // A file over the field's size is said before it is sent, with both numbers.
     const sentBefore = uploads.length;
     await diagram.getByLabel("Choose a picture").setInputFiles({
@@ -1314,7 +1503,7 @@ test.describe("conference settings", () => {
     await add.click();
     await expect(first).toHaveCount(2);
     chair.once("dialog", (dialog) => {
-      expect(dialog.message()).toBe("Remove this picture from the proposal?");
+      expect(dialog.message()).toBe(removing("To be removed."));
       void dialog.accept();
     });
     await images.getByRole("button", { name: "Remove: To be removed." }).click();
@@ -1332,8 +1521,17 @@ test.describe("conference settings", () => {
     await expect(imagenes.getByText(/^Hasta 3 imágenes \(JPEG, PNG o WebP\)/)).toBeVisible();
     await expect(imagenes.getByRole("img", { name: STILL })).toBeVisible();
     await expect(imagenes.getByRole("button", { name: "Añadir esta imagen" })).toBeVisible();
+    await expect(imagenes.getByRole("button", { name: `Ver más grande: ${STILL}` })).toBeVisible();
     await expectNoHorizontalScroll(chair);
+    // With the text at twice its size on the narrowest screen, in each language: the words
+    // go under the picture, and nothing scrolls sideways.
+    await expectFitsLargeText();
+    await chair.goto(proposal.replace("/en/", "/pt/"));
+    await expect(chair.getByRole("button", { name: `Ver maior: ${STILL}` })).toBeVisible();
+    await expectFitsLargeText();
     await chair.goto(proposal);
+    await expect(images.getByRole("img", { name: STILL })).toBeVisible();
+    await expectFitsLargeText();
 
     // Sent in. A submitted proposal keeps the picture it needs, and says how to change it.
     await expect(chair.getByRole("checkbox", { name: /^I accept:/ }).first()).toBeVisible();
@@ -1373,9 +1571,22 @@ test.describe("conference settings", () => {
       const save = chair.getByRole("link", { name: `Save this picture: ${alt}` });
       await expectTouchTarget(save);
       await expect(save).toHaveAttribute("download", "");
+      // Small, from its small copy, with the same button to see it larger in place.
+      await expect(picture).toHaveAttribute("src", /\?size=small$/);
+      const larger = chair.getByRole("button", { name: `Show larger: ${alt}` });
+      await expectTouchTarget(larger);
+      await larger.click();
+      const smaller = chair.getByRole("button", { name: `Show smaller: ${alt}` });
+      await expect(smaller).toBeFocused();
+      await expect(smaller).toHaveAttribute("aria-expanded", "true");
+      await expect(picture).toHaveAttribute("src", /\/files\/[0-9a-f-]+$/);
+      await expectNoHorizontalScroll(chair);
+      await smaller.click();
+      await expect(picture).toHaveAttribute("src", /\?size=small$/);
     }
     await expectAccessibleInBothThemes(chair);
     await expectNoHorizontalScroll(chair);
+    await expectFitsLargeText();
     // What comes from the address a picture is read from is a picture to show or to save,
     // and never a page: by what the answer says of itself.
     const sent = await chair.request.get(`${api}/files/${fileOf("images")}`);
@@ -1390,6 +1601,18 @@ test.describe("conference settings", () => {
       /^attachment; filename="picture-[0-9a-f]{8}\.png"$/,
     );
     expect(sent.headers()["content-security-policy"]).toContain("default-src 'none'; sandbox");
+    // Its small copy comes from the same address, and says the same of itself.
+    const small = await chair.request.get(`${api}/files/${fileOf("images")}?size=small`);
+    expect(small.status()).toBe(200);
+    expect(small.headers()).toMatchObject({
+      "content-type": "image/webp",
+      "x-content-type-options": "nosniff",
+      "cache-control": "private, no-store",
+      "cross-origin-resource-policy": "same-origin",
+    });
+    expect(small.headers()["content-disposition"]).toMatch(
+      /^attachment; filename="picture-[0-9a-f]{8}-small\.webp"$/,
+    );
 
     // The chair assigns a test reviewer and views as them. The committee's review is
     // anonymized: the diagram, which the chairs said may be shown, is on the page; of the
@@ -1432,6 +1655,16 @@ test.describe("conference settings", () => {
     const refused = await chair.request.get(`${api}/files/${fileOf("images")}`);
     expect(refused.status()).toBe(404);
     expect(refused.headers()["content-type"]).toContain("application/json");
+    // The small copy of each is given to the same people as the picture, and to nobody else.
+    for (const [key, sent] of [
+      ["diagram", 200],
+      ["images", 404],
+    ] as const) {
+      const small = await chair.request.get(`${api}/files/${fileOf(key)}?size=small`);
+      expect([key, small.status()]).toEqual([key, sent]);
+    }
+    await expect(chair.getByRole("img", { name: PLAN })).toHaveAttribute("src", /\?size=small$/);
+    await expect(chair.getByRole("button", { name: `Show larger: ${PLAN}` })).toBeVisible();
     await expectAccessibleInBothThemes(chair);
     await expectNoHorizontalScroll(chair);
 

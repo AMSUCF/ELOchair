@@ -80,8 +80,8 @@ services:
       db:
         condition: service_healthy
     healthcheck:
-      # Unhealthy when the newest dump is older than two intervals and five minutes, or when
-      # the files it names have not been copied with it.
+      # Unhealthy when the last backup failed, when the newest dump is older than two intervals
+      # and five minutes, or when it is not whole (its list or one of its files is missing).
       test: ["CMD", "bash", "/opt/elochair/backup.sh", "healthy"]
       interval: 1m
       timeout: 15s

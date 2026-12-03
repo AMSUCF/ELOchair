@@ -162,7 +162,7 @@ export const fileRoutes = new Hono<AppEnv>()
       }
 
       // The file first, complete and on the disk; then its row, with the proposal's version.
-      const name = await store.put(clean.kind, clean.data, deps.now());
+      const name = await store.put(clean.kind, clean.data, clean.small, deps.now());
       try {
         await mutateSubmission(deps, viewer, id, "edit", async ({ tx, rec, conference, now }) => {
           requireVersion(rec, input.version);
@@ -277,10 +277,17 @@ export const fileRoutes = new Hono<AppEnv>()
     // One answer for a proposal that is not there, one this person is not shown, a file that
     // is not this proposal's, and a file of a field this person is not given.
     if (!loaded || !mayReadFile(viewer, loaded.rec, fileId)) throw new Refusal(404, "not_found");
+    // Asked after the question above and never before it: the small copy is the same picture,
+    // given to the same people, by this route and no other.
+    const size = c.req.query("size");
+    if (size !== undefined && size !== "small") throw new Refusal(404, "not_found");
     const file = loaded.rec.submission.files?.find((f) => f.id === fileId);
     const name = file && deps.files ? await storedNameOf(deps.db, fileId) : null;
-    const bytes = name && deps.files ? await deps.files.read(name) : null;
+    // A picture whose small copy is not there is given whole: the list still shows it.
+    const small = size && name && deps.files ? await deps.files.readSmall(name) : null;
+    const bytes = small ?? (name && deps.files ? await deps.files.read(name) : null);
     if (!file || !bytes) throw new Refusal(404, "not_found");
+    const kind = small ? "webp" : file.kind;
     // The whole file, every time: a request for a part of it, or for it "if changed", is
     // answered like any other, after the same question. What a browser is told about it is
     // what was found on arrival, and that it is to be shown inside a page or saved, never
@@ -288,9 +295,9 @@ export const fileRoutes = new Hono<AppEnv>()
     return new Response(new Uint8Array(bytes), {
       status: 200,
       headers: {
-        "Content-Type": FILE_MEDIA_TYPES[file.kind],
+        "Content-Type": FILE_MEDIA_TYPES[kind],
         "Content-Length": String(bytes.byteLength),
-        "Content-Disposition": `attachment; filename="picture-${fileId.slice(0, 8)}.${FILE_EXTENSIONS[file.kind]}"`,
+        "Content-Disposition": `attachment; filename="picture-${fileId.slice(0, 8)}${small ? "-small" : ""}.${FILE_EXTENSIONS[kind]}"`,
         "Accept-Ranges": "none",
       },
     });

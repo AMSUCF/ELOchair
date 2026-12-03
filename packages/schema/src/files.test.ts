@@ -189,7 +189,8 @@ describe("a proposal's files and what keeps it from being submitted", () => {
     fields: {},
   };
   const lead = [{ role: "lead" as const }];
-  const files = (...keys: string[]) => keys.map((fieldKey) => ({ fieldKey }));
+  const files = (...keys: string[]) =>
+    keys.map((fieldKey) => ({ fieldKey, kind: "png" as const, bytes: 1000 }));
   const issues = (s: Parameters<typeof validateSubmission>[1]) =>
     validateSubmission(config, s, lead);
 
@@ -209,6 +210,32 @@ describe("a proposal's files and what keeps it from being submitted", () => {
     expect(issues({ ...base, files: files("diagram", "diagram") })).toEqual([
       { path: "fields.diagram", code: "too_many_files", params: { count: 2, max: 1 } },
     ]);
+  });
+
+  it("every file is held to its field as it is now: of a kind it takes, and no larger than it takes", () => {
+    // The diagram takes PNG and JPEG, of four megabytes at most; the pictures take all three
+    // kinds, of ten megabytes at most.
+    const diagram = { fieldKey: "diagram", kind: "png" as const, bytes: 4 * MEGABYTE };
+    const picture = { fieldKey: "images", kind: "webp" as const, bytes: 10 * MEGABYTE };
+    expect(issues({ ...base, files: [diagram, picture] })).toEqual([]);
+    expect(issues({ ...base, files: [{ ...diagram, kind: "webp" }, picture] })).toEqual([
+      { path: "fields.diagram", code: "file_kind_not_taken", params: { count: 1 } },
+    ]);
+    expect(issues({ ...base, files: [{ ...diagram, bytes: 4 * MEGABYTE + 1 }, picture] })).toEqual([
+      { path: "fields.diagram", code: "file_too_large", params: { count: 1, max: 4 } },
+    ]);
+    // How many, for each rule on its own; a field that names no kinds takes all three.
+    expect(
+      issues({
+        ...base,
+        files: [
+          diagram,
+          picture,
+          { ...picture, bytes: 10 * MEGABYTE + 1 },
+          { ...picture, kind: "jpeg", bytes: 11 * MEGABYTE },
+        ],
+      }),
+    ).toEqual([{ path: "fields.images", code: "file_too_large", params: { count: 2, max: 10 } }]);
   });
 
   it("a files field has no value among the proposal's fields", () => {

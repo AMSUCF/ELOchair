@@ -1,5 +1,5 @@
 import type { ConferenceConfig, CustomField, SubmissionType } from "./config";
-import type { Contribution, FieldValue, Submission } from "./domain";
+import type { Contribution, FieldValue, Submission, SubmissionFile } from "./domain";
 import { fileRules } from "./files";
 import { LIMITS } from "./limits";
 import { findType } from "./lookup";
@@ -23,6 +23,10 @@ export type SubmissionIssue = {
     | "unknown_option"
     /** More files under a files field than it takes (params: count, max). */
     | "too_many_files"
+    /** Files of a kind their field does not take, or no longer takes (params: count). */
+    | "file_kind_not_taken"
+    /** Files larger than their field takes, or takes now (params: count, max in megabytes). */
+    | "file_too_large"
     | "team_size"
     | "no_lead"
     | "multiple_leads"
@@ -69,18 +73,39 @@ export function isFilledValue(v: FieldValue | undefined): boolean {
   return true;
 }
 
+/** What validation reads of a file: the field it answers, and what was stored of it. */
+type StoredFile = Pick<SubmissionFile, "fieldKey" | "kind" | "bytes">;
+
 /**
  * A files field (spec 05, §1.5): its answer is the proposal's files under its key, and never a
- * value among `fields`. Required means one file at least.
+ * value among `fields`. Required means one file at least. Every file is held to the field as
+ * it is now: of a kind it takes, and no larger than it takes. The upload sees to both on
+ * arrival; this is what keeps a change of the field's settings from leaving a proposal with a
+ * picture the field would refuse today.
  */
-function checkFiles(f: CustomField, v: FieldValue | undefined, count: number): SubmissionIssue[] {
+function checkFiles(
+  f: CustomField,
+  v: FieldValue | undefined,
+  files: readonly StoredFile[],
+): SubmissionIssue[] {
   const path = `fields.${f.key}`;
   if (v !== undefined) return [{ path, code: "wrong_kind" }];
+  const count = files.length;
   if (count === 0) return f.required ? [{ path, code: "required" }] : [];
-  const { maxFiles } = fileRules(f);
-  return count > maxFiles
-    ? [{ path, code: "too_many_files", params: { count, max: maxFiles } }]
-    : [];
+  const { accept, maxFiles, maxMegabytes, maxBytes } = fileRules(f);
+  const issues: SubmissionIssue[] = [];
+  if (count > maxFiles) {
+    issues.push({ path, code: "too_many_files", params: { count, max: maxFiles } });
+  }
+  const otherKind = files.filter((file) => !accept.includes(file.kind)).length;
+  if (otherKind > 0) {
+    issues.push({ path, code: "file_kind_not_taken", params: { count: otherKind } });
+  }
+  const tooLarge = files.filter((file) => file.bytes > maxBytes).length;
+  if (tooLarge > 0) {
+    issues.push({ path, code: "file_too_large", params: { count: tooLarge, max: maxMegabytes } });
+  }
+  return issues;
 }
 
 function checkField(f: CustomField, v: FieldValue | undefined, lang: string): SubmissionIssue[] {
@@ -145,7 +170,7 @@ export function validateSubmission(
   > & {
     participationMode?: Submission["participationMode"];
     /** The proposal's files: the answers to its format's files fields. Absent means none. */
-    files?: readonly { fieldKey: string }[];
+    files?: readonly StoredFile[];
   },
   /**
    * The submission's contributions. Declined people are ignored. `hasName` (whether a name is
@@ -194,15 +219,15 @@ export function validateSubmission(
     });
   }
 
-  const fileCount = new Map<string, number>();
+  const filesOf = new Map<string, StoredFile[]>();
   for (const file of submission.files ?? []) {
-    fileCount.set(file.fieldKey, (fileCount.get(file.fieldKey) ?? 0) + 1);
+    filesOf.set(file.fieldKey, [...(filesOf.get(file.fieldKey) ?? []), file]);
   }
   for (const f of type.fields) {
     const value = submission.fields[f.key];
     issues.push(
       ...(f.kind === "files"
-        ? checkFiles(f, value, fileCount.get(f.key) ?? 0)
+        ? checkFiles(f, value, filesOf.get(f.key) ?? [])
         : checkField(f, value, submission.language)),
     );
   }
@@ -212,7 +237,7 @@ export function validateSubmission(
   const takesFiles = new Set(type.fields.filter((f) => f.kind === "files").map((f) => f.key));
   const stray = new Set([
     ...Object.keys(submission.fields).filter((key) => !defined.has(key)),
-    ...[...fileCount.keys()].filter((key) => !takesFiles.has(key)),
+    ...[...filesOf.keys()].filter((key) => !takesFiles.has(key)),
   ]);
   for (const key of [...stray].sort()) {
     issues.push({ path: `fields.${key}`, code: "unknown_field" });

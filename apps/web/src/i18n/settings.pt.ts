@@ -308,6 +308,8 @@ export const settingsPt: Record<keyof typeof settingsEn, string> = {
     "Este formato oferece um só papel, e para esse não se convida ninguém: nunca seria possível acrescentar uma segunda pessoa. Mantenha-o numa pessoa.",
   issue_settings_reviewers_assigned:
     "Já foram atribuídas pessoas para rever propostas que aqui são revistas de forma anónima. A elas e às pessoas autoras foi dito que a revisão é anónima, por isso não é possível mostrar agora quem são as pessoas autoras.",
+  issue_settings_reviewers_assigned_field:
+    "Já foram atribuídas pessoas para rever propostas deste formato, que é revisto de forma anónima. O que as pessoas autoras responderam aqui não lhes foi mostrado, e não lhes pode ser mostrado agora. Para mostrar mais alguma coisa a quem revê, acrescente um campo novo que não seja identificativo.",
   issue_settings_no_whole_number:
     "Não há nenhum número inteiro entre este valor e o máximo ao lado, por isso ninguém poderia responder.",
   issue_settings_deadline_order: "Não pode ser anterior ao prazo acima.",

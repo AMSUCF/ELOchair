@@ -25,25 +25,41 @@ import { submissionFiles } from "../db/schema";
  *   time is more than a day old (FILES.removalDelayHours). So a backup of the database made
  *   before the removal still finds the file when the files are copied right after it, and a
  *   file whose upload never got its row (the server stopped in between) is cleared away too.
+ * - Beside every picture is its small copy, for lists: made on arrival with it, under the
+ *   picture's own digits and "-small.webp" ("3f…a1-small.webp"). It has no row of its own:
+ *   it is written with its picture, read by the route that reads the picture, let go and
+ *   swept away with it. A picture whose small copy is missing is still a picture.
  */
 
 /** A file's name on the disk: made here, and the only kind of name this module opens. */
 const STORED = /^[0-9a-f]{32}\.(jpg|png|webp)$/;
+/** A picture's small copy: the picture's digits, and always a WebP. */
+const SMALL = /^[0-9a-f]{32}-small\.webp$/;
 /** A file that is still being written. One that stays is from an upload that never finished. */
 const UNFINISHED = /^tmp-[0-9a-f]{32}$/;
 
 export const isStoredName = (name: string): boolean => STORED.test(name);
+/** The name of a picture's small copy. */
+export const smallNameOf = (name: string): string => `${name.slice(0, 32)}-small.webp`;
 
 export type FileStore = {
   /** The directory, as an absolute path. */
   readonly dir: string;
-  /** Write a new file and return the name it was given. */
-  put(kind: FileKind, data: Uint8Array, now: Date): Promise<string>;
-  /** A file's bytes, or null where there is no such file. */
+  /** Write a new picture and its small copy, and return the name the picture was given. */
+  put(kind: FileKind, data: Uint8Array, small: Uint8Array, now: Date): Promise<string>;
+  /** A picture's bytes, or null where there is no such file. */
   read(name: string): Promise<Buffer | null>;
-  /** Remove a file now: for an upload whose row was never written. Safe on a missing file. */
+  /** The bytes of a picture's small copy, or null where it has none. */
+  readSmall(name: string): Promise<Buffer | null>;
+  /**
+   * Remove a picture and its small copy now: for an upload whose row was never written. Safe
+   * on a missing file.
+   */
   discard(name: string): Promise<void>;
-  /** The rows that named these files are going: the day they stay on the disk begins now. */
+  /**
+   * The rows that named these pictures are going: the day they and their small copies stay
+   * on the disk begins now.
+   */
   markRemoved(names: readonly string[], now: Date): Promise<void>;
   /** Megabytes free on the disk that holds the directory, or null where it cannot be told. */
   freeMegabytes(): Promise<number | null>;
@@ -85,7 +101,7 @@ export function openFileStore(configured: string, opts: { minFreeMegabytes?: num
     /** Write a file and take it away again: fails with the same plain words. */
     async check(): Promise<void> {
       try {
-        const name = await store.put("png", new Uint8Array([0]), new Date());
+        const name = await store.put("png", new Uint8Array([0]), new Uint8Array([0]), new Date());
         await store.discard(name);
       } catch (err) {
         throw why(
@@ -99,43 +115,71 @@ export function openFileStore(configured: string, opts: { minFreeMegabytes?: num
 function makeStore(dir: string, minFreeMegabytes: number): FileStore {
   /** The only way a path is made: the directory and a name of this module's own making. */
   const at = (name: string): string => {
-    if (!STORED.test(name) && !UNFINISHED.test(name)) {
+    if (!STORED.test(name) && !SMALL.test(name) && !UNFINISHED.test(name)) {
       throw new Error("not a name of a stored file");
     }
     return join(dir, name);
   };
   const delay = FILES.removalDelayHours * 60 * 60 * 1000;
 
+  /** One file, whole and on the disk under its name, which never replaces a file that is there. */
+  const write = async (name: string, data: Uint8Array, now: Date): Promise<void> => {
+    const partial = at(`tmp-${randomBytes(16).toString("hex")}`);
+    // "wx": the temporary name must be new. Readable by the backup service, which runs as
+    // another user and mounts the directory read-only; the directory itself is private to
+    // the containers that mount it (deploy/README.md).
+    const handle = await open(partial, "wx", 0o644);
+    try {
+      await handle.writeFile(data);
+      // Whatever the process's own mask says: the backup service has to be able to read it.
+      await handle.chmod(0o644);
+      await handle.sync();
+    } catch (err) {
+      await handle.close().catch(() => {});
+      await unlink(partial).catch(() => {});
+      throw err;
+    }
+    await handle.close();
+    try {
+      // A hard link never replaces a file that is there: a name is given once.
+      await link(partial, at(name));
+    } finally {
+      await unlink(partial).catch(() => {});
+    }
+    await utimes(at(name), now, now);
+  };
+  const bytesOf = async (name: string): Promise<Buffer | null> => {
+    let handle: Awaited<ReturnType<typeof open>>;
+    try {
+      // Never through a link: what is opened is a file in this directory, or nothing.
+      handle = await open(at(name), constants.O_RDONLY | constants.O_NOFOLLOW);
+    } catch {
+      return null;
+    }
+    try {
+      const info = await handle.stat();
+      if (!info.isFile()) return null;
+      return await handle.readFile();
+    } finally {
+      await handle.close();
+    }
+  };
+
   const store: FileStore = {
     dir,
 
-    async put(kind, data, now) {
+    async put(kind, data, small, now) {
       const id = randomBytes(16).toString("hex");
-      const partial = at(`tmp-${id}`);
       const name = `${id}.${FILE_EXTENSIONS[kind]}`;
-      // "wx": the temporary name must be new. Readable by the backup service, which runs as
-      // another user and mounts the directory read-only; the directory itself is private to
-      // the containers that mount it (deploy/README.md).
-      const handle = await open(partial, "wx", 0o644);
+      // The small copy first: a picture that has its name has its small copy already.
+      await write(smallNameOf(name), small, now);
       try {
-        await handle.writeFile(data);
-        // Whatever the process's own mask says: the backup service has to be able to read it.
-        await handle.chmod(0o644);
-        await handle.sync();
+        await write(name, data, now);
       } catch (err) {
-        await handle.close().catch(() => {});
-        await unlink(partial).catch(() => {});
+        await unlink(at(smallNameOf(name))).catch(() => {});
         throw err;
       }
-      await handle.close();
-      try {
-        // A hard link never replaces a file that is there: a name is given once.
-        await link(partial, at(name));
-      } finally {
-        await unlink(partial).catch(() => {});
-      }
-      await utimes(at(name), now, now);
-      // The name itself has to be on the disk before a row names it.
+      // The names themselves have to be on the disk before a row names the picture.
       const folder = await open(dir, constants.O_RDONLY | constants.O_DIRECTORY);
       try {
         await folder.sync();
@@ -145,27 +189,14 @@ function makeStore(dir: string, minFreeMegabytes: number): FileStore {
       return name;
     },
 
-    async read(name) {
-      if (!STORED.test(name)) return null;
-      let handle: Awaited<ReturnType<typeof open>>;
-      try {
-        // Never through a link: what is opened is a file in this directory, or nothing.
-        handle = await open(at(name), constants.O_RDONLY | constants.O_NOFOLLOW);
-      } catch {
-        return null;
-      }
-      try {
-        const info = await handle.stat();
-        if (!info.isFile()) return null;
-        return await handle.readFile();
-      } finally {
-        await handle.close();
-      }
-    },
+    read: (name) => (STORED.test(name) ? bytesOf(name) : Promise.resolve(null)),
+
+    readSmall: (name) => (STORED.test(name) ? bytesOf(smallNameOf(name)) : Promise.resolve(null)),
 
     async discard(name) {
       if (!STORED.test(name)) return;
       await unlink(at(name)).catch(() => {});
+      await unlink(at(smallNameOf(name))).catch(() => {});
     },
 
     async markRemoved(names, now) {
@@ -173,6 +204,7 @@ function makeStore(dir: string, minFreeMegabytes: number): FileStore {
         if (!STORED.test(name)) continue;
         // A file that is gone already has nothing left to keep for a day.
         await utimes(at(name), now, now).catch(() => {});
+        await utimes(at(smallNameOf(name)), now, now).catch(() => {});
       }
     },
 
@@ -194,9 +226,10 @@ function makeStore(dir: string, minFreeMegabytes: number): FileStore {
       // The directory first, the rows afterwards: a file whose row is written in between is
       // found among the rows, and one whose row is not written yet is new, and stays.
       const entries = await readdir(dir, { withFileTypes: true });
+      // A row names its picture, and with it the small copy that carries the same digits.
       const named = new Set(
-        (await db.select({ name: submissionFiles.storageName }).from(submissionFiles)).map(
-          (r) => r.name,
+        (await db.select({ name: submissionFiles.storageName }).from(submissionFiles)).flatMap(
+          (r) => [r.name, smallNameOf(r.name)],
         ),
       );
       let removed = 0;
@@ -204,7 +237,8 @@ function makeStore(dir: string, minFreeMegabytes: number): FileStore {
       for (const entry of entries) {
         // Only files of this module's making, by their exact names: anything else in the
         // directory is somebody else's and is never touched. Never a directory or a link.
-        const ours = STORED.test(entry.name) || UNFINISHED.test(entry.name);
+        const ours =
+          STORED.test(entry.name) || SMALL.test(entry.name) || UNFINISHED.test(entry.name);
         if (!ours || !entry.isFile()) continue;
         if (named.has(entry.name)) {
           kept += 1;

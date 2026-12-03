@@ -41,21 +41,62 @@
   background: var(--sunken);
 }
 
+/* Shown larger, in place: as wide as the page has room for and never wider than the picture
+   is, and as tall as it comes. */
+.picture.large img {
+  max-height: none;
+}
+
 /* On the form its owner reads up to ten of them: a small picture beside what it is said to
-   show, to check which is which, so that a card is as short as it can be. */
+   show, to check which is which, so that a card is as short as it can be. Where the two do
+   not fit side by side (a narrow screen, large text) the words go under the picture: both
+   widths are in the text's own measure, so the row gives way before the page scrolls. */
 .pictures.own {
   gap: 10px;
 }
 
 .pictures.own .picture {
-  grid-template-columns: minmax(0, 6.5rem) minmax(0, 1fr);
-  align-items: start;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
   gap: 12px;
 }
 
 .pictures.own .picture img {
-  width: 100%;
+  flex: 0 1 auto;
+  max-width: min(100%, 6.5rem);
   max-height: 6.5rem;
+}
+
+.pictures.own .picture.large {
+  display: grid;
+}
+
+.pictures.own .picture.large img {
+  max-width: 100%;
+  max-height: none;
+}
+
+/* What can be done with a picture: side by side, and one under the other where they do not fit. */
+.picture-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  max-width: 100%;
+}
+
+.picture-actions > * {
+  max-width: 100%;
+}
+
+.files-field .field-error:empty {
+  display: none;
+}
+
+/* The sign-in form above the editor, for a session that ended while the form was open. */
+.sign-in-again {
+  max-width: none;
 }
 
 .picture-text {
@@ -72,6 +113,10 @@
 
 .picture-says {
   font-weight: 600;
+}
+
+.pictures.own .picture-text {
+  flex: 1 1 11rem;
 }
 
 .add-picture {

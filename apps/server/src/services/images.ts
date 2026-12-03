@@ -23,6 +23,8 @@ import sharp, { type Metadata } from "sharp";
  *   are converted to sRGB, so they stay right without the profile. Whatever came after the end
  *   of the picture in the file (a polyglot's second half) is not read and not written.
  * - **Truncated or broken files are refused**, with nothing stored.
+ * - **A small copy for lists** is made in the same step, from the picture as it was just
+ *   written (never from the file as it came): a WebP no larger than FILES.smallEdge on a side.
  *
  * Decoding is where a hostile file does its work, so it is bounded three ways: a few pictures
  * at once for the whole server (the callers queue), one thread each, and a time limit.
@@ -55,7 +57,14 @@ export class ImageRefused extends Error {
   }
 }
 
-export type CleanImage = { kind: FileKind; data: Buffer; width: number; height: number };
+export type CleanImage = {
+  kind: FileKind;
+  data: Buffer;
+  width: number;
+  height: number;
+  /** The small copy: a WebP of the same picture, FILES.smallEdge on its longer side at most. */
+  small: Buffer;
+};
 
 const startsWith = (bytes: Uint8Array, at: number, ...expected: number[]) =>
   expected.every((b, i) => bytes[at + i] === b);
@@ -151,7 +160,19 @@ export async function cleanImage(
         : pipeline.webp({ quality: 85 });
   try {
     const { data, info } = await written.toBuffer({ resolveWithObject: true });
-    return { kind, data, width: info.width, height: info.height };
+    // The small copy is made from what was just written: the app's own picture, upright, in
+    // sRGB, within the largest size kept. The file as it came is decoded once and no more.
+    const small = await sharp(data, { limitInputPixels: FILES.maxPixels, failOn: "error" })
+      .resize({
+        width: FILES.smallEdge,
+        height: FILES.smallEdge,
+        fit: "inside",
+        withoutEnlargement: true,
+      })
+      .timeout({ seconds: SECONDS })
+      .webp({ quality: 75 })
+      .toBuffer();
+    return { kind, data, width: info.width, height: info.height, small };
   } catch (err) {
     throw new ImageRefused(overPixels(err) ? "too_many_pixels" : "not_an_image");
   }

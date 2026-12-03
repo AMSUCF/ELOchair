@@ -265,6 +265,10 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   issue_out_of_range_max: "Escribe un número igual o menor que {max}.",
   issue_not_integer: "Escribe un número entero.",
   issue_too_many_files: "Aquí caben como máximo {max} (ahora hay {count}). Quita uno.",
+  issue_file_kind_not_taken:
+    "Algunas imágenes de aquí ({count}) son de un tipo que este campo ya no admite. Quítalas y añádelas de nuevo en un tipo que admita.",
+  issue_file_too_large:
+    "Algunas imágenes de aquí ({count}) pesan más de lo que este campo admite ahora ({max} MB como máximo). Quítalas y añade copias más pequeñas.",
 
   // Imágenes en el formulario de una propuesta (spec 05, §1.5).
   filesLimitOne: "Una imagen ({kinds}), de hasta {megabytes} MB.",
@@ -289,7 +293,8 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   filesSending: "Enviando la imagen…",
   filesAdded: "Imagen añadida.",
   filesRemove: "Quitar",
-  filesRemoveConfirm: "¿Quitar esta imagen de la propuesta?",
+  filesRemoveConfirm:
+    "¿Quitar de la propuesta la imagen «{says}»? No se puede recuperar: para tenerla otra vez tendrías que añadirla de nuevo.",
   filesRemoved: "Imagen quitada.",
   filesRequiredKept:
     "Una propuesta enviada tiene que conservar una imagen aquí. Para cambiarla, devuelve la propuesta a borrador, cambia la imagen y envíala de nuevo.",
@@ -324,6 +329,32 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
     "Este sitio no puede recibir imágenes en este momento. Escribe a {email}, por favor.",
   filesDescriptionRefused:
     "Escribe qué muestra la imagen en una sola línea de hasta {characters} caracteres.",
+  filesShowLarge: "Ver más grande",
+  filesShowSmall: "Ver más pequeña",
+  filesLength: "{count} de {max} caracteres",
+  filesTooLong:
+    "Sobran {over}: tiene {count} caracteres y el máximo es {characters}. Acórtala y añade la imagen.",
+  filesDescriptionKept:
+    "Lo que escribiste aquí antes se guardó en este dispositivo. La imagen no: elígela otra vez.",
+  filesSignedOut:
+    "Tu sesión ha terminado, así que no se hizo nada. Vuelve a iniciar sesión al principio de esta página, con el código del correo: la imagen que elegiste y todo lo que escribiste siguen como están. Después inténtalo de nuevo.",
+  filesSignInHere:
+    "Tu sesión ha terminado. Vuelve a iniciar sesión aquí, con el código del correo, y esta página sigue como está, con la imagen que elegiste y todo lo que escribiste. Si usas el enlace del correo, la página se abre de nuevo con lo que escribiste, y eliges la imagen otra vez.",
+  filesSignedInAgain: "Has vuelto a iniciar sesión y no se perdió nada. Sigue donde estabas.",
+  filesNotYours:
+    "Esta propuesta ya no se puede cambiar desde esta página, así que no se hizo nada con sus imágenes: puede que se haya retirado o decidido desde que la abriste. Vuelve a cargar la página para ver cómo está.",
+  filesGone:
+    "Esta propuesta, o esta pregunta de su formulario, ya no existe, así que no se hizo nada. Vuelve a cargar la página para ver cómo está la propuesta.",
+  filesPageOld:
+    "Esta página es más antigua que el sitio, y la imagen no se envió como el sitio la recibe ahora. Vuelve a cargar la página y añade la imagen otra vez: lo que escribiste se conserva. Si vuelve a pasar, escribe a {email}.",
+  filesWouldBreak:
+    "Esta propuesta ya está enviada y este cambio la dejaría incompleta, así que no se cambió nada. El formulario dice qué faltaría.",
+  filesNoConnection:
+    "No se pudo llegar al sitio, así que no se hizo nada: la conexión se perdió por el camino. Revisa tu conexión e inténtalo de nuevo.",
+  filesUnreachable:
+    "El sitio no responde en este momento, así que no se hizo nada. Inténtalo de nuevo dentro de unos minutos.",
+  filesFailed:
+    "Algo falló en el sitio, no en tu imagen, y no se hizo nada. Inténtalo de nuevo dentro de unos minutos; si vuelve a pasar, escribe a {email}.",
   issue_generic: "Revisa este valor.",
   issue_choose_country: "Elige un país de la lista o deja el campo vacío.",
   issue_choose_language:
@@ -462,6 +493,8 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   issueLabel_wrong_kind: "Una respuesta de tipo incorrecto",
   issueLabel_unknown_option: "Opción desconocida",
   issueLabel_too_many_files: "Demasiados archivos",
+  issueLabel_file_kind_not_taken: "Una imagen de un tipo que ya no se admite",
+  issueLabel_file_too_large: "Una imagen más grande de lo que el campo admite",
   issueLabel_team_size: "Número de personas incorrecto",
   issueLabel_no_lead: "Nadie en el rol principal",
   issueLabel_multiple_leads: "Más de una persona en el rol principal",

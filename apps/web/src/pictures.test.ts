@@ -1,7 +1,15 @@
 import { FILES, MEGABYTE } from "@elochair/schema/pure";
 import { describe, expect, it } from "vitest";
 import { isMessageKey, LANGS, translate } from "./i18n";
-import { fileSizeText, kindsText, refusalOfChoice, refusalOfUpload } from "./pictures";
+import {
+  descriptionLength,
+  fileSizeText,
+  kindsText,
+  refusalOfChoice,
+  refusalOfUpload,
+  shortened,
+  smallSize,
+} from "./pictures";
 
 const t =
   (lang: (typeof LANGS)[number]) => (key: string, vars?: Record<string, string | number>) => {
@@ -62,10 +70,101 @@ describe("what the page says before anything is sent", () => {
     // Exactly at the limit is within it.
     expect(refusalOfChoice({ size: MEGABYTE }, "A plan", MEGABYTE, "en")).toBeNull();
   });
+
+  it("holds what the picture shows to its length, and says by how much it is over: nothing is cut to fit", () => {
+    const most = "x".repeat(FILES.descriptionChars);
+    expect(refusalOfChoice(picture, most, 10 * MEGABYTE, "en")).toBeNull();
+    // Counted as the server counts: the spaces at the two ends are not part of it.
+    expect(descriptionLength(`  ${most}  `)).toBe(FILES.descriptionChars);
+    expect(refusalOfChoice(picture, `  ${most}  `, 10 * MEGABYTE, "en")).toBeNull();
+    expect(refusalOfChoice(picture, `${most}${"y".repeat(20)}`, 10 * MEGABYTE, "en")).toEqual({
+      at: "description",
+      key: "filesTooLong",
+      vars: { count: FILES.descriptionChars + 20, over: 20 },
+    });
+    for (const lang of LANGS) {
+      const said = t(lang)("filesTooLong", { ...VARS, count: 520, over: 20 });
+      expect(said).toContain("20");
+      expect(said).toContain("520");
+      expect(said).toContain(String(FILES.descriptionChars));
+      expect(said).not.toMatch(/[{}]/);
+    }
+  });
+
+  it("names a picture in a question by what it shows, cut short where that is long", () => {
+    expect(shortened("  A plan of the room.  ")).toBe("A plan of the room.");
+    const long = `${"A plan of the room, with every chair. ".repeat(6)}`;
+    const cut = shortened(long);
+    expect(Array.from(cut)).toHaveLength(81);
+    expect(cut.endsWith("…")).toBe(true);
+    expect(long.startsWith(cut.slice(0, -1))).toBe(true);
+    // Never through the middle of a character that is two code units long.
+    expect(shortened("😀".repeat(100), 3)).toBe("😀😀😀…");
+    for (const lang of LANGS) {
+      expect(t(lang)("filesRemoveConfirm", { says: "A plan of the room." })).toContain(
+        "A plan of the room.",
+      );
+    }
+  });
+
+  it("gives a picture's small copy the picture's shape, within the small size", () => {
+    expect(smallSize({ width: 2560, height: 1280 })).toEqual({ width: 480, height: 240 });
+    expect(smallSize({ width: 1000, height: 1600 })).toEqual({ width: 300, height: 480 });
+    expect(smallSize({ width: 64, height: 40 })).toEqual({ width: 64, height: 40 });
+  });
 });
 
 describe("what the page says of a refused upload", () => {
-  /** Every code the server refuses a picture with (routes/files.ts). */
+  /**
+   * Every code the server refuses an upload with, in the order the route asks its questions
+   * (app.ts, then routes/files.ts), each with the status it comes with.
+   */
+  const REFUSALS: [number, string, string][] = [
+    [403, "bad_origin", "filesPageOld"],
+    [415, "octet_stream_required", "filesPageOld"],
+    [401, "unauthenticated", "filesSignedOut"],
+    [403, "agents_read_only", "filesNotYours"],
+    [429, "rate_limited", "filesRateLimited"],
+    [404, "not_found", "filesGone"],
+    [400, "invalid", "filesPageOld"],
+    [403, "forbidden", "filesNotYours"],
+    [409, "call_closed", "editClosed"],
+    [422, "field_full", "filesFieldFull"],
+    [422, "proposal_full", "filesProposalFull"],
+    [503, "files_unavailable", "filesUnavailable"],
+    [503, "busy", "filesBusy"],
+    [413, "too_large", "filesTooLarge"],
+    [408, "upload_timeout", "filesSlow"],
+    [400, "empty_file", "filesEmpty"],
+    [400, "upload_interrupted", "filesSlow"],
+    [422, "not_an_image", "filesNotPicture"],
+    [422, "kind_not_accepted", "filesKindNotTaken"],
+    [422, "too_many_pixels", "filesTooManyPixels"],
+    [422, "animated", "filesAnimated"],
+    [422, "invalid", "filesWouldBreak"],
+    [500, "internal", "filesFailed"],
+  ];
+
+  it('has a plain sentence for every refusal the upload route can give, in every language: never "something went wrong" where the server said what did', () => {
+    const generic = LANGS.map((lang) => t(lang)("errorGeneric"));
+    for (const [status, code, key] of REFUSALS) {
+      const refusal = refusalOfUpload(refused(status, code));
+      expect([status, code, refusal.key]).toEqual([status, code, key]);
+      for (const lang of LANGS) {
+        const said = t(lang)(refusal.key, { ...VARS, ...refusal.vars });
+        expect(said, `${code} in ${lang}`).not.toMatch(/[{}]/);
+        expect(generic).not.toContain(said);
+        // What happened, and what to do: more than a word or two.
+        expect(said.length, `${code} in ${lang}`).toBeGreaterThan(15);
+      }
+    }
+    // A session that ended is the one refusal that puts the sign-in form under its sentence.
+    expect(
+      REFUSALS.filter(([status, code]) => refusalOfUpload(refused(status, code)).signIn),
+    ).toEqual([[401, "unauthenticated", "filesSignedOut"]]);
+    expect(refusalOfUpload(refused(401, "error")).signIn).toBe(true);
+  });
+
   const CODES = [
     "too_large",
     "not_an_image",
@@ -109,9 +208,21 @@ describe("what the page says of a refused upload", () => {
     expect(refusalOfUpload(refused(413, "error")).key).toBe("filesTooLarge");
     expect(refusalOfUpload(refused(429, "error")).key).toBe("filesRateLimited");
     expect(refusalOfUpload(refused(503, "error")).key).toBe("filesBusy");
-    expect(refusalOfUpload(refused(0, "network")).key).toBe("verifyNetwork");
-    expect(refusalOfUpload(refused(500, "internal")).key).toBe("errorGeneric");
-    expect(refusalOfUpload(refused(403, "forbidden")).key).toBe("errorGeneric");
+    expect(refusalOfUpload(refused(0, "network")).key).toBe("filesNoConnection");
+    for (const [status, key] of [
+      [401, "filesSignedOut"],
+      [403, "filesNotYours"],
+      [404, "filesGone"],
+      [408, "filesSlow"],
+      [415, "filesPageOld"],
+      [502, "filesUnreachable"],
+      [504, "filesUnreachable"],
+      // Whatever is left is the site's fault, and is said to be.
+      [500, "filesFailed"],
+      [418, "filesFailed"],
+    ] as const) {
+      expect([status, refusalOfUpload(refused(status, "error")).key]).toEqual([status, key]);
+    }
   });
 
   it("the three sentences about who sees a picture, and the rest of the field's words, are whole in every language", () => {
@@ -140,10 +251,20 @@ describe("what the page says of a refused upload", () => {
       "filesNeedFile",
       "filesNeedDescription",
       "filesDescriptionRefused",
+      "filesShowLarge",
+      "filesShowSmall",
+      "filesLength",
+      "filesDescriptionKept",
+      "filesSignedInAgain",
+      "issue_file_kind_not_taken",
+      "issue_file_too_large",
+      "issueLabel_file_kind_not_taken",
+      "issueLabel_file_too_large",
+      "issue_settings_reviewers_assigned_field",
     ];
     for (const lang of LANGS) {
       for (const key of keys) {
-        const said = t(lang)(key, { ...VARS, count: 2 });
+        const said = t(lang)(key, { ...VARS, count: 2, says: "A plan", over: 1 });
         expect(said, `${key} in ${lang}`).not.toMatch(/[{}]/);
         expect(said.length, `${key} in ${lang}`).toBeGreaterThan(3);
       }

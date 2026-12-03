@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
-# Backups for ELOchair: scheduled dumps of the database with rolling retention, and with each
-# dump a copy of the files people added to proposals.
+# Backups for ELOchair: scheduled dumps of the database with rolling retention, each together
+# with the files its rows name (the pictures people added to proposals).
 #
 # This is the `backup` service of deploy/docker-compose.yml; "Backups" in deploy/README.md is the
 # operator's guide. The database connection comes from the usual PG* variables.
 #
-#   backup.sh loop                       run forever: a dump whenever the newest one is older than
-#                                        BACKUP_INTERVAL_MINUTES
-#   backup.sh now                        one dump now, then apply the retention policy
-#   backup.sh list                       the dumps, newest first
+#   backup.sh loop                       run forever: a backup whenever the newest whole one is
+#                                        older than BACKUP_INTERVAL_MINUTES
+#   backup.sh now                        one backup now, then apply the retention policy
+#   backup.sh list                       the backups, newest first, and those set aside
 #   backup.sh prune [--dry-run]          apply the retention policy, or only print what it deletes
-#   backup.sh healthy                    exit 0 if the newest dump is recent enough and has its
-#                                        files (healthcheck)
+#   backup.sh healthy                    exit 0 if the last backup worked and the newest one is
+#                                        recent enough and whole (healthcheck)
+#   backup.sh set-aside NAME [FILE]      keep a backup (FILE, or the latest) under a name of your
+#                                        own, where retention never reaches it: the dump and the
+#                                        list of its files together
 #   backup.sh restore [--into DB] FILE   replace the database with a dump (FILE may be "latest"),
 #                                        keeping the previous database under another name;
 #                                        with --into, restore into a new database instead
@@ -19,53 +22,61 @@
 #                                        the directory lacks (FILE may be "latest"). It needs
 #                                        FILES_DIR writable: the `restore-files` service has it so
 #
-# Proposals' files (spec 05, section 1.5). Where FILES_DIR is set, it is the directory the app
-# keeps the files in, mounted read-only. Right after each dump:
-#   - every file in it that the copy lacks is copied to $BACKUP_DIR/files/, under its own name
-#     (the app gives each file a name once, and never writes a file again);
-#   - the names that are in the directory then are written to elochair-<stamp>.files, beside
-#     the dump. That list is what the dump may name: the app takes a file off its disk a day
-#     after the row that named it went, so every file a dump names is still there to be copied.
-# A list goes when its dump goes, and a copy goes when no list names it (backup-files.sh). So
-# the files are kept exactly as long as a dump that needs them. A dump has its files once its
-# list is there: copy the two together, and the files/ directory with them.
+# A backup is a dump TOGETHER with its files (spec 05, section 1.5). FILES_DIR is the directory
+# the app keeps the files in, mounted read-only. A new backup is made in this order:
+#   - the dump is written as elochair-<stamp>.dump.partial and read back;
+#   - the files it names are read OUT OF THE DUMP ITSELF (the rows of submission_files, as
+#     pg_restore prints them): the list of a dump's files is what that very dump holds, so it
+#     cannot disagree with it, whatever the database or the directory have become since;
+#   - each of those files that the copies in $BACKUP_DIR/files/ lack is copied there, with its
+#     small copy (the app gives each file a name once, and never writes a file again);
+#   - the list is written as elochair-<stamp>.files (a name and a size on each line), and every
+#     file on it is checked to be among the copies at that size;
+#   - only then do the list and the dump get their names, and only then is anything older pruned.
+# So a dump with the final name always has its list and its files, and a backup that could not
+# be completed leaves nothing behind and takes nothing away: `healthy` says no at once.
+# The app takes a file off its disk a day after the row that named it went, so every file a
+# dump names is still there to be copied. A list goes when its dump goes, and a copy goes when
+# no list in the directory names it (backup-files.sh). A dump with no list beside it is a
+# database-only backup: it was taken before files were backed up, or was put here without its
+# list.
 #
-# The contract that anything copying the dumps elsewhere relies on ("Off the server" in
-# deploy/README.md): a dump is written as elochair-<UTC yyyymmddThhmmssZ>.dump.partial, read back,
-# written through to the disk, and only then renamed to elochair-<stamp>.dump. A file with the
-# final name is always complete.
+# The contract that anything copying the backups elsewhere relies on ("Off the server" in
+# deploy/README.md): a file with the name elochair-<UTC yyyymmddThhmmssZ>.dump is always
+# complete, and so is the list beside it; the files that list names are in files/.
 #
-# Which dumps stay is decided by backup-retention.sh, next to this file, and nowhere else.
+# Which dumps stay is decided by backup-retention.sh and backup-files.sh, next to this file,
+# and nowhere else.
 set -euo pipefail
 export LC_ALL=C
 umask 077 # dumps contain personal data and confidential reviews: owner-only
 
 DIR="${BACKUP_DIR:-/backups}"
 RETENTION="${BACKUP_RETENTION_SCRIPT:-$(dirname "$0")/backup-retention.sh}"
-UNUSED="${BACKUP_FILES_SCRIPT:-$(dirname "$0")/backup-files.sh}"
-FILES="${FILES_DIR:-}" # where the app keeps proposals' files; unset: there are none to copy
-STORE="$DIR/files"     # the copies
+PAIRS="${BACKUP_FILES_SCRIPT:-$(dirname "$0")/backup-files.sh}"
+FILES="${FILES_DIR:-}"      # where the app keeps proposals' files
+STORE="$DIR/files"          # the copies
+FAILURE="$DIR/last-failure" # why the last backup was not made; gone once one is
 INTERVAL_MIN="${BACKUP_INTERVAL_MINUTES:-60}"
 MAX_AGE_MIN="${BACKUP_MAX_AGE_MINUTES:-}"
 RETRY_MIN=5         # after a failed dump, wait this long before the next attempt
 POLL_SECONDS=30     # how often the loop looks at the clock
 CLOCK_SLACK=300     # a dump stamped further ahead than this is from a wrong clock: not "recent"
 STALE_PARTIAL=86400 # a .partial older than this was left by a dump that was killed part-way
-# The app keeps a file for a day after its row went, so a dump's files can still be copied
-# for some hours after it was taken: a dump younger than this that has no list yet gets one.
-FILES_CATCH_UP=43200
-FILES_GRACE=900     # a dump this young may still be having its files copied: not unhealthy yet
 
 NAME_RE='^elochair-([0-9]{8}T[0-9]{6}Z)\.dump$'
 PARTIAL_RE='^elochair-([0-9]{8}T[0-9]{6}Z)\.dump\.partial$'
 LIST_RE='^elochair-([0-9]{8}T[0-9]{6}Z)\.files$'
-# A file as the app names one: nothing else is ever copied, listed, restored or deleted.
-FILE_RE='^[0-9a-f]{32}\.(jpg|png|webp)$'
+# A file as the app names one, a picture or its small copy: nothing else is ever copied,
+# listed, restored or deleted.
+FILE_RE='^[0-9a-f]{32}(\.(jpg|png|webp)|-small\.webp)$'
+# What may be set aside is named by the operator, and never as a scheduled backup is.
+ASIDE_RE='^[A-Za-z0-9][A-Za-z0-9._-]*$'
 
 log() { printf '%s backup: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 
 usage() {
-  echo "usage: backup.sh loop | now | list | prune [--dry-run] | healthy | restore [--into DB] FILE|latest | restore-files FILE|latest" >&2
+  echo "usage: backup.sh loop | now | list | prune [--dry-run] | healthy | set-aside NAME [FILE|latest] | restore [--into DB] FILE|latest | restore-files FILE|latest" >&2
   exit 64
 }
 
@@ -86,6 +97,15 @@ if [ "${1:-}" != restore-files ] && [ "$(id -u)" = 0 ] && [ -d "$DIR" ] && comma
   owner=$(stat -c '%u:%g' "$DIR")
   if [ "${owner%%:*}" != 0 ]; then exec gosu "$owner" bash "$0" "$@"; fi
 fi
+
+# A backup that was not made: said in the log, and left where `healthy` reads it, so that the
+# health check says no at once and not only when the newest backup has grown old.
+failed() {
+  log "FAILED: $*"
+  if [ -d "$DIR" ]; then
+    printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >"$FAILURE" 2>/dev/null || true
+  fi
+}
 
 # BACKUP_TEST_NOW (seconds since the epoch) stands in for the clock in the tests.
 now() { printf '%s\n' "${BACKUP_TEST_NOW:-$(date -u +%s)}"; }
@@ -153,12 +173,12 @@ prune() {
     "") ;;
     *) usage ;;
   esac
-  read_stamps
-  local s name doomed f rc=0 t
-  # The policy script fails, and prints nothing, on a setting it cannot read: nothing is deleted.
-  if ! doomed=$(
-    for s in ${STAMPS[@]+"${STAMPS[@]}"}; do echo "elochair-$s.dump"; done | sh "$RETENTION" prune
-  ); then
+  local name doomed f rc=0 t
+  [ -d "$DIR" ] || return 0
+  # Which dumps the policy lets go: a whole backup only for a newer whole one, the others as
+  # they age (backup-files.sh). It fails, and prints nothing, on a setting it cannot read:
+  # nothing is deleted.
+  if ! doomed=$(BACKUP_RETENTION_SCRIPT="$RETENTION" sh "$PAIRS" prune "$DIR"); then
     log "ERROR: the retention policy could not be worked out; nothing was deleted"
     return 1
   fi
@@ -199,58 +219,169 @@ prune() {
       rm -f -- "$f" || rc=1
     fi
   done
+  # And the copies of files that no list names any more.
+  if [ -n "$dry" ]; then
+    for name in $(sh "$PAIRS" unused "$DIR" || true); do echo "would delete $STORE/$name"; done
+  else
+    prune_files || rc=1
+  fi
   return "$rc"
 }
 
-# Copy the files the app holds now into the backup, and write the list for the dump stamped
-# $1. Only files named as the app names them, and never through a link. A copy is written
-# under another name first, so that a file with its own name in $STORE is always whole.
+# Prints "name bytes" for every file the dump at $1 names: read out of the dump itself, from
+# the rows of submission_files as pg_restore writes them (the column that holds a file's name
+# on the disk, and the one that holds its size). So the list of a dump's files is what that
+# dump holds, whatever has happened in the database or in FILES_DIR since. A dump with no such
+# table (from before files) names none. Fails on a row it cannot read: a backup whose files
+# are not known is not a backup.
+dump_names() {
+  pg_restore --data-only --table=submission_files --file=- "$1" | awk -F '\t' '
+    /^COPY public[.]submission_files \(/ {
+      columns = $0
+      sub(/^[^(]*\(/, "", columns)
+      sub(/\).*$/, "", columns)
+      n = split(columns, column, /, /)
+      name = 0
+      bytes = 0
+      for (i = 1; i <= n; i++) {
+        gsub(/"/, "", column[i])
+        if (column[i] == "storage_name") name = i
+        if (column[i] == "bytes") bytes = i
+      }
+      if (!name || !bytes) { bad = 1; exit }
+      rows = 1
+      next
+    }
+    rows && /^\\[.]$/ { rows = 0; next }
+    rows {
+      if ($name !~ /^[0-9a-f]+[.](jpg|png|webp)$/ || index($name, ".") != 33 || $bytes !~ /^[0-9]+$/) {
+        bad = 1
+        exit
+      }
+      print $name, $bytes
+    }
+    END { exit bad }
+  '
+}
+
+# The files of the dump at $2, which will be stamped $1: every picture its rows name, and the
+# small copy of each where there is one, copied into $STORE unless a whole copy is there
+# already; then the list of them, written as elochair-<stamp>.files.partial and checked. The
+# caller gives the list its name together with the dump's. Only files named as the app names
+# them, and never through a link. A copy is written under another name first, so that a file
+# with its own name in $STORE is always whole. Anything that goes wrong is a failed backup.
 copy_files() {
-  local stamp=$1 list="$DIR/elochair-$1.files" f name listed=0 copied=0
-  [ -n "$FILES" ] || return 0
-  if [ ! -d "$FILES" ] || [ ! -r "$FILES" ]; then
-    log "FAILED: FILES_DIR ($FILES) is not a directory this can read; the files of elochair-$stamp.dump were not copied"
+  local dump=$2 list="$DIR/elochair-$1.files" names plan kind name size said=""
+  local wanted=0 lacking=0 first="" copied=0
+  if ! names=$(dump_names "$dump"); then
+    failed "the files that the new dump names could not be read out of it; it was discarded and no older backup was touched"
     return 1
   fi
-  if ! mkdir -p "$STORE" || ! : >"$list.partial"; then
-    log "FAILED: cannot write the copies of the files in $DIR"
-    return 1
-  fi
-  chmod 700 "$STORE" 2>/dev/null || true
-  for f in "$FILES"/*; do
-    name=${f##*/}
-    [[ $name =~ $FILE_RE ]] || continue
-    if [ ! -f "$f" ] || [ -L "$f" ]; then continue; fi
-    if [ ! -f "$STORE/$name" ]; then
-      if ! cp -- "$f" "$STORE/$name.partial" || ! mv -- "$STORE/$name.partial" "$STORE/$name"; then
-        rm -f -- "$STORE/$name.partial"
-        # A file the app removed at this very moment went more than a day after its row did:
-        # no dump of today names it, and it is left out.
-        if [ ! -e "$f" ]; then continue; fi
-        rm -f -- "$list.partial"
-        log "FAILED: could not copy $name; the files of elochair-$stamp.dump were not copied in full"
-        return 1
-      fi
-      copied=$((copied + 1))
+  if [ -n "$names" ]; then
+    wanted=$(($(printf '%s\n' "$names" | wc -l)))
+    if [ -z "$FILES" ]; then
+      failed "the new dump names $wanted files, and FILES_DIR is not set, so they cannot be copied; it was discarded and no older backup was touched"
+      return 1
     fi
-    printf '%s\n' "$name" >>"$list.partial"
-    listed=$((listed + 1))
-  done
-  # The copies on the disk, then the list that says they are there, then its name.
-  if ! sync "$STORE" || ! sync "$list.partial" || ! mv -- "$list.partial" "$list" || ! sync "$DIR"; then
-    rm -f -- "$list.partial"
-    log "FAILED: the copies of the files could not be written through to the disk"
+    if [ ! -d "$FILES" ] || [ ! -r "$FILES" ]; then
+      failed "the new dump names $wanted files, and FILES_DIR ($FILES) is not a directory this can read (is its volume mounted?); it was discarded and no older backup was touched"
+      return 1
+    fi
+    if ! mkdir -p "$STORE"; then
+      failed "cannot make $STORE for the copies of the files; the new dump was discarded and no older backup was touched"
+      return 1
+    fi
+    chmod 700 "$STORE" 2>/dev/null || true
+  fi
+  # What to list and what to copy: "L name size" for every file of the backup, "C name" for
+  # those the copies lack or hold at another size, "M name" for a picture that is not in
+  # FILES_DIR at the size its row says.
+  plan=$(
+    (
+      rc=0
+      if [ -n "$names" ]; then
+        find "$FILES" -maxdepth 1 -type f -printf 'F %f %s\n' || rc=1
+        printf '%s\n' "$names" | sed 's/^/W /'
+      fi
+      if [ -d "$STORE" ]; then find "$STORE" -maxdepth 1 -type f -printf 'S %f %s\n' || rc=1; fi
+      exit "$rc"
+    ) | awk '
+      function take(name, size) {
+        print "L", name, size
+        if (!(name in have) || have[name] "" != size "") print "C", name
+      }
+      NF != 3 { next }
+      $1 == "F" { there[$2] = $3; next }
+      $1 == "S" { have[$2] = $3; next }
+      $1 == "W" { want[++n] = $2; bytes[$2] = $3 }
+      END {
+        for (i = 1; i <= n; i++) {
+          name = want[i]
+          if (!(name in there) || there[name] "" != bytes[name] "") { print "M", name; continue }
+          take(name, bytes[name])
+          small = substr(name, 1, 32) "-small.webp"
+          if (small in there) take(small, there[small])
+        }
+      }
+    '
+  ) || {
+    failed "could not read FILES_DIR ($FILES) or $STORE; the new dump was discarded and no older backup was touched"
+    return 1
+  }
+  : >"$list.partial" || {
+    failed "cannot write the list of the new dump's files in $DIR; the new dump was discarded and no older backup was touched"
+    return 1
+  }
+  while read -r kind name size; do
+    case "$kind" in
+      M)
+        lacking=$((lacking + 1))
+        [ -n "$first" ] || first=$name
+        ;;
+      C)
+        [[ $name =~ $FILE_RE ]] || continue
+        said=""
+        if [ -L "$FILES/$name" ] || ! said=$(cp -- "$FILES/$name" "$STORE/$name.partial" 2>&1) ||
+          ! said=$(mv -f -- "$STORE/$name.partial" "$STORE/$name" 2>&1); then
+          rm -f -- "$STORE/$name.partial"
+          failed "could not copy $name into $STORE (${said:-it is not a file}); the new dump was discarded and no older backup was touched"
+          return 1
+        fi
+        copied=$((copied + 1))
+        ;;
+      L)
+        [[ $name =~ $FILE_RE ]] || continue
+        if ! printf '%s %s\n' "$name" "$size" >>"$list.partial"; then
+          failed "could not write the list of the new dump's files in $DIR (is the backup disk full?); the new dump was discarded and no older backup was touched"
+          return 1
+        fi
+        ;;
+    esac
+  done <<<"$plan"
+  if [ "$lacking" -gt 0 ]; then
+    failed "$lacking of the $wanted files the new dump names are not in FILES_DIR ($FILES) at the size their rows say, $first for one (is the right volume mounted there?); the new dump was discarded and no older backup was touched"
     return 1
   fi
-  log "copied the files of elochair-$stamp.dump: $listed in all, $copied new"
+  # Complete and checked: every file the list names is among the copies, at its size. Then
+  # the copies on the disk, and the list that says they are there.
+  if ! said=$(sh "$PAIRS" missing "$DIR" "$list.partial") || [ -n "$said" ]; then
+    failed "the copy of ${said%%$'\n'*} in $STORE is missing or is not whole after copying; the new dump was discarded and no older backup was touched"
+    return 1
+  fi
+  if { [ "$copied" -gt 0 ] && ! sync "$STORE"; } || ! sync "$list.partial"; then
+    failed "the copies of the files could not be written through to the disk; the new dump was discarded and no older backup was touched"
+    return 1
+  fi
+  FILES_SAID="$wanted files, $copied newly copied"
 }
 
 # Remove the copies no list names any more. Which those are is decided by backup-files.sh,
-# next to this file, and nowhere else; it names none while there is no list at all.
+# next to this file, and nowhere else: every list in the directory counts, whatever it is
+# called, and it names none while there is no list at all.
 prune_files() {
   [ -d "$STORE" ] || return 0
   local doomed name f rc=0 t
-  if ! doomed=$(sh "$UNUSED" unused "$DIR"); then
+  if ! doomed=$(sh "$PAIRS" unused "$DIR"); then
     log "ERROR: could not work out which copies of files are still needed; none was deleted"
     return 1
   fi
@@ -266,13 +397,23 @@ prune_files() {
   return "$rc"
 }
 
-# The files of the dump stamped $1, where it has none yet: copied now, and what no list
-# names any more removed. Under the lock a dump holds.
-files_for() {
-  [ -n "$FILES" ] || return 0
-  [ -e "$DIR/elochair-$1.files" ] && return 0
-  copy_files "$1" || return 1
-  prune_files || log "ERROR: copies of files that are no longer needed may be piling up"
+# Whether the backup stamped $1 is whole: its list is there, and every file it names is among
+# the copies at its size. Sets LACKING to the first file that is not, where one is not.
+whole() {
+  local list="$DIR/elochair-$1.files" said
+  LACKING=""
+  [ -f "$list" ] || return 1
+  if ! said=$(sh "$PAIRS" missing "$DIR" "$list"); then
+    LACKING="a file"
+    return 1
+  fi
+  LACKING=${said%%$'\n'*}
+  [ -z "$said" ]
+}
+
+# How many pictures a list names (their small copies are not counted apart).
+pictures_in() {
+  printf '%d' "$(($(grep -cE '^[0-9a-f]{32}\.(jpg|png|webp) ' "$1" || true)))"
 }
 
 # One dump, restore or prune at a time, across containers too: the lock is on the directory itself.
@@ -305,50 +446,56 @@ take_dump() {
   lock_dir || return 1
   stamp_of "$(now)"
   local final="$DIR/elochair-$STAMP.dump"
-  local partial="$final.partial"
+  local partial="$final.partial" list="$DIR/elochair-$STAMP.files"
   if [ -e "$final" ]; then
     log "$final was written this very second; nothing to do"
     return 0
   fi
   if ! pg_dump --format=custom --no-password --lock-wait-timeout=120000 --file="$partial"; then
     rm -f -- "$partial"
-    log "FAILED: pg_dump did not finish; no dump was written"
+    failed "pg_dump did not finish; no dump was written"
     return 1
   fi
   # Read the whole archive back: the table of contents, then every data block.
   if ! pg_restore --list "$partial" >/dev/null || ! pg_restore --file=/dev/null "$partial"; then
     rm -f -- "$partial"
-    log "FAILED: the new dump does not read back; it was discarded"
+    failed "the new dump does not read back; it was discarded"
+    return 1
+  fi
+  # Its files, before it is given its name: a backup is the dump together with them. Where
+  # they cannot all be copied and checked, there is no new backup, and nothing older goes.
+  if ! copy_files "$STAMP" "$partial"; then
+    rm -f -- "$partial" "$list.partial"
     return 1
   fi
   # Reading it back proved the bytes, not that the disk has them: pg_restore read them from
   # memory. A dump the disk did not take (it is full, or failing) is not a backup, and no older
   # dump may be deleted on its account.
   if ! sync "$partial"; then
-    rm -f -- "$partial"
-    log "FAILED: the new dump could not be written through to the disk; it was discarded and no older dump was touched"
+    rm -f -- "$partial" "$list.partial"
+    failed "the new dump could not be written through to the disk; it was discarded and no older dump was touched"
     return 1
   fi
-  if ! mv -- "$partial" "$final"; then
-    rm -f -- "$partial"
-    log "FAILED: could not rename $partial"
+  # The list first: a dump with its name always has its list beside it.
+  if ! mv -- "$list.partial" "$list" || ! mv -- "$partial" "$final"; then
+    rm -f -- "$partial" "$list.partial" "$list"
+    failed "could not rename $partial"
     return 1
   fi
-  # The new name has to be on the disk as well, before anything older goes.
+  # The new names have to be on the disk as well, before anything older goes.
   if ! sync "$DIR"; then
-    log "FAILED: $final is written, but its name could not be written through to the disk; no older dump was deleted"
+    failed "$final is written, but its name could not be written through to the disk; no older dump was deleted"
     return 1
   fi
-  log "wrote $final ($(($(wc -c <"$final"))) bytes)"
-  # Only now, with a new dump safely on the disk, may older ones go.
-  prune || log "ERROR: retention was not applied in full; old dumps may be piling up"
+  rm -f -- "$FAILURE"
+  log "wrote $final ($(($(wc -c <"$final"))) bytes) with its files ($FILES_SAID)"
+  # Only now, with a new backup whole and safely on the disk, may older ones go, and with
+  # them the copies of the files that no list names any more.
+  prune || log "ERROR: retention was not applied in full; old dumps or copies of files may be piling up"
   if [ ! -e "$final" ]; then
     log "ERROR: $final was pruned as soon as it was written: dumps with later names fill every tier. Were they stamped by a wrong clock? Rename or remove them."
     return 1
   fi
-  # The files the dump names, right after it. The dump stands whether or not this works: where
-  # it does not, the next round tries again, and the health check says so meanwhile.
-  files_for "$STAMP"
 }
 
 # Sets NEWEST and NEWEST_AGE (seconds) for the newest dump, ignoring any stamped in the future by
@@ -368,14 +515,12 @@ newest_age() {
 }
 
 tick() {
-  if newest_age && [ "$NEWEST_AGE" -lt $((INTERVAL_MIN * 60)) ]; then
-    # No dump is due. Its files are, where they were not copied with it: the copy failed, or
-    # the dump was taken before this script copied files at all (the upgrade that brought it).
-    if [ -n "$FILES" ] && [ ! -e "$DIR/elochair-$NEWEST.files" ] && [ "$NEWEST_AGE" -lt "$FILES_CATCH_UP" ]; then
-      lock_dir || return 1
-      files_for "$NEWEST"
-      return
-    fi
+  # No backup is due while the last one worked and the newest is whole and younger than the
+  # interval. A failed attempt (by the loop, or by hand) is tried again, and a newest dump
+  # that is not whole (one from before files were backed up, one put here without its list,
+  # one that has lost a copy) is no reason to wait: a whole backup is taken now.
+  if [ ! -s "$FAILURE" ] && newest_age && [ "$NEWEST_AGE" -lt $((INTERVAL_MIN * 60)) ] &&
+    whole "$NEWEST"; then
     return 0
   fi
   take_dump
@@ -390,11 +535,18 @@ loop() {
   done
 }
 
-# Unhealthy when dumps have stopped arriving, and when the retention settings are unreadable
-# (dumps would then pile up, because nothing is deleted on a setting that cannot be trusted).
+# Unhealthy when the last backup failed (at once: that is what last-failure is for), when dumps
+# have stopped arriving, when the newest one is not whole (no list beside it, or a file its
+# list names is not among the copies at its size), and when the retention settings are
+# unreadable (dumps would then pile up, because nothing is deleted on a setting that cannot be
+# trusted).
 healthy() {
   if ! sh "$RETENTION" keep </dev/null; then
     echo "the retention settings are not valid: no dump is being deleted"
+    return 1
+  fi
+  if [ -s "$FAILURE" ]; then
+    echo "the last backup failed: $(cat "$FAILURE")"
     return 1
   fi
   if ! newest_age; then
@@ -405,41 +557,47 @@ healthy() {
     echo "the newest dump, elochair-$NEWEST.dump, is $((NEWEST_AGE / 60)) min old (limit: $MAX_AGE_MIN)"
     return 1
   fi
-  # And its files, where the app keeps any: the list is there, and so is every copy it names.
-  if [ -n "$FILES" ]; then
-    local list="$DIR/elochair-$NEWEST.files" name files=0
-    if [ ! -f "$list" ]; then
-      if [ "$NEWEST_AGE" -gt "$FILES_GRACE" ]; then
-        echo "the files of the newest dump, elochair-$NEWEST.dump, have not been copied"
-        return 1
-      fi
-      echo "elochair-$NEWEST.dump is $((NEWEST_AGE / 60)) min old; its files are being copied"
-      return 0
-    fi
-    while IFS= read -r name; do
-      [[ $name =~ $FILE_RE ]] || continue
-      if [ ! -f "$STORE/$name" ]; then
-        echo "the copy of $name, which elochair-$NEWEST.dump names, is missing from $STORE"
-        return 1
-      fi
-      files=$((files + 1))
-    done <"$list"
-    echo "elochair-$NEWEST.dump is $((NEWEST_AGE / 60)) min old, with its $files files"
-    return 0
+  if [ ! -f "$DIR/elochair-$NEWEST.files" ]; then
+    echo "the newest dump, elochair-$NEWEST.dump, is a database-only backup: no list of files is beside it (it was taken before files were backed up, or was put here without its .files)"
+    return 1
   fi
-  echo "elochair-$NEWEST.dump is $((NEWEST_AGE / 60)) min old"
+  if ! whole "$NEWEST"; then
+    echo "the newest backup is not whole: $LACKING, which elochair-$NEWEST.dump names, is missing from $STORE or is not the size it was"
+    return 1
+  fi
+  echo "elochair-$NEWEST.dump is $((NEWEST_AGE / 60)) min old, with the $(pictures_in "$DIR/elochair-$NEWEST.files") files it names"
+  # What was set aside without its list is said too, and is no failure: it may be from before
+  # files were backed up.
+  local f
+  for f in "$DIR"/*.dump; do
+    [ -f "$f" ] || continue
+    if [[ ${f##*/} =~ ^elochair- ]] || [ -f "${f%.dump}.files" ]; then continue; fi
+    echo "note: ${f##*/} is a database-only backup: no list of files is beside it"
+  done
+  return 0
+}
+
+# What a dump has beside it, in a few words.
+files_of() {
+  if [ -f "${1%.dump}.files" ]; then
+    printf '%d files' "$(pictures_in "${1%.dump}.files")"
+  else
+    printf 'database only'
+  fi
 }
 
 list() {
   read_stamps
-  local s files
+  local s f
   for s in ${STAMPS[@]+"${STAMPS[@]}"}; do
-    # With how many files it names, where a list of them was kept with it.
-    files=""
-    if [ -f "$DIR/elochair-$s.files" ]; then
-      files="  $(($(grep -cE "$FILE_RE" "$DIR/elochair-$s.files" || true))) files"
-    fi
-    printf 'elochair-%s.dump  %d bytes%s\n' "$s" "$(($(wc -c <"$DIR/elochair-$s.dump")))" "$files"
+    f="$DIR/elochair-$s.dump"
+    printf 'elochair-%s.dump  %d bytes  %s\n' "$s" "$(($(wc -c <"$f")))" "$(files_of "$f")"
+  done
+  # And what was set aside under a name of the operator's own: never pruned.
+  for f in "$DIR"/*.dump; do
+    [ -f "$f" ] || continue
+    if [[ ${f##*/} =~ ^elochair- ]]; then continue; fi
+    printf '%s  %d bytes  %s  (set aside)\n' "${f##*/}" "$(($(wc -c <"$f")))" "$(files_of "$f")"
   done
 }
 
@@ -460,6 +618,54 @@ dump_named() {
   fi
 }
 
+# Set a backup aside under a name of the operator's own, where retention never reaches it: the
+# dump and the list of its files together. Every list in the directory keeps the copies of the
+# files it names, so the files stay for as long as the list does; delete NAME.dump and
+# NAME.files together when the backup is no longer wanted.
+set_aside() {
+  if [ $# -lt 1 ] || [ $# -gt 2 ]; then usage; fi
+  local as=${1%.dump} list said
+  if ! [[ $as =~ $ASIDE_RE ]] || [[ $as == elochair-* ]]; then
+    log "ERROR: give the copy a name of letters, digits, '.', '_' and '-' that does not begin with elochair- (those are the scheduled backups, which are pruned)"
+    return 64
+  fi
+  dump_named "${2:-latest}" || return 1
+  if [ ! -f "$DUMP_FILE" ]; then
+    log "ERROR: $DUMP_FILE is not there"
+    return 1
+  fi
+  lock_dir || return 1
+  if [ -e "$DIR/$as.dump" ] || [ -e "$DIR/$as.files" ]; then
+    log "ERROR: $as.dump or $as.files is there already; choose another name"
+    return 1
+  fi
+  list="${DUMP_FILE%.dump}.files"
+  if [ -f "$list" ]; then
+    # Only a whole backup is worth setting aside with its list.
+    if ! said=$(sh "$PAIRS" missing "$DIR" "$list") || [ -n "$said" ]; then
+      log "ERROR: ${DUMP_FILE##*/} is not whole (${said%%$'\n'*} is missing from $STORE or is not the size it was); nothing was set aside"
+      return 1
+    fi
+    if ! cp -- "$list" "$DIR/$as.files.partial"; then
+      rm -f -- "$DIR/$as.files.partial"
+      log "ERROR: could not copy the list of files; nothing was set aside"
+      return 1
+    fi
+  fi
+  if ! cp -- "$DUMP_FILE" "$DIR/$as.dump.partial" || ! sync "$DIR/$as.dump.partial" ||
+    { [ -f "$list" ] && ! mv -- "$DIR/$as.files.partial" "$DIR/$as.files"; } ||
+    ! mv -- "$DIR/$as.dump.partial" "$DIR/$as.dump" || ! sync "$DIR"; then
+    rm -f -- "$DIR/$as.dump.partial" "$DIR/$as.files.partial" "$DIR/$as.files" "$DIR/$as.dump"
+    log "ERROR: could not copy ${DUMP_FILE##*/}; nothing was set aside"
+    return 1
+  fi
+  if [ -f "$list" ]; then
+    log "set aside ${DUMP_FILE##*/} as $as.dump, with $as.files (the $(pictures_in "$list") files it names stay among the copies for as long as $as.files is there). Delete the two together when you no longer want them."
+  else
+    log "set aside ${DUMP_FILE##*/} as $as.dump. It is a database-only backup: no list of files was beside it, so it keeps no file."
+  fi
+}
+
 # Put back the files a dump names: every one its list holds that the app's directory lacks,
 # from the copies. Nothing that is there is replaced or removed: a file added since the dump
 # has no row once the database is restored, and the app clears it away itself a day later.
@@ -470,24 +676,25 @@ restore_files() {
     return 1
   fi
   dump_named "$1" || return 1
-  local list="${DUMP_FILE%.dump}.files" name partial restored=0 there=0 missing=0
+  local list="${DUMP_FILE%.dump}.files" name size rest partial restored=0 there=0 missing=0
   if [ ! -f "$DUMP_FILE" ]; then
     log "ERROR: $DUMP_FILE is not there"
     return 1
   fi
   if [ ! -f "$list" ]; then
-    log "ERROR: no list of files was kept with $DUMP_FILE (it was taken before files were backed up, or was copied here without its .files): nothing was put back"
+    log "ERROR: $DUMP_FILE is a database-only backup: no list of files is beside it (it was taken before files were backed up, or was copied here without its .files). Nothing was put back"
     return 1
   fi
   lock_dir || return 1
-  while IFS= read -r name; do
-    [[ $name =~ $FILE_RE ]] || continue
+  while read -r name size rest; do
+    if ! [[ $name =~ $FILE_RE ]] || ! [[ $size =~ ^[0-9]+$ ]] || [ -n "$rest" ]; then continue; fi
     if [ -e "$FILES/$name" ]; then
       there=$((there + 1))
       continue
     fi
-    if [ ! -f "$STORE/$name" ] || [ -L "$STORE/$name" ]; then
-      log "ERROR: the copy of $name is missing from $STORE"
+    if [ ! -f "$STORE/$name" ] || [ -L "$STORE/$name" ] ||
+      [ "$(stat -c %s "$STORE/$name")" != "$size" ]; then
+      log "ERROR: the copy of $name is missing from $STORE, or is not the size it was"
       missing=$((missing + 1))
       continue
     fi
@@ -556,9 +763,12 @@ restore() {
     return 0
   fi
   # What to say of the dump's files once the database is in place.
-  local files_note=""
+  local files_note=" This was a database-only backup: no list of files is beside the dump, so restore-files can put nothing back for it."
   if [ -f "${file%.dump}.files" ]; then
-    files_note=" This dump names files: put them back with: restore-files ${file##*/}"
+    files_note=""
+    if [ "$(pictures_in "${file%.dump}.files")" -gt 0 ]; then
+      files_note=" This dump names files: put them back with: restore-files ${file##*/}"
+    fi
   fi
 
   # Then swap the names. Both renames happen or neither does.
@@ -589,6 +799,10 @@ case "${1:-}" in
   now) take_dump ;;
   list) list ;;
   healthy) healthy ;;
+  set-aside)
+    shift
+    set_aside "$@"
+    ;;
   prune)
     shift
     # A prune run by hand deletes, so it takes the lock that a dump and a restore take, and waits

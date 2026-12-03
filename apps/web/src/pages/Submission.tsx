@@ -41,7 +41,7 @@ import {
   type Role,
 } from "../api";
 import { dropEntryText, PersonEntry, sweepEntryTexts } from "../entries";
-import { FilesField } from "../files";
+import { FilesField, SessionEnded, sweepPictureTexts } from "../files";
 import { deadlineText, hasMinimum, numberLimits, ownTime } from "../format";
 import {
   cleanName,
@@ -204,6 +204,8 @@ export function SubmissionPage() {
         // And what they had typed into the cards of its people: theirs or, as its owner,
         // anyone's. The proposal was deleted, or they were removed from it.
         sweepEntryTexts(m.data.person.id, id, []);
+        // And what they wrote about a picture they had not added yet.
+        sweepPictureTexts(m.data.person.id, id);
       }
       setMissing(true);
       return;
@@ -616,6 +618,11 @@ function Editor({
   const [issues, setIssues] = useState<Issue[]>([]);
   const [message, setMessage] = useState("");
   const [stale, setStale] = useState(false);
+  /**
+   * A picture was refused because nobody is signed in any more: the sign-in form is on the
+   * page, above the form, until its owner has signed in again.
+   */
+  const [sessionEnded, setSessionEnded] = useState(false);
   /** The server's check, with the version it describes. */
   const [check, setCheck] = useState<{ version: number; data: Check } | null>(null);
   const [agreed, setAgreed] = useState<Set<string>>(new Set());
@@ -893,6 +900,9 @@ function Editor({
           onDiscard={() => reload(false)}
         />
       )}
+      {sessionEnded && (
+        <SessionEnded ownerPersonId={sub.ownerPersonId} onBack={() => setSessionEnded(false)} />
+      )}
       <RestoredNotice
         shown={restored === "same" && dirty && !stale}
         disabled={busy}
@@ -1034,6 +1044,8 @@ function Editor({
               }}
               onIssues={setIssues}
               onStale={() => setStale(true)}
+              sessionEnded={sessionEnded}
+              onSessionEnded={() => setSessionEnded(true)}
             />
           ) : (
             <fieldset key={f.key} className="plain" disabled={!editable}>

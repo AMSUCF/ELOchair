@@ -48,6 +48,11 @@ export const FILES = {
   maxPixels: 40_000_000,
   /** A picture is stored no wider and no taller than this; a larger one is made smaller. */
   maxEdge: 2560,
+  /**
+   * The small copy kept beside every picture, for lists: no wider and no taller than this.
+   * It is the app's own (a WebP of a few tens of kilobytes) and counts toward no limit above.
+   */
+  smallEdge: 480,
   /** The most characters of a picture's description. */
   descriptionChars: 500,
   /** Hours a file stays on the disk after its row is gone, so that no backup lacks it. */

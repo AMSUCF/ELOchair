@@ -25,7 +25,13 @@ import { loadEnv } from "./env";
 import { filesFormats, fixtureCall } from "./fixtures";
 import { Budget, RateLimiter } from "./ratelimit";
 import { createApiToken, grantRole, saveConference } from "./repo";
-import { type FileStore, FilesDirError, isStoredName, openFileStore } from "./services/fileStore";
+import {
+  type FileStore,
+  FilesDirError,
+  isStoredName,
+  openFileStore,
+  smallNameOf,
+} from "./services/fileStore";
 import { readUpload, UploadDesk } from "./services/files";
 import { cleanImage, ImageRefused, isAnimatedPng, sniffKind } from "./services/images";
 import { resetTestData } from "./services/testPeople";
@@ -151,13 +157,13 @@ async function fetchFile(
   who: Asker,
   submissionId: string,
   fileId: string,
-  opts: { headers?: Record<string, string>; method?: string } = {},
+  opts: { headers?: Record<string, string>; method?: string; size?: string } = {},
 ) {
   const headers: Record<string, string> = { ...opts.headers };
   if (who.cookie) headers.cookie = who.cookie;
   if (who.token) headers.authorization = `Bearer ${who.token}`;
   const res = await (who.internal ? t.internal : t.public).request(
-    `/api/submissions/${submissionId}/files/${fileId}`,
+    `/api/submissions/${submissionId}/files/${fileId}${opts.size === undefined ? "" : `?size=${opts.size}`}`,
     { method: opts.method ?? "GET", headers },
   );
   return {
@@ -355,12 +361,13 @@ describe("a picture on arrival", () => {
       // Readable by the backup service, which is another user; written by nobody else.
       expect(statSync(join(dir, row.storageName)).mode & 0o777).toBe(0o644);
     }
-    // Three files more in the directory, and nothing else: no temporary file is left.
+    // Three pictures more in the directory, each with its small copy, and nothing else: no
+    // temporary file is left.
     expect(
       onDisk()
         .filter((n) => !before.includes(n))
         .sort(),
-    ).toEqual(rows.map((r) => r.storageName).sort());
+    ).toEqual(rows.flatMap((r) => [r.storageName, smallNameOf(r.storageName)]).sort());
     // The names are told to nobody: not in the proposal, not in the audit log.
     const names = rows.map((r) => r.storageName.slice(0, 32));
     expect(findLeaks(s, names)).toEqual([]);
@@ -430,7 +437,9 @@ describe("a picture on arrival", () => {
     expect(isStoredName(row?.storageName ?? "")).toBe(true);
     // Nothing was written beside the directory, and nothing in it but that one file's name.
     expect(readdirSync(join(dir, ".."))).toEqual(outside);
-    expect(onDisk().every((name) => isStoredName(name))).toBe(true);
+    expect(
+      onDisk().every((name) => /^[0-9a-f]{32}(\.(jpg|png|webp)|-small\.webp)$/.test(name)),
+    ).toBe(true);
     for (const trace of ["evil", "passwd", "..", "tmp/"]) {
       expect(JSON.stringify(row)).not.toContain(trace);
       expect(JSON.stringify(res.json.files)).not.toContain(trace);
@@ -1196,7 +1205,12 @@ describe("who is sent a picture", () => {
         const a = await fetchFile(who, s.id, diagram.id);
         const b = await fetchFile(who, s.id, image.id);
         expect([what, a.status, b.status]).toEqual([what, forDiagram, forImage]);
-        for (const res of [a, b]) {
+        // The small copy of each is answered by the same question: to the same people, and
+        // to nobody else.
+        const smallA = await fetchFile(who, s.id, diagram.id, { size: "small" });
+        const smallB = await fetchFile(who, s.id, image.id, { size: "small" });
+        expect([what, smallA.status, smallB.status]).toEqual([what, forDiagram, forImage]);
+        for (const res of [a, b, smallA, smallB]) {
           // Every answer from this address says it is no page, a refusal too.
           for (const [name, value] of Object.entries(HEADERS)) {
             expect([what, name, res.headers.get(name)]).toEqual([what, name, value]);
@@ -1484,6 +1498,112 @@ describe("who is sent a picture", () => {
   });
 });
 
+describe("a picture's small copy, for lists", () => {
+  const nameOf = async (fileId: string) =>
+    (await t.db.select().from(submissionFiles).where(eq(submissionFiles.id, fileId)))[0]
+      ?.storageName ?? "";
+
+  it("is made on arrival beside the picture: a WebP of a few hundred pixels, upright, with nothing hidden in it, under a name made from the picture's", async () => {
+    let s = await draft(cookies.owner);
+    const before = onDisk();
+    // A camera's picture lying on its side, with everything a camera hides in one.
+    s = await add(s, "images", await jpegWithHiddenDetails({ width: 1600, height: 1000 }, 6));
+    s = await add(s, "diagram", await png("#0000aa", { width: 30, height: 20 }));
+    const [photo, plan] = s.files as [FileView, FileView];
+    const [photoName, planName] = [await nameOf(photo.id), await nameOf(plan.id)];
+    // Two files for each picture, and nothing else: the picture and its small copy.
+    expect(smallNameOf(photoName)).toBe(`${photoName.slice(0, 32)}-small.webp`);
+    expect(onDisk().filter((n) => !before.includes(n))).toEqual(
+      [photoName, smallNameOf(photoName), planName, smallNameOf(planName)].sort(),
+    );
+    expect(statSync(join(dir, smallNameOf(photoName))).mode & 0o777).toBe(0o644);
+
+    const small = await fetchFile({ cookie: cookies.owner }, s.id, photo.id, { size: "small" });
+    expect(small.status).toBe(200);
+    expect(small.headers.get("content-type")).toBe("image/webp");
+    expect(small.headers.get("content-disposition")).toBe(
+      `attachment; filename="picture-${photo.id.slice(0, 8)}-small.webp"`,
+    );
+    expect(small.bytes.equals(readFileSync(join(dir, smallNameOf(photoName))))).toBe(true);
+    const meta = await sharp(small.bytes).metadata();
+    // The picture was turned upright (1000 wide, 1600 tall), and so is its small copy.
+    expect([photo.width, photo.height]).toEqual([1000, 1600]);
+    expect([meta.format, meta.width, meta.height]).toEqual(["webp", 300, FILES.smallEdge]);
+    expect(meta.exif ?? meta.xmp ?? meta.iptc ?? meta.icc).toBeUndefined();
+    for (const marker of [HIDDEN.maker, HIDDEN.xmp, HIDDEN.iptc, HIDDEN.comment]) {
+      expect(small.bytes.includes(Buffer.from(marker))).toBe(false);
+    }
+    // A fraction of the picture, which is what a list is sent.
+    const whole = await fetchFile({ cookie: cookies.owner }, s.id, photo.id);
+    expect(small.bytes.byteLength).toBeLessThan(whole.bytes.byteLength / 4);
+    // A picture smaller than the small copy's size is not made larger for it.
+    const smallPlan = await fetchFile({ cookie: cookies.owner }, s.id, plan.id, { size: "small" });
+    const planMeta = await sharp(smallPlan.bytes).metadata();
+    expect([planMeta.format, planMeta.width, planMeta.height]).toEqual(["webp", 30, 20]);
+    // It counts toward no limit: what the proposal is said to hold is the picture alone.
+    const row = (await rowsOf(s.id)).find((r) => r.id === photo.id);
+    expect(row?.bytes).toBe(whole.bytes.byteLength);
+    expect(photo.bytes).toBe(whole.bytes.byteLength);
+    // Only the two sizes there are: any other is no address at all.
+    for (const size of ["large", "", "small/../x", "SMALL"]) {
+      expect((await fetchFile({ cookie: cookies.owner }, s.id, photo.id, { size })).status).toBe(
+        404,
+      );
+    }
+  });
+
+  it("goes when its picture goes: let go with the row, kept a day, swept with it; and a picture that has lost its small copy is still shown", async () => {
+    const later = (ms: number) => new Date(NOW.getTime() + ms);
+    let s = await draft(cookies.owner);
+    s = await add(s, "images", await png("#335577", { width: 40, height: 30 }), "To be removed");
+    s = await add(s, "images", await jpeg("#775533", { width: 40, height: 30 }), "To be kept");
+    const [gone, kept] = s.files as [FileView, FileView];
+    const [goneName, keptName] = [await nameOf(gone.id), await nameOf(kept.id)];
+    for (const name of [goneName, keptName].flatMap((n) => [n, smallNameOf(n)])) {
+      utimesSync(join(dir, name), later(-7 * DAY), later(-7 * DAY));
+    }
+    expect((await remove({ cookie: cookies.owner }, s, gone.id)).status).toBe(200);
+    expect(
+      (await fetchFile({ cookie: cookies.owner }, s.id, gone.id, { size: "small" })).status,
+    ).toBe(404);
+    // Both stay for the day a backup may need them, and both go after it; the picture a row
+    // still names keeps its small copy, however old.
+    await store.sweep(t.db, later(DAY - 60_000));
+    expect([goneName, smallNameOf(goneName)].map((n) => existsSync(join(dir, n)))).toEqual([
+      true,
+      true,
+    ]);
+    await store.sweep(t.db, later(DAY + 60_000));
+    expect([goneName, smallNameOf(goneName)].map((n) => existsSync(join(dir, n)))).toEqual([
+      false,
+      false,
+    ]);
+    await store.sweep(t.db, later(365 * DAY));
+    expect([keptName, smallNameOf(keptName)].map((n) => existsSync(join(dir, n)))).toEqual([
+      true,
+      true,
+    ]);
+    // A small copy that no picture's row accounts for is cleared away like any other file of
+    // the app's that no row names; one left by an upload a moment ago stays.
+    const stray = "0123456789abcdef0123456789abcdef-small.webp";
+    writeFileSync(join(dir, stray), "a small copy with no picture");
+    utimesSync(join(dir, stray), NOW, NOW);
+    await store.sweep(t.db, NOW);
+    expect(existsSync(join(dir, stray))).toBe(true);
+    await store.sweep(t.db, later(DAY + 60_000));
+    expect(existsSync(join(dir, stray))).toBe(false);
+    // Without its small copy a picture is given whole, as what it is, to the same question.
+    const { rmSync } = await import("node:fs");
+    rmSync(join(dir, smallNameOf(keptName)));
+    const whole = await fetchFile({ cookie: cookies.owner }, s.id, kept.id, { size: "small" });
+    expect([whole.status, whole.headers.get("content-type")]).toEqual([200, "image/jpeg"]);
+    expect(whole.bytes.equals(readFileSync(join(dir, keptName)))).toBe(true);
+    expect(
+      (await fetchFile({ cookie: cookies.stranger }, s.id, kept.id, { size: "small" })).status,
+    ).toBe(404);
+  });
+});
+
 describe("taking a picture away", () => {
   const nameOf = async (fileId: string) =>
     (await t.db.select().from(submissionFiles).where(eq(submissionFiles.id, fileId)))[0]
@@ -1531,7 +1651,7 @@ describe("taking a picture away", () => {
     const old = later(-30 * DAY);
     const touch = (path: string) => utimesSync(path, old, old);
     // An upload that never got its row, and one that never finished: ours, and stale.
-    const orphan = await store.put("png", await png(), old);
+    const orphan = await store.put("png", await png(), await webp(), old);
     const unfinished = "tmp-00112233445566778899aabbccddeeff";
     writeFileSync(join(dir, unfinished), "half a file");
     touch(join(dir, unfinished));
@@ -1548,13 +1668,16 @@ describe("taking a picture away", () => {
     const linked = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.png";
     symlinkSync(secret, join(dir, linked));
     try {
-      const fresh = await store.put("png", await png(), NOW);
+      const fresh = await store.put("png", await png(), await webp(), NOW);
       const swept = await store.sweep(t.db, NOW);
-      expect(swept.removed).toBe(2);
+      // The picture, its small copy, and the file that was never finished.
+      expect(swept.removed).toBe(3);
       expect(existsSync(join(dir, orphan))).toBe(false);
+      expect(existsSync(join(dir, smallNameOf(orphan)))).toBe(false);
       expect(existsSync(join(dir, unfinished))).toBe(false);
       // A file written a moment ago has no row yet, and stays: its upload is on its way.
       expect(existsSync(join(dir, fresh))).toBe(true);
+      expect(existsSync(join(dir, smallNameOf(fresh)))).toBe(true);
       for (const name of [...others, folder, linked]) {
         expect([name, existsSync(join(dir, name))]).toEqual([name, true]);
       }
@@ -1571,7 +1694,9 @@ describe("taking a picture away", () => {
       await store.discard("../../etc/passwd");
       await store.markRemoved(["../../etc/passwd", linked, "notes.txt"], NOW);
       expect(readFileSync(secret, "utf8")).toBe("outside the directory");
+      // Discarding a picture takes its small copy with it.
       await store.discard(fresh);
+      expect(existsSync(join(dir, fresh)) || existsSync(join(dir, smallNameOf(fresh)))).toBe(false);
     } finally {
       const { rmSync } = await import("node:fs");
       for (const name of [...others, folder, linked]) rmSync(join(dir, name), { recursive: true });
@@ -1751,6 +1876,35 @@ describe("the conference's settings and submitted pictures", () => {
     expect(res.status, JSON.stringify(res.json)).toBe(200);
     return { review: res.json, config };
   }
+  const save = (config: unknown, token: string) =>
+    call(t.public, "PUT", `/api/conferences/${slug}/config`, {
+      cookie: cookies.chair,
+      body: config,
+      ifMatch: token,
+    });
+  /** Import a configuration from a file, as the command does, and say what it printed. */
+  async function imported(config: unknown) {
+    const out: string[] = [];
+    const file = join(mkdtempSync(join(tmpdir(), "elochair-files-config-")), "config.json");
+    writeFileSync(file, JSON.stringify(config));
+    const code = await runCli(["import-config", file], {
+      db: t.db,
+      env: { NODE_ENV: "test", FILES_DIR: dir },
+      migrate: async () => {},
+      out: {
+        log: (x: string) => out.push(x),
+        error: (x: string) => out.push(x),
+        table: () => {},
+      },
+    });
+    return { code, out: out.join("\n") };
+  }
+  type Field = Record<string, unknown> & { key: string };
+  const fieldOf = (fields: unknown[], key: string) => {
+    const found = (fields as Field[]).find((f) => f.key === key);
+    if (!found) throw new Error(`no field ${key}`);
+    return found;
+  };
 
   beforeAll(async () => {
     const k = await saveConference(t.db, theCall(slug), "cfp_open");
@@ -1869,6 +2023,158 @@ describe("the conference's settings and submitted pictures", () => {
     out.length = 0;
     expect(await run({})).toBe(0);
   });
+
+  it("a change that would leave submitted work holding a picture its field no longer takes, by its kind or by its size, is refused with how many proposals: by a save and by an import", async () => {
+    // The owner's proposal holds two PNG pictures and a PNG diagram; the other's, a PNG diagram.
+    const kind = await review((field) => {
+      field.accept = ["jpeg", "webp"];
+    });
+    expect(kind.review.blocked).toMatchObject({ count: 1, byCode: { file_kind_not_taken: 1 } });
+    expect(kind.review.canSave).toBe(false);
+    const refused = await save(kind.config, kind.review.token);
+    expect([refused.status, refused.json.error]).toEqual([409, "submitted_work_invalid"]);
+    expect(refused.json.blocked).toMatchObject({ count: 1, byCode: { file_kind_not_taken: 1 } });
+    const both = await review((_field, fields) => {
+      fieldOf(fields, "diagram").accept = ["jpeg"];
+    });
+    expect(both.review.blocked).toMatchObject({ count: 2, byCode: { file_kind_not_taken: 2 } });
+    // Naming the kinds the pictures are of takes nothing from anyone.
+    const same = await review((field) => {
+      field.accept = ["png"];
+    });
+    expect([same.review.blocked, same.review.canSave]).toEqual([null, true]);
+
+    // A picture of more than a megabyte, as it is stored: the field cannot be told to take
+    // one megabyte at most. Noise, made here, so that it does not shrink when written again.
+    const noise = await sharp({
+      create: {
+        width: 800,
+        height: 800,
+        channels: 3,
+        background: "#808080",
+        noise: { type: "gaussian", mean: 128, sigma: 50 },
+      },
+    })
+      .png()
+      .toBuffer();
+    s = await add(await read(cookies.owner, s.id), "images", noise, "A large picture");
+    expect(s.files?.at(-1)?.bytes).toBeGreaterThan(MEGABYTE);
+    const size = await review((field) => {
+      field.maxMegabytes = 1;
+    });
+    expect(size.review.blocked).toMatchObject({ count: 1, byCode: { file_too_large: 1 } });
+    const refusedSize = await save(size.config, size.review.token);
+    expect([refusedSize.status, refusedSize.json.error]).toEqual([409, "submitted_work_invalid"]);
+    expect(refusedSize.json.blocked.byCode).toEqual({ file_too_large: 1 });
+    // A limit the picture is within is no problem.
+    const roomy = await review((field) => {
+      field.maxMegabytes = 3;
+    });
+    expect(roomy.review.blocked).toBeNull();
+
+    // The command that imports a configuration is held to the same two rules.
+    const stored = JSON.stringify((await current()).config);
+    for (const [config, code] of [
+      [kind.config, "file_kind_not_taken"],
+      [size.config, "file_too_large"],
+    ] as const) {
+      const run = await imported(config);
+      expect(run.code).toBe(1);
+      expect(run.out).toMatch(
+        new RegExp(`was not imported.*blind_work.*1 submitted proposal \\(${code}: 1\\)`, "s"),
+      );
+    }
+    // Nothing was changed by any of it.
+    expect(JSON.stringify((await current()).config)).toBe(stored);
+  });
+
+  it("what was kept from anonymized reviewers stays kept once a proposal has a reviewer: a field is not marked as no longer identifying, by a save or by an import, pictures and text alike; a new field can still be added", async () => {
+    const [k] = await t.db.select().from(conferences).where(eq(conferences.slug, slug));
+    if (!k) throw new Error("no conference");
+    const mark = (key: string, identifying: boolean) =>
+      review((_field, fields) => {
+        fieldOf(fields, key).identifying = identifying;
+      });
+    const refusal = (key: string) => ({
+      path: `submissionTypes.blind_work.fields.${key}.identifying`,
+      code: "reviewers_assigned_field",
+    });
+    // While no proposal has had a reviewer, the chairs decide: nothing was promised yet.
+    expect((await mark("images", false)).review.issues).toEqual([]);
+    // Hiding more is always allowed: the notes are kept from reviewers from now on.
+    const hide = await mark("notes", true);
+    expect(hide.review.issues).toEqual([]);
+    expect((await save(hide.config, hide.review.token)).status).toBe(200);
+
+    await grantRole(t.db, {
+      conferenceId: k.id,
+      personId: ids.reviewer,
+      role: "reviewer",
+      scope: ["scientific", "artistic"],
+    });
+    await t.db
+      .insert(assignments)
+      .values({ conferenceId: k.id, reviewerId: ids.reviewer, submissionId: s.id });
+    await t.db.update(conferences).set({ phase: "reviewing" }).where(eq(conferences.id, k.id));
+    const hidden = (s.files ?? []).filter((f) => f.fieldKey === "images");
+    const asReviewer = async () => {
+      const page = (await get({ cookie: cookies.reviewer }, s.id)).json;
+      return {
+        pictures: (page.files ?? []).map((f: FileView) => f.fieldKey),
+        notes: Object.keys(page.fields ?? {}),
+        sent: await Promise.all(
+          hidden.map(
+            async (f) => (await fetchFile({ cookie: cookies.reviewer }, s.id, f.id)).status,
+          ),
+        ),
+      };
+    };
+    const kept = { pictures: ["diagram"], notes: [], sent: hidden.map(() => 404) };
+    expect(hidden.length).toBeGreaterThan(0);
+    expect(await asReviewer()).toEqual(kept);
+
+    // Now each of the two is refused at the value that would show it, and nothing is saved.
+    for (const key of ["images", "notes"]) {
+      const shown = await mark(key, false);
+      expect(shown.review.issues).toMatchObject([refusal(key)]);
+      expect(shown.review.canSave).toBe(false);
+      const refused = await save(shown.config, shown.review.token);
+      expect([refused.status, refused.json.error]).toEqual([409, "reviewers_assigned_field"]);
+      expect(refused.json.issues).toMatchObject([refusal(key)]);
+      // By the command that imports a configuration too, with the field and the way that is open.
+      const run = await imported(shown.config);
+      expect(run.code).toBe(1);
+      expect(run.out).toMatch(
+        new RegExp(
+          `was not imported: it marks a field as no longer identifying.*submissionTypes\\.blind_work\\.fields\\.${key}\\.identifying.*add a new field that is not identifying`,
+          "s",
+        ),
+      );
+    }
+    expect(await asReviewer()).toEqual(kept);
+    // Keeping more from reviewers is still allowed, and so is a new field they are shown: it
+    // holds nothing yet, and whoever answers it is told that reviewers will see it.
+    expect((await mark("diagram", true)).review.issues).toEqual([]);
+    const added = await review((field, fields) => {
+      fields.push(
+        { key: "floor_plan", label: field.label, kind: "files", identifying: false },
+        { key: "set_up", label: field.label, kind: "longtext" },
+      );
+    });
+    expect(added.review.issues).toEqual([]);
+    expect([added.review.blocked, added.review.canSave]).toEqual([null, true]);
+    expect((await imported(added.config)).code).toBe(0);
+    expect(await asReviewer()).toEqual(kept);
+    // A field cannot be taken away and put back to carry its pictures across: taking it away
+    // while submitted work has pictures under it is refused as work that would stop being valid.
+    const gone = await review((_field, fields) => {
+      fields.splice(
+        (fields as Field[]).findIndex((f) => f.key === "images"),
+        1,
+      );
+    });
+    expect(gone.review.blocked).toMatchObject({ byCode: { unknown_field: 1 } });
+  });
 });
 
 /*
@@ -1936,9 +2242,17 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
       expect(added.status, JSON.stringify(added.json)).toBe(201);
       return added.json;
     }
-    /** Every file in the directory is one a row names: no upload left one behind. */
+    /**
+     * Every file in the directory is a picture a row names, or that picture's small copy: no
+     * upload left one behind, and none left a small copy without its picture.
+     */
     async function nothingLeftOver() {
-      const names = new Set((await pg.db.select().from(submissionFiles)).map((r) => r.storageName));
+      const names = new Set(
+        (await pg.db.select().from(submissionFiles)).flatMap((r) => [
+          r.storageName,
+          smallNameOf(r.storageName),
+        ]),
+      );
       const onDisk = readdirSync(pgDir);
       expect(onDisk.filter((name) => !names.has(name))).toEqual([]);
     }

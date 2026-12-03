@@ -157,9 +157,12 @@ export type FileView = {
   description: string;
 };
 
-/** Where a picture is read from: the one route that asks who may see it. */
-export const fileAddress = (submissionId: string, fileId: string) =>
-  `/api/submissions/${submissionId}/files/${fileId}`;
+/**
+ * Where a picture is read from: the one route that asks who may see it. "small" is its small
+ * copy, for wherever a picture is shown small: the same route, asked the same question.
+ */
+export const fileAddress = (submissionId: string, fileId: string, size?: "small") =>
+  `/api/submissions/${submissionId}/files/${fileId}${size ? "?size=small" : ""}`;
 
 /**
  * Send a picture for one files field of a proposal: the file as the body, the version in the
