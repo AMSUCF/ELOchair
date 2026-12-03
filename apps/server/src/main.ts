@@ -28,7 +28,12 @@ const env = loadEnv();
 const filesDir =
   env.FILES_DIR ??
   (env.NODE_ENV === "development" && !env.DATABASE_URL ? ".data/files" : undefined);
-const opened = filesDir ? openFileStore(filesDir) : null;
+const opened = filesDir
+  ? openFileStore(filesDir, {
+      maxTotalMegabytes: env.FILES_MAX_TOTAL_MB,
+      minFreeMegabytes: env.FILES_MIN_FREE_MB,
+    })
+  : null;
 await opened?.check();
 const files = opened?.store ?? null;
 if (!files) {

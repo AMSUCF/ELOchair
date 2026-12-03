@@ -36,6 +36,12 @@ export type Deps = {
     uploadsPerProposal: RateLimiter;
     uploadBytesPerPerson: Budget;
     uploadBytesPerProposal: Budget;
+    /**
+     * What one person has put on the disk in a day, as stored, whether or not they removed
+     * it since (FILES.megabytesStoredPerDay). Kept in memory like the others: a restart
+     * forgets it, and what the directory holds in all, which is measured, does not.
+     */
+    storedBytesPerPerson: Budget;
   };
 };
 

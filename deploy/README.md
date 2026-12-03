@@ -74,8 +74,11 @@ A conference's form can ask for pictures (a field of kind `files` in its configu
 | One picture | 40 million pixels at most; stored no larger than 2560 pixels on a side |
 | Its small copy | a WebP no larger than 480 pixels on a side, made with it, for lists; a few tens of kilobytes, counted toward none of the limits above |
 | One person, and one proposal | 40 uploads and 200 MB read in 15 minutes |
+| One person, in a day | 250 MB added to the disk as stored, counting what they removed since |
 | The whole server | 10 uploads held at once, one of each person's; 2 pictures worked on at once |
-| The disk | no file is taken while fewer than 500 MB are free |
+| One upload | has to keep arriving (128 KB at least in every 5 seconds); 120 seconds at most in all |
+| The whole directory | **`FILES_MAX_TOTAL_MB`, 5120 (5 GB) unless `deploy/.env` says otherwise**: everything in the volume counts, removed files that wait a day for the sweep among them |
+| The disk | **`FILES_MIN_FREE_MB`, 5120 (5 GB) unless `deploy/.env` says otherwise**: no file is taken while fewer megabytes are free, or where the free space cannot be read |
 
 **The proxy in front has to let a file through.** A request's body may be 10 MB for the one address that takes a file, `POST /api/submissions/<id>/fields/<field>/files`. The Caddy of this stack is set so (`deploy/Caddyfile`). Where nginx sits in front instead, its own limit is 1 MB unless it says otherwise, and a picture over that is refused by nginx before the app sees it. In the `server` block that proxies to ELOchair:
 
@@ -85,7 +88,14 @@ client_max_body_size 10m;
 
 That is the app's ceiling and no more. A larger number there (a site that already says `client_max_body_size 50m`, say) lets a picture through as well and changes nothing else: the app reads an upload up to its field's own limit and no further, and still takes 64 KB at every other address, whatever nginx lets through.
 
-**Watch the disk.** Pictures are the one thing here that grows with use. A full disk stops the database too, so the app stops taking files 500 MB before that, and its log says so (`files: fewer than 500 MB are free`). Look now and then, and before a deadline:
+**The two numbers in `deploy/.env`.** Both have defaults, and a server need set neither.
+
+- `FILES_MAX_TOTAL_MB` (default `5120`): the most the volume of files may hold in all. At it no file is taken until files have left (a removed file leaves a day after it was removed) or the number is raised. Raise it where the conference needs more and the disk has it: allow the same again for the copies in `deploy/backups/files/`. Set it in `deploy/.env` and start the app again (`up -d app`, or `up -d app backup` where services are named).
+- `FILES_MIN_FREE_MB` (default `5120`): what must stay free on the disk that holds the volume. The disk is shared with the database, the backups and whatever else the machine runs; lower it only on a disk that is the files' own.
+- **When either is reached**: whoever adds a picture is told "This site cannot take pictures at the moment. Please write to …" (the conference's contact address); the app's log says why, once a minute at most (`files: no file is being taken: …`, with the number that was reached and the setting's name); and `GET /healthz` answers `"files": "store_full"`, `"disk_low"` or `"disk_unknown"` in place of `"ok"` (the app itself stays healthy: only uploads are refused).
+- One person can add 250 MB a day at most, as stored, whether or not they remove it again; so no single account can fill the volume, and twenty of them need a day to reach the default ceiling. That count is kept in memory: a restart of the app forgets it, and the ceiling, which is measured from the volume, is not forgotten.
+
+**Watch the disk.** Pictures are the one thing here that grows with use. A full disk stops the database too, so the app stops taking files while 5 GB are still free (or what `FILES_MIN_FREE_MB` says), and its log says so (`files: no file is being taken: fewer than 5120 MB are free …`). Look now and then, and before a deadline:
 
 ```bash
 docker compose -f deploy/docker-compose.yml exec app df -h /data/files     # room left where the files are
@@ -316,7 +326,7 @@ One upgrade adds the volume for the files people add to proposals (spec 05, §1.
 6. **Backups that were set aside before** (a dump copied to a name of your own) are database-only too, which is all they can be: there were no files then. From now on set a backup aside with `backup set-aside`, never with `cp` of the dump alone.
 7. **The proxy**: where nginx is in front, the `server` block that proxies to ELOchair has to allow a body of 10 MB (`client_max_body_size 10m;` or more). A site that already allows more needs no change. Where it has to be added, test the configuration (`nginx -t`) and reload; this needs an account that may edit nginx, which the one that deploys the app may not be. Until then a picture over 1 MB is refused by nginx, and the page says that the file is too large.
 8. **Off the server**: where another machine pulls the dumps, give it the new `backup-files.sh` beside `backup-retention.sh`, and the three lines of "Off the server" in place of its own. Its first run brings the lists and the files over.
-9. **Room**: pictures take disk in the volume and once more in `deploy/backups/files/`; decoding one takes memory for a moment (two at once at most, a few hundred megabytes each in the worst case). On a server shared with other services, look at both before the first conference asks for files ("Watch the disk").
+9. **Room, and the two numbers**: pictures take disk in the volume and once more in `deploy/backups/files/`; decoding one takes memory for a moment (two at once at most, a few hundred megabytes each in the worst case). The app keeps the volume to `FILES_MAX_TOTAL_MB` (5 GB by default) and takes no file while fewer than `FILES_MIN_FREE_MB` are free on its disk (5 GB by default): decide before the first conference asks for files whether those defaults suit the server, and set them in `deploy/.env` if not ("The two numbers in `deploy/.env`"). After the app has started, `curl -s localhost:8080/healthz` (or the address the app listens on) shows `"files": "ok"`.
 
 Only then is a conference given a form that asks for files (`import-config`), and from then on there is no way back past this version for that server: see the next section.
 

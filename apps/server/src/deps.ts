@@ -39,6 +39,7 @@ export function makeDeps(db: Db, env: Env, overrides: Partial<Deps> = {}): Deps 
         FILES.megabytesPerWindow * MEGABYTE,
         FILES.windowMinutes * 60 * 1000,
       ),
+      storedBytesPerPerson: new Budget(FILES.megabytesStoredPerDay * MEGABYTE, 24 * 60 * 60 * 1000),
     },
     ...overrides,
   };

@@ -12,7 +12,7 @@ import { eq, inArray } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { submissionFiles } from "../db/schema";
 import { Refusal } from "../routes/common";
-import type { FileStore } from "./fileStore";
+import type { FileStore, Room } from "./fileStore";
 
 /*
  * A proposal's files (spec 05, §1.5): the rows, and what an upload is held to before and
@@ -208,21 +208,42 @@ export class UploadDesk {
   }
 }
 
-/** Seconds a whole upload may take to arrive before the server stops waiting for it. */
+/** Seconds a whole upload may take to arrive, at the very most, whatever its field takes. */
 export const UPLOAD_SECONDS = 120;
+
+/** How fast a body has to keep arriving: `bytes` at least in every `everyMs`. */
+export type Pace = { everyMs: number; bytes: number };
+export const UPLOAD_PACE: Pace = {
+  everyMs: FILES.stallSeconds * 1000,
+  bytes: FILES.minKilobytesPerStall * 1024,
+};
+
+/**
+ * How long an upload of up to `maxBytes` may take in all: what the slowest pace that is let
+ * through needs for a body of that size, and one stretch more; never over UPLOAD_SECONDS. A
+ * field that takes one megabyte gives a body 46 seconds, one that takes ten the 120.
+ */
+export function uploadMs(maxBytes: number, pace: Pace = UPLOAD_PACE): number {
+  const atTheFloor = Math.ceil(maxBytes / pace.bytes) * pace.everyMs + pace.everyMs;
+  return Math.min(UPLOAD_SECONDS * 1000, atTheFloor);
+}
 
 /**
  * Read an upload's body into memory, never more than `maxBytes` of it: the bytes are counted
  * as they arrive, and the reading stops at the first one over. Nothing else reads an upload
- * (app.ts puts no other limit on this route, since that would read the body first). What the request says its
- * length is decides nothing in its favour: a length over the limit is refused before anything
- * is read, and a length under it is not believed. A body that does not arrive within
- * `withinMs` is given up on.
+ * (app.ts puts no other limit on this route, since that would read the body first). What the
+ * request says its length is decides nothing in its favour: a length over the limit is
+ * refused before anything is read, and a length under it is not believed.
+ *
+ * A body has to keep arriving. One that delivers fewer than `pace.bytes` in a stretch of
+ * `pace.everyMs` before it is complete is given up on, and so is one that has not arrived
+ * within `withinMs`: a place among the uploads is not held by a body that trickles.
  */
 export async function readUpload(
   request: Request,
   maxBytes: number,
-  withinMs: number = UPLOAD_SECONDS * 1000,
+  withinMs: number = uploadMs(maxBytes),
+  pace: Pace = UPLOAD_PACE,
 ): Promise<Buffer> {
   const tooLarge = () =>
     new Refusal(413, "too_large", { maxMegabytes: Math.floor(maxBytes / MEGABYTE) });
@@ -232,21 +253,40 @@ export async function readUpload(
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
-  const deadline = Date.now() + withinMs;
+  const started = Date.now();
+  const deadline = started + withinMs;
+  /** When the stretch that is being counted ends, and what has arrived in it. */
+  let stretchEnds = started + pace.everyMs;
+  let inStretch = 0;
+  // One read is asked for at a time, and waited for across the ends of stretches.
+  let pending: ReturnType<typeof reader.read> | null = null;
   try {
     for (;;) {
-      const left = deadline - Date.now();
+      pending ??= reader.read();
+      const until = Math.min(deadline, stretchEnds) - Date.now();
       let timer: ReturnType<typeof setTimeout> | undefined;
       const late = new Promise<"late">((resolve) => {
-        timer = setTimeout(() => resolve("late"), Math.max(left, 0));
+        timer = setTimeout(() => resolve("late"), Math.max(until, 0));
       });
-      const next = await Promise.race([reader.read(), late]);
+      const next = await Promise.race([pending, late]);
       clearTimeout(timer);
-      if (next === "late") throw new Refusal(408, "upload_timeout");
-      if (next.done) break;
-      total += next.value.byteLength;
-      if (total > maxBytes) throw tooLarge();
-      chunks.push(next.value);
+      if (next !== "late") {
+        pending = null;
+        if (next.done) break;
+        total += next.value.byteLength;
+        inStretch += next.value.byteLength;
+        if (total > maxBytes) throw tooLarge();
+        chunks.push(next.value);
+      }
+      const now = Date.now();
+      if (now >= deadline) throw new Refusal(408, "upload_timeout");
+      // Every stretch that has ended is held to the pace: the one the bytes fell in, and
+      // any that went by with nothing at all.
+      while (now >= stretchEnds) {
+        if (inStretch < pace.bytes) throw new Refusal(408, "upload_timeout");
+        inStretch = 0;
+        stretchEnds += pace.everyMs;
+      }
     }
   } catch (err) {
     await reader.cancel().catch(() => {});
@@ -255,4 +295,24 @@ export async function readUpload(
   }
   if (total === 0) throw new Refusal(400, "empty_file");
   return Buffer.concat(chunks, total);
+}
+
+/** When each reason for taking no file was last written to the log. */
+const saidNoRoom = new Map<Room, number>();
+
+/**
+ * Say in the log why no file is being taken, where an operator will see it: once a minute at
+ * most for each reason, however many uploads are refused.
+ */
+export function logNoRoom(store: FileStore, room: Exclude<Room, "ok">, now = Date.now()): void {
+  if (now - (saidNoRoom.get(room) ?? Number.NEGATIVE_INFINITY) < 60_000) return;
+  saidNoRoom.set(room, now);
+  const { maxTotalMegabytes, minFreeMegabytes } = store.limits;
+  const why =
+    room === "store_full"
+      ? `the directory of files (${store.dir}) holds ${Math.round(store.usedBytes() / MEGABYTE)} MB, which is all it may (FILES_MAX_TOTAL_MB=${maxTotalMegabytes}). Removed files leave it a day after they were removed; raise the number in deploy/.env if the disk has the room`
+      : room === "disk_low"
+        ? `fewer than ${minFreeMegabytes} MB are free on the disk that holds ${store.dir} (FILES_MIN_FREE_MB)`
+        : `the free space on the disk that holds ${store.dir} cannot be read`;
+  console.error(`files: no file is being taken: ${why}`);
 }

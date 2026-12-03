@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { relative, resolve } from "node:path";
+import { FILES } from "@elochair/schema";
 import { z } from "zod";
 
 const bool = z
@@ -33,6 +34,17 @@ export const Env = z.object({
    * without files, and an upload is refused in plain words (503 `files_unavailable`).
    */
   FILES_DIR: z.string().min(1).optional(),
+  /**
+   * The most megabytes FILES_DIR may hold in all, everything in it counted (pictures, small
+   * copies, removed files that wait a day for the sweep). At it, no file is taken, and the
+   * log and /healthz say so. Raise it where the disk has the room.
+   */
+  FILES_MAX_TOTAL_MB: z.coerce.number().int().min(1).default(FILES.maxTotalMegabytes),
+  /**
+   * Megabytes that must stay free on the disk that holds FILES_DIR: below it, no file is
+   * taken. The disk is shared with the database and the backups.
+   */
+  FILES_MIN_FREE_MB: z.coerce.number().int().min(0).default(FILES.minFreeMegabytes),
   /** Directory of the built web app to serve; unset in development (Vite serves it). */
   WEB_DIST: z.string().optional(),
   /** Where the SQL migrations live; defaults to apps/server/drizzle next to the source. */

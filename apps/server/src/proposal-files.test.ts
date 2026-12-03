@@ -32,8 +32,15 @@ import {
   openFileStore,
   smallNameOf,
 } from "./services/fileStore";
-import { readUpload, UploadDesk } from "./services/files";
-import { cleanImage, ImageRefused, isAnimatedPng, sniffKind } from "./services/images";
+import { readUpload, UploadDesk, uploadMs } from "./services/files";
+import {
+  cleanImage,
+  ImageFailed,
+  ImageRefused,
+  isAnimatedPng,
+  sniffKind,
+  whyNotWritten,
+} from "./services/images";
 import { resetTestData } from "./services/testPeople";
 import {
   animatedPng,
@@ -157,13 +164,13 @@ async function fetchFile(
   who: Asker,
   submissionId: string,
   fileId: string,
-  opts: { headers?: Record<string, string>; method?: string; size?: string } = {},
+  opts: { headers?: Record<string, string>; method?: string; size?: string; query?: string } = {},
 ) {
   const headers: Record<string, string> = { ...opts.headers };
   if (who.cookie) headers.cookie = who.cookie;
   if (who.token) headers.authorization = `Bearer ${who.token}`;
   const res = await (who.internal ? t.internal : t.public).request(
-    `/api/submissions/${submissionId}/files/${fileId}${opts.size === undefined ? "" : `?size=${opts.size}`}`,
+    `/api/submissions/${submissionId}/files/${fileId}${opts.query ?? (opts.size === undefined ? "" : `?size=${opts.size}`)}`,
     { method: opts.method ?? "GET", headers },
   );
   return {
@@ -244,6 +251,7 @@ function openLimits() {
   t.deps.limits.uploadsPerProposal = new RateLimiter(100_000, 60_000);
   t.deps.limits.uploadBytesPerPerson = new Budget(1e12, 60_000);
   t.deps.limits.uploadBytesPerProposal = new Budget(1e12, 60_000);
+  t.deps.limits.storedBytesPerPerson = new Budget(1e12, 60_000);
   t.deps.uploads = new UploadDesk(2, 100, 100);
 }
 
@@ -653,6 +661,170 @@ describe("a picture on arrival", () => {
     const mixed = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), await png()]);
     await expect(cleanImage(mixed, ["jpeg", "png", "webp"])).rejects.toBeInstanceOf(ImageRefused);
   });
+
+  it("which loaders are open is found by trying them, in this very process: a GIF, a TIFF, an SVG, an AVIF, an HEIC and a PDF are read by none, with or without the first bytes of a JPEG, a PNG or a WebP in front", async () => {
+    const heic = Buffer.concat([
+      Buffer.from([0, 0, 0, 0x18]),
+      Buffer.from("ftypheic\0\0\0\0mif1heic", "latin1"),
+      Buffer.alloc(64),
+    ]);
+    const foreign: [string, Buffer][] = [
+      ["a GIF", await otherKind("gif")],
+      ["a TIFF", await otherKind("tiff")],
+      ["an SVG", Buffer.from(scriptedSvg("LOADED"))],
+      ["an AVIF", await otherKind("avif")],
+      ["an HEIC", heic],
+      ["a PDF", Buffer.from("%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n")],
+    ];
+    const riff = (rest: Buffer) => {
+      const size = Buffer.alloc(4);
+      size.writeUInt32LE(rest.length + 4);
+      return Buffer.concat([Buffer.from("RIFF"), size, Buffer.from("WEBP"), rest]);
+    };
+    const fronts: [string, (rest: Buffer) => Buffer][] = [
+      ["as it is", (rest) => rest],
+      ["a JPEG's", (rest) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), rest])],
+      [
+        "a PNG's",
+        (rest) =>
+          Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), rest]),
+      ],
+      ["a WebP's", riff],
+    ];
+    for (const [what, bytes] of foreign) {
+      for (const [front, glue] of fronts) {
+        const file = glue(bytes);
+        // The library itself, asked directly, with every safeguard of the app's left out.
+        await expect(sharp(file).toBuffer(), `${what}, ${front}`).rejects.toThrow();
+        await expect(sharp(file).metadata(), `${what}, ${front}`).rejects.toThrow();
+        // And the app, which never keeps any of it.
+        await expect(
+          cleanImage(file, ["jpeg", "png", "webp"]),
+          `${what}, ${front}`,
+        ).rejects.toEqual(new ImageRefused("not_an_image"));
+      }
+    }
+    // The three it does read, it reads: the check above is no check of a library that reads nothing.
+    for (const picture of [await jpeg(), await png(), await webp()]) {
+      expect((await sharp(picture).metadata()).width).toBe(12);
+    }
+  });
+
+  it("neither the stored picture nor its small copy holds EXIF, XMP, IPTC, a colour profile, a comment or a text chunk, whichever of the three kinds it is", async () => {
+    const MARK = "HIDDEN-COPYRIGHT-MARK";
+    const base = sharp({ create: { width: 900, height: 600, channels: 3, background: "#336699" } })
+      .withMetadata({ exif: { IFD0: { Copyright: MARK, Artist: MARK } }, icc: "p3" })
+      .withXmp(
+        `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:rights>${MARK}</dc:rights></rdf:Description></rdf:RDF></x:xmpmeta>`,
+      );
+    const inputs: [string, Buffer][] = [
+      ["jpeg", await jpegWithHiddenDetails({ width: 900, height: 600 }, 1)],
+      ["jpeg", await base.clone().jpeg().toBuffer()],
+      ["png", await base.clone().png().toBuffer()],
+      ["png", await pngWithText(MARK)],
+      ["webp", await base.clone().webp().toBuffer()],
+    ];
+    // Names of the blocks and chunks that carry such things, in each kind of file.
+    const blocks = [
+      "Exif\0\0",
+      "http://ns.adobe.com/xap",
+      "Photoshop 3.0",
+      "ICC_PROFILE",
+      "eXIf",
+      "iCCP",
+      "tEXt",
+      "iTXt",
+      "zTXt",
+      "sRGB",
+      "gAMA",
+      "cHRM",
+      "tIME",
+      "EXIF",
+      "ICCP",
+      "XMP ",
+    ];
+    const marks = [MARK, HIDDEN.maker, HIDDEN.xmp, HIDDEN.iptc, HIDDEN.comment];
+    let s = await draft(cookies.owner);
+    const hadSomething: string[] = [];
+    for (const [kind, input] of inputs) {
+      const before = await sharp(input).metadata();
+      if (before.exif || before.icc || before.xmp || before.iptc) hadSomething.push(kind);
+      expect(
+        marks.some((mark) => input.includes(mark)),
+        kind,
+      ).toBe(true);
+      s = await add(
+        await read(cookies.owner, s.id),
+        "images",
+        input,
+        `A ${kind} with things in it`,
+      );
+      const file = s.files?.at(-1) as FileView;
+      const [row] = (await rowsOf(s.id)).filter((r) => r.id === file.id);
+      const stored = readFileSync(join(dir, row?.storageName ?? ""));
+      const small = readFileSync(join(dir, smallNameOf(row?.storageName ?? "")));
+      expect([sniffKind(stored), sniffKind(small)]).toEqual([kind, "webp"]);
+      for (const [which, bytes] of [
+        ["stored", stored],
+        ["small", small],
+      ] as const) {
+        const meta = await sharp(bytes).metadata();
+        expect(
+          [meta.exif, meta.xmp, meta.iptc, meta.icc, meta.comments],
+          `${kind}, ${which}`,
+        ).toEqual([undefined, undefined, undefined, undefined, undefined]);
+        for (const trace of [...marks, ...blocks]) {
+          expect([kind, which, trace, bytes.includes(trace)]).toEqual([kind, which, trace, false]);
+        }
+      }
+      s = (await remove({ cookie: cookies.owner }, s, file.id)).json;
+    }
+    // The inputs really carried what is looked for: each kind had metadata the library reads.
+    expect(new Set(hadSomething)).toEqual(new Set(["jpeg", "png", "webp"]));
+  });
+
+  it('a picture that reads and is not written again in time is told so, and is not called "no picture"; a failure of the machine is the site\'s own, and both are on record without a word of the picture', async () => {
+    // What the library says in each case. The first is what it said when the time was made
+    // to run out by hand (a forty-million-pixel PNG, one second, a busy processor).
+    const timeout = new Error(
+      'timeout: 6% complete\nVipsImage: killed for image "temp-38"\nvips2png: unable to write to target target',
+    );
+    expect(whyNotWritten(timeout)).toBe("too_slow");
+    expect(whyNotWritten(new Error("Input image exceeds pixel limit"))).toBe("too_many_pixels");
+    expect(whyNotWritten(new Error("vips_tracked: out of memory -- size == 480MB"))).toBe("failed");
+    expect(whyNotWritten(new Error("VipsJpeg: premature end of JPEG image"))).toBe("not_an_image");
+    // And what a file that is cut short really makes it say is still the file's own fault.
+    const cut = (await png("#123456", { width: 300, height: 200 })).subarray(0, 200);
+    await expect(cleanImage(cut, ["png"])).rejects.toEqual(new ImageRefused("not_an_image"));
+
+    // Through the route: its own refusal for the one, the site's fault for the other.
+    const s = await draft(cookies.owner);
+    const work = t.deps.uploads.work.bind(t.deps.uploads);
+    const lines: string[] = [];
+    const error = console.error;
+    console.error = (...said: unknown[]) => void lines.push(said.map(String).join(" "));
+    try {
+      t.deps.uploads.work = async () => {
+        throw new ImageRefused("too_slow");
+      };
+      const slow = await upload({ cookie: cookies.owner }, s, "images", await png());
+      expect([slow.status, slow.json.error]).toEqual([422, "too_slow"]);
+      t.deps.uploads.work = async () => {
+        throw new ImageFailed(
+          "files: no memory to write a PNG of 12 × 8 pixels again: out of memory",
+        );
+      };
+      const failed = await upload({ cookie: cookies.owner }, s, "images", await png());
+      expect([failed.status, failed.json]).toEqual([500, { error: "internal" }]);
+    } finally {
+      t.deps.uploads.work = work;
+      console.error = error;
+    }
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("files: no memory to write a PNG of 12 × 8 pixels again");
+    expect(await rowsOf(s.id)).toEqual([]);
+    expect(t.deps.uploads.busy).toBe(0);
+  });
 });
 
 describe("how much of an upload is read", () => {
@@ -750,6 +922,65 @@ describe("how much of an upload is read", () => {
       code: "upload_timeout",
     });
   });
+
+  /** A body that sends `bytes` every `everyMs`, `times` times, and then ends or goes quiet. */
+  const paced = (bytes: number, everyMs: number, times: number, then: "ends" | "stalls") => {
+    let sent = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const more = () => {
+          if (sent >= times) {
+            if (then === "ends") controller.close();
+            return;
+          }
+          sent += 1;
+          controller.enqueue(new Uint8Array(bytes));
+          timer = setTimeout(more, everyMs);
+        };
+        more();
+      },
+      cancel() {
+        clearTimeout(timer);
+      },
+    });
+    return new Request("http://local/", { method: "POST", body, duplex: "half" } as RequestInit);
+  };
+
+  it("a body has to keep arriving: one that trickles is given up on at the end of the first stretch it does not fill, long before the whole time is up", async () => {
+    // A thousand bytes at least in every 100 milliseconds; the whole may take ten seconds.
+    const pace = { everyMs: 100, bytes: 1000 };
+    // Ten bytes every ten milliseconds, for as long as anyone listens: a hundred in a stretch.
+    const began = Date.now();
+    await expect(
+      readUpload(paced(10, 10, 1e6, "stalls"), MEGABYTE, 10_000, pace),
+    ).rejects.toMatchObject({ status: 408, code: "upload_timeout" });
+    expect(Date.now() - began).toBeLessThan(1000);
+    // A good start does not buy a slow rest: plenty at once, and then a trickle.
+    const front = Date.now();
+    await expect(
+      readUpload(paced(50_000, 10, 1, "stalls"), MEGABYTE, 10_000, pace),
+    ).rejects.toMatchObject({ status: 408, code: "upload_timeout" });
+    expect(Date.now() - front).toBeLessThan(1000);
+    // One that keeps the pace arrives whole, however many stretches it takes; and one that
+    // is complete before its first stretch ends is never held to it.
+    const steady = await readUpload(paced(600, 20, 40, "ends"), MEGABYTE, 10_000, pace);
+    expect(steady.byteLength).toBe(24_000);
+    expect((await readUpload(paced(3, 0, 1, "ends"), MEGABYTE, 10_000, pace)).byteLength).toBe(3);
+    // The whole time still ends an upload that keeps the pace and never finishes.
+    await expect(readUpload(paced(2000, 20, 1e6, "stalls"), 1e9, 300, pace)).rejects.toMatchObject({
+      status: 408,
+      code: "upload_timeout",
+    });
+  });
+
+  it("the time a whole upload may take follows what its field takes, and is never more than two minutes", () => {
+    // At the slowest pace that is let through (128 KB in 5 seconds), and one stretch more.
+    expect(uploadMs(MEGABYTE)).toBe(45_000);
+    expect(uploadMs(3 * MEGABYTE)).toBe(120_000);
+    expect(uploadMs(10 * MEGABYTE)).toBe(120_000);
+    expect((FILES.minKilobytesPerStall * 1024 * 8) / FILES.stallSeconds).toBeCloseTo(209_715.2);
+  });
 });
 
 describe("what an upload says beside the file", () => {
@@ -767,6 +998,25 @@ describe("what an upload says beside the file", () => {
       ["too long", { description: "x".repeat(FILES.descriptionChars + 1) }],
       ["a hidden character", { description: "A plan‮ of a room" }],
       ["a control character", { description: "A plan\u0007 of a room" }],
+      // Sent percent-encoded in the header, as the page sends everything: what would break a
+      // line, hide in it, or turn its direction is refused, never cleaned away in silence.
+      ["a carriage return", { rawDescription: "A%20plan%0Dof%20a%20room" }],
+      ["a carriage return and a line feed", { rawDescription: "A%20plan%0D%0Aof%20a%20room" }],
+      ["a NUL", { rawDescription: "A%20plan%00of%20a%20room" }],
+      ["a tab", { rawDescription: "A%20plan%09of%20a%20room" }],
+      ["an escape", { rawDescription: "A%20plan%1B%5B31m" }],
+      ["a line separator", { description: "A plan\u2028of a room" }],
+      ["a paragraph separator", { description: "A plan\u2029of a room" }],
+      ["a left-to-right override", { description: "A plan\u202d of a room" }],
+      ["an embedding", { description: "A plan\u202b of a room" }],
+      ["an isolate", { description: "A plan\u2066 of a room\u2069" }],
+      ["a right-to-left mark", { description: "A plan\u200f of a room" }],
+      ["a zero-width space", { description: "A plan\u200bof a room" }],
+      ["a zero-width joiner between letters of Latin", { description: "A pl\u200dan of a room" }],
+      ["a byte-order mark", { description: "A plan\ufeff of a room" }],
+      ["a soft hyphen", { description: "A plan of a ro\u00adom" }],
+      ["a word joiner", { description: "A plan\u2060of a room" }],
+      ["half a character", { rawDescription: "A%20plan%ED%A0%80" }],
       ["not percent-encoded", { rawDescription: "%E0%A4%A" }],
       ["bytes that are no text", { rawDescription: "%FF%FE" }],
     ];
@@ -775,6 +1025,16 @@ describe("what an upload says beside the file", () => {
       expect([what, res.status, res.json.error]).toEqual([what, 400, "invalid"]);
     }
     expect((await rowsOf(s.id)).map((r) => r.description)).toEqual([said]);
+    // Spaces at the two ends are taken off, a byte-order mark there among them: nothing
+    // else is ever cleaned away, only refused.
+    s = await add(await read(cookies.owner, s.id), "images", await png(), "\ufeff  A plan \u00a0");
+    expect(s.files?.at(-1)?.description).toBe("A plan");
+    // What is text stays text: right-to-left writing as it is written, and an emoji whose
+    // parts are joined.
+    const written =
+      "\u05ea\u05db\u05e0\u05d9\u05ea \u05d4\u05d7\u05d3\u05e8 \u{1f468}\u200d\u{1f3a8}";
+    s = await add(await read(cookies.owner, s.id), "images", await png(), written);
+    expect(s.files?.at(-1)?.description).toBe(written);
   });
 
   it("names the proposal's version, and nothing but the two", async () => {
@@ -1055,9 +1315,20 @@ describe("limits against abuse", () => {
         "busy",
         "10",
       ]);
+      // Told to try again, however often, costs the person nothing of their own count: with
+      // room for one upload in the window, the one that finds a place is still taken.
+      t.deps.limits.uploadsPerPerson = new RateLimiter(1, 60_000);
+      for (let again = 0; again < 5; again++) {
+        const busy = await upload({ cookie: cookies.owner }, s, "images", await png());
+        expect([again, busy.status, busy.json.error]).toEqual([again, 503, "busy"]);
+      }
       leave?.();
       const next = await upload({ cookie: cookies.owner }, s, "images", await png());
       expect(next.status).toBe(201);
+      // And that one was counted: the next is over the limit, and gives its place back.
+      const over = await upload({ cookie: cookies.owner }, next.json, "images", await png());
+      expect([over.status, over.json.error]).toEqual([429, "rate_limited"]);
+      expect(t.deps.uploads.busy).toBe(0);
       // The place is given back when an upload ends, however it ends.
       expect(t.deps.uploads.busy).toBe(0);
       await upload({ cookie: cookies.owner }, next.json, "images", Buffer.from("no picture"));
@@ -1544,6 +1815,24 @@ describe("a picture's small copy, for lists", () => {
     const row = (await rowsOf(s.id)).find((r) => r.id === photo.id);
     expect(row?.bytes).toBe(whole.bytes.byteLength);
     expect(photo.bytes).toBe(whole.bytes.byteLength);
+    // Asked for twice, the first answer counts; asked for as a list, it was not asked for at
+    // all. Neither is a way to anything the plain address would not give: who may read is
+    // settled before the size is looked at.
+    const twice = { query: "?size=small&size=x" };
+    const listed = { query: "?size[]=small" };
+    const first = await fetchFile({ cookie: cookies.owner }, s.id, photo.id, twice);
+    expect([first.status, first.headers.get("content-type")]).toEqual([200, "image/webp"]);
+    const plain = await fetchFile({ cookie: cookies.owner }, s.id, photo.id, listed);
+    expect([plain.status, plain.headers.get("content-type")]).toEqual([200, "image/jpeg"]);
+    expect(plain.bytes.equals(whole.bytes)).toBe(true);
+    for (const how of [twice, listed, { query: "?size=x&size=small" }]) {
+      expect((await fetchFile({ cookie: cookies.stranger }, s.id, photo.id, how)).status).toBe(404);
+      expect((await fetchFile({}, s.id, photo.id, how)).status).toBe(401);
+    }
+    expect(
+      (await fetchFile({ cookie: cookies.owner }, s.id, photo.id, { query: "?size=x&size=small" }))
+        .status,
+    ).toBe(404);
     // Only the two sizes there are: any other is no address at all.
     for (const size of ["large", "", "small/../x", "SMALL"]) {
       expect((await fetchFile({ cookie: cookies.owner }, s.id, photo.id, { size })).status).toBe(
@@ -1601,6 +1890,226 @@ describe("a picture's small copy, for lists", () => {
     expect(
       (await fetchFile({ cookie: cookies.stranger }, s.id, kept.id, { size: "small" })).status,
     ).toBe(404);
+  });
+});
+
+describe("how much the server keeps, and how a picture is sent", () => {
+  const later = (ms: number) => new Date(NOW.getTime() + ms);
+  /** Noise, which no encoder shrinks: about three bytes for each pixel as it is stored. */
+  const noise = (side: number) =>
+    sharp({
+      create: {
+        width: side,
+        height: side,
+        channels: 3,
+        background: "#808080",
+        noise: { type: "gaussian", mean: 128, sigma: 50 },
+      },
+    })
+      .png()
+      .toBuffer();
+  /** A body that says how often it was asked for more: nothing of it is read where it is 0 or 1. */
+  const unread = () => {
+    const state = { pulled: 0 };
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        state.pulled += 1;
+        controller.enqueue(new Uint8Array(1024));
+      },
+    });
+    return { state, stream };
+  };
+  const health = async () => (await call(t.public, "GET", "/healthz")).json.files;
+  /** What the server writes to its log while `work` runs. */
+  async function logged(work: () => Promise<void>): Promise<string[]> {
+    const lines: string[] = [];
+    const error = console.error;
+    console.error = (...said: unknown[]) => void lines.push(said.join(" "));
+    try {
+      await work();
+    } finally {
+      console.error = error;
+    }
+    return lines;
+  }
+
+  it("the directory's count is everything in it: pictures, small copies, removed files that wait for the sweep, unfinished files and whatever else is there", async () => {
+    const own = mkdtempSync(join(tmpdir(), "elochair-files-count-"));
+    const counted = openFileStore(own, { minFreeMegabytes: 0 }).store;
+    expect(counted.usedBytes()).toBe(0);
+    const name = await counted.put("png", Buffer.alloc(1000), Buffer.alloc(300), NOW);
+    expect(counted.usedBytes()).toBe(1300);
+    // Let go, it is still on the disk, and still counts.
+    await counted.markRemoved([name], NOW);
+    expect(counted.usedBytes()).toBe(1300);
+    // What something else put there is found by the sweep, which sets the count to what the
+    // directory holds; and a store opened on the directory measures it at once.
+    for (const [other, size] of [
+      ["tmp-00112233445566778899aabbccddeeff", 50],
+      ["notes.txt", 7],
+    ] as const) {
+      writeFileSync(join(own, other), Buffer.alloc(size));
+      utimesSync(join(own, other), NOW, NOW);
+    }
+    expect(counted.usedBytes()).toBe(1300);
+    await counted.sweep(t.db, NOW);
+    expect(counted.usedBytes()).toBe(1357);
+    expect(openFileStore(own, { minFreeMegabytes: 0 }).store.usedBytes()).toBe(1357);
+    // A day on the removed picture, its small copy and the unfinished file go, and their
+    // bytes with them; what is not the app's stays, and stays counted.
+    await counted.sweep(t.db, later(DAY + 60_000));
+    expect(counted.usedBytes()).toBe(7);
+    const gone = await counted.put("png", Buffer.alloc(500), Buffer.alloc(100), NOW);
+    await counted.discard(gone);
+    expect(counted.usedBytes()).toBe(7);
+  });
+
+  it("adding and removing in a loop meets one person's day first, and then the ceiling of the whole directory; neither reads a byte of the picture it refuses", async () => {
+    const own = mkdtempSync(join(tmpdir(), "elochair-files-ceiling-"));
+    // The directory may hold 200 KB; one person may add 80 KB in a day.
+    const ceiling = openFileStore(own, { minFreeMegabytes: 0, maxTotalMegabytes: 200 / 1024 });
+    t.deps.files = ceiling.store;
+    t.deps.limits.storedBytesPerPerson = new Budget(80 * 1024, DAY, () => t.deps.now().getTime());
+    const picture = await noise(100);
+    try {
+      expect(await health()).toBe("ok");
+      /** Add a picture and take it off again, until refused: how many went in, and the refusal. */
+      const loop = async (who: "owner" | "other" | "co") => {
+        let s = await draft(cookies[who]);
+        for (let added = 0; ; added++) {
+          const res = await upload({ cookie: cookies[who] }, s, "images", picture);
+          if (res.status !== 201) {
+            // The same answer to a body of which nothing was read.
+            const body = unread();
+            const again = await upload({ cookie: cookies[who] }, s, "images", body.stream);
+            expect([again.status, again.json.error]).toEqual([res.status, res.json.error]);
+            expect(body.state.pulled).toBeLessThanOrEqual(1);
+            return { added, refused: res, s };
+          }
+          s = res.json;
+          const file = s.files?.at(-1) as FileView;
+          s = (await remove({ cookie: cookies[who] }, s, file.id)).json;
+        }
+      };
+      // The first person's day is used up after three, though nothing of theirs is left on
+      // any proposal: what they added counts, removed or not.
+      const first = await loop("owner");
+      expect([first.added, first.refused.status, first.refused.json]).toEqual([
+        3,
+        429,
+        { error: "daily_limit", megabytes: FILES.megabytesStoredPerDay },
+      ]);
+      expect((await auditOf(first.s.id, "file.upload_rate_limited")).map((a) => a.details)).toEqual(
+        [{ limit: "megabytes_stored_per_day" }],
+      );
+      expect(await rowsOf(first.s.id)).toEqual([]);
+      expect(await health()).toBe("ok");
+      // A second person fills what is left of the directory: removed pictures are still on
+      // the disk, with their small copies, and all of it counts.
+      const lines = await logged(async () => {
+        const second = await loop("other");
+        expect(second.refused.status).toBe(429);
+        expect(ceiling.store.usedBytes()).toBeGreaterThanOrEqual(200 * 1024);
+        expect(ceiling.store.usedBytes()).toBe(
+          readdirSync(own).reduce((sum, name) => sum + statSync(join(own, name)).size, 0),
+        );
+        expect(readdirSync(own).some((name) => name.endsWith("-small.webp"))).toBe(true);
+        // A third, who has added nothing today, is refused for the directory's sake, unread;
+        // and again, and again: the log says so once.
+        for (let again = 0; again < 3; again++) {
+          const third = await loop("co");
+          expect([third.added, third.refused.status, third.refused.json.error]).toEqual([
+            0,
+            503,
+            "files_unavailable",
+          ]);
+        }
+      });
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(
+        /^files: no file is being taken: the directory of files \(.*\) holds 0 MB, which is all it may \(FILES_MAX_TOTAL_MB=0\.1953125\)/,
+      );
+      expect(await health()).toBe("store_full");
+      // A day later the sweep has taken what was removed, and files are taken again.
+      await ceiling.store.sweep(t.db, later(DAY + 60_000));
+      expect(ceiling.store.usedBytes()).toBe(0);
+      expect(await health()).toBe("ok");
+      const s = await add(await draft(cookies.co), "images", picture, "Noise", cookies.co);
+      expect(s.files).toHaveLength(1);
+    } finally {
+      t.deps.files = store;
+      openLimits();
+    }
+  });
+
+  it("where the disk does not say how much is free, no file is taken: the guard fails closed, and says so", async () => {
+    const blind = openFileStore(dir, { minFreeMegabytes: 0, free: async () => null }).store;
+    t.deps.files = blind;
+    try {
+      const s = await draft(cookies.owner);
+      const body = unread();
+      const lines = await logged(async () => {
+        const res = await upload({ cookie: cookies.owner }, s, "images", body.stream);
+        expect([res.status, res.json.error]).toEqual([503, "files_unavailable"]);
+      });
+      expect(body.state.pulled).toBeLessThanOrEqual(1);
+      expect(lines).toEqual([
+        `files: no file is being taken: the free space on the disk that holds ${dir} cannot be read`,
+      ]);
+      expect(await blind.room()).toBe("disk_unknown");
+      expect(await health()).toBe("disk_unknown");
+      // And with less free than must stay free.
+      t.deps.files = openFileStore(dir, { minFreeMegabytes: 100, free: async () => 99 }).store;
+      expect(await health()).toBe("disk_low");
+      t.deps.files = openFileStore(dir, { minFreeMegabytes: 100, free: async () => 100 }).store;
+      expect(await health()).toBe("ok");
+      t.deps.files = null;
+      expect(await health()).toBe("off");
+    } finally {
+      t.deps.files = store;
+    }
+  });
+
+  it("a picture is sent a piece at a time from its open file: forty at once take no memory to speak of, and a reader that goes away leaves no file open", async () => {
+    // A picture of about three megabytes as it is stored.
+    const s = await add(await draft(cookies.owner), "images", await noise(1000), "Noise");
+    const file = s.files?.[0] as FileView;
+    expect(file.bytes).toBeGreaterThan(2.5 * MEGABYTE);
+    const ask = () =>
+      t.public.request(`/api/submissions/${s.id}/files/${file.id}`, {
+        headers: { cookie: cookies.owner },
+      });
+    expect(store.sending).toBe(0);
+    const before = process.memoryUsage().arrayBuffers;
+    const answers = await Promise.all(Array.from({ length: 40 }, ask));
+    expect(answers.map((r) => r.status)).toEqual(answers.map(() => 200));
+    // An answer nobody has read a piece of holds no file open.
+    expect(store.sending).toBe(0);
+    const [one, unread, ...rest] = answers as [Response, Response, ...Response[]];
+    // Thirty-eight readers take a first piece each: so many files are open, each piece is
+    // 64 KB at most, and next to nothing of the pictures is in memory. Read whole, as they
+    // were before, they would be over 100 MB and a copy of each.
+    const readers = rest.map((r) => (r.body as ReadableStream<Uint8Array>).getReader());
+    const pieces = await Promise.all(readers.map((reader) => reader.read()));
+    expect(Math.max(...pieces.map((p) => p.value?.byteLength ?? 0))).toBe(64 * 1024);
+    expect(store.sending).toBe(38);
+    expect(process.memoryUsage().arrayBuffers - before).toBeLessThan(20 * MEGABYTE);
+    // One is read to its end: it is the picture, as long as it was said to be, and its file
+    // is closed.
+    const bytes = Buffer.from(await one.arrayBuffer());
+    expect(one.headers.get("content-length")).toBe(String(file.bytes));
+    const [row] = await rowsOf(s.id);
+    expect(bytes.equals(readFileSync(join(dir, row?.storageName ?? "")))).toBe(true);
+    expect(store.sending).toBe(38);
+    // The readers go away part-way, as a browser that leaves the page does: every file is
+    // closed. And the answer nobody read is let go of without ever having opened one.
+    await Promise.all(readers.map((reader) => reader.cancel()));
+    expect(store.sending).toBe(0);
+    await unread.body?.cancel();
+    expect(store.sending).toBe(0);
+    // Refused, nothing is opened at all.
+    await fetchFile({ cookie: cookies.stranger }, s.id, file.id);
+    expect(store.sending).toBe(0);
   });
 });
 

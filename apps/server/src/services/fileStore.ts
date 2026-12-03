@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { constants, mkdirSync, statSync } from "node:fs";
+import { constants, lstatSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { link, lstat, open, readdir, statfs, unlink, utimes } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { FILE_EXTENSIONS, FILES, type FileKind, MEGABYTE } from "@elochair/schema";
@@ -29,12 +29,23 @@ import { submissionFiles } from "../db/schema";
  *   picture's own digits and "-small.webp" ("3f…a1-small.webp"). It has no row of its own:
  *   it is written with its picture, read by the route that reads the picture, let go and
  *   swept away with it. A picture whose small copy is missing is still a picture.
+ * - The directory holds no more than it was told it may (FILES_MAX_TOTAL_MB), everything in
+ *   it counted: pictures, small copies, removed files that wait for the sweep, unfinished
+ *   ones, and whatever else is there. The count is a running total: measured from the
+ *   directory when the store is opened, kept as the store writes and removes, and set again
+ *   to what the directory holds by every sweep (at start and each hour). So it cannot drift
+ *   for longer than an hour, and only by what something other than the app put in or took
+ *   out (restore-files, an operator).
+ * - A file is sent as a stream from its open handle, a piece at a time: never read whole
+ *   into memory.
  */
 
 /** A file's name on the disk: made here, and the only kind of name this module opens. */
 const STORED = /^[0-9a-f]{32}\.(jpg|png|webp)$/;
 /** A picture's small copy: the picture's digits, and always a WebP. */
 const SMALL = /^[0-9a-f]{32}-small\.webp$/;
+/** How much of a file is read, and held in memory, for each piece that is sent. */
+const PIECE = 64 * 1024;
 /** A file that is still being written. One that stays is from an upload that never finished. */
 const UNFINISHED = /^tmp-[0-9a-f]{32}$/;
 
@@ -42,15 +53,31 @@ export const isStoredName = (name: string): boolean => STORED.test(name);
 /** The name of a picture's small copy. */
 export const smallNameOf = (name: string): string => `${name.slice(0, 32)}-small.webp`;
 
+/** Whether another file may be taken, or why not. */
+export type Room = "ok" | "store_full" | "disk_low" | "disk_unknown";
+
+/** A file that is open to be sent: its size, and its bytes a piece at a time. */
+export type OpenFile = { size: number; body: ReadableStream<Uint8Array> };
+
 export type FileStore = {
   /** The directory, as an absolute path. */
   readonly dir: string;
+  /** What the store was told it may hold in all, and what must stay free, in megabytes. */
+  readonly limits: { maxTotalMegabytes: number; minFreeMegabytes: number };
   /** Write a new picture and its small copy, and return the name the picture was given. */
   put(kind: FileKind, data: Uint8Array, small: Uint8Array, now: Date): Promise<string>;
   /** A picture's bytes, or null where there is no such file. */
   read(name: string): Promise<Buffer | null>;
-  /** The bytes of a picture's small copy, or null where it has none. */
-  readSmall(name: string): Promise<Buffer | null>;
+  /**
+   * A picture, or its small copy, to be sent a piece at a time; null where there is no such
+   * file. The file is opened when the first piece is asked for, and closed when the last has
+   * gone, when the reading fails, and when whoever reads stops reading.
+   */
+  open(name: string, size?: "small"): Promise<OpenFile | null>;
+  /** How many files are open, being sent, at this moment. */
+  readonly sending: number;
+  /** Bytes the directory holds, everything in it counted. */
+  usedBytes(): number;
   /**
    * Remove a picture and its small copy now: for an upload whose row was never written. Safe
    * on a missing file.
@@ -63,8 +90,11 @@ export type FileStore = {
   markRemoved(names: readonly string[], now: Date): Promise<void>;
   /** Megabytes free on the disk that holds the directory, or null where it cannot be told. */
   freeMegabytes(): Promise<number | null>;
-  /** Whether there is room to take another file (FILES.minFreeMegabytes). */
-  hasRoom(): Promise<boolean>;
+  /**
+   * Whether another file may be taken: the store holds less than it may in all, and the disk
+   * has the room that must stay free. Where the free space cannot be read, the answer is no.
+   */
+  room(): Promise<Room>;
   /**
    * Remove the files no row names any more, a day after they were let go. Safe to run twice,
    * and beside uploads: a file a row names is never removed, and neither is one that is not
@@ -80,7 +110,15 @@ export class FilesDirError extends Error {}
  * not start on a directory it was told to use and cannot write to. The directory is made if
  * it is not there yet (a development machine, a first start).
  */
-export function openFileStore(configured: string, opts: { minFreeMegabytes?: number } = {}) {
+export function openFileStore(
+  configured: string,
+  opts: {
+    minFreeMegabytes?: number;
+    maxTotalMegabytes?: number;
+    /** Megabytes free on the disk, or null where that cannot be told: for tests. */
+    free?: () => Promise<number | null>;
+  } = {},
+) {
   const dir = isAbsolute(configured) ? configured : resolve(configured);
   const why = (reason: string) =>
     new FilesDirError(
@@ -95,7 +133,11 @@ export function openFileStore(configured: string, opts: { minFreeMegabytes?: num
     throw why(`that directory cannot be made (${code ?? err})`);
   }
   if (!statSync(dir).isDirectory()) throw why("that is not a directory");
-  const store = makeStore(dir, opts.minFreeMegabytes ?? FILES.minFreeMegabytes);
+  const store = makeStore(dir, {
+    minFreeMegabytes: opts.minFreeMegabytes ?? FILES.minFreeMegabytes,
+    maxTotalMegabytes: opts.maxTotalMegabytes ?? FILES.maxTotalMegabytes,
+    free: opts.free,
+  });
   return {
     store,
     /** Write a file and take it away again: fails with the same plain words. */
@@ -112,7 +154,21 @@ export function openFileStore(configured: string, opts: { minFreeMegabytes?: num
   };
 }
 
-function makeStore(dir: string, minFreeMegabytes: number): FileStore {
+function makeStore(
+  dir: string,
+  opts: {
+    minFreeMegabytes: number;
+    maxTotalMegabytes: number;
+    free?: (() => Promise<number | null>) | undefined;
+  },
+): FileStore {
+  const { minFreeMegabytes, maxTotalMegabytes } = opts;
+  /** What the directory holds, in bytes: every file in it, whatever its name. */
+  let used = 0;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isFile()) used += lstatSync(join(dir, entry.name)).size;
+  }
+  let sending = 0;
   /** The only way a path is made: the directory and a name of this module's own making. */
   const at = (name: string): string => {
     if (!STORED.test(name) && !SMALL.test(name) && !UNFINISHED.test(name)) {
@@ -147,6 +203,20 @@ function makeStore(dir: string, minFreeMegabytes: number): FileStore {
       await unlink(partial).catch(() => {});
     }
     await utimes(at(name), now, now);
+    used += data.byteLength;
+  };
+  /** Take a file away now, and its bytes off the count. */
+  const remove = async (name: string): Promise<void> => {
+    const size = await lstat(at(name)).then(
+      (info) => (info.isFile() ? info.size : 0),
+      () => 0,
+    );
+    await unlink(at(name)).then(
+      () => {
+        used = Math.max(0, used - size);
+      },
+      () => {},
+    );
   };
   const bytesOf = async (name: string): Promise<Buffer | null> => {
     let handle: Awaited<ReturnType<typeof open>>;
@@ -191,12 +261,90 @@ function makeStore(dir: string, minFreeMegabytes: number): FileStore {
 
     read: (name) => (STORED.test(name) ? bytesOf(name) : Promise.resolve(null)),
 
-    readSmall: (name) => (STORED.test(name) ? bytesOf(smallNameOf(name)) : Promise.resolve(null)),
+    async open(name, size) {
+      if (!STORED.test(name)) return null;
+      const path = at(size === "small" ? smallNameOf(name) : name);
+      // Never through a link: what is opened is a file in this directory, or nothing.
+      const flags = constants.O_RDONLY | constants.O_NOFOLLOW;
+      // Looked at first: that it is a file, and how long it is. It is opened again to be
+      // read when the first piece is asked for, so that an answer nobody ever reads holds no
+      // file open. A file is written once and never again: it is as long then as it is now.
+      let length: number;
+      try {
+        const seen = await open(path, flags);
+        try {
+          const info = await seen.stat();
+          if (!info.isFile()) return null;
+          length = info.size;
+        } finally {
+          await seen.close();
+        }
+      } catch {
+        return null;
+      }
+      let handle: Awaited<ReturnType<typeof open>> | null = null;
+      let position = 0;
+      let over = false;
+      /** Once, however the sending ends: to its end, by an error, or because nobody reads on. */
+      const finish = async () => {
+        if (over) return;
+        over = true;
+        if (handle) {
+          sending -= 1;
+          await handle.close().catch(() => {});
+        }
+      };
+      const body = new ReadableStream<Uint8Array>(
+        {
+          // One piece for each time one is asked for: nothing is read ahead of the reader.
+          async pull(controller) {
+            try {
+              if (!handle) {
+                const opened = await open(path, flags);
+                if (over) {
+                  await opened.close().catch(() => {});
+                  return;
+                }
+                handle = opened;
+                sending += 1;
+                const info = await handle.stat();
+                if (!info.isFile() || info.size !== length) throw new Error("not the file it was");
+              }
+              const piece = Buffer.allocUnsafe(Math.max(1, Math.min(PIECE, length - position)));
+              const { bytesRead } = await handle.read(piece, 0, piece.length, position);
+              if (over) return;
+              if (bytesRead === 0 && position < length) throw new Error("the file ends early");
+              position += bytesRead;
+              if (bytesRead > 0) controller.enqueue(piece.subarray(0, bytesRead));
+              if (position >= length) {
+                await finish();
+                controller.close();
+              }
+            } catch (err) {
+              const gone = over;
+              await finish();
+              if (!gone) controller.error(err);
+            }
+          },
+          cancel: finish,
+        },
+        { highWaterMark: 0 },
+      );
+      return { size: length, body };
+    },
+
+    get sending() {
+      return sending;
+    },
+
+    usedBytes: () => used,
+
+    limits: { maxTotalMegabytes, minFreeMegabytes },
 
     async discard(name) {
       if (!STORED.test(name)) return;
-      await unlink(at(name)).catch(() => {});
-      await unlink(at(smallNameOf(name))).catch(() => {});
+      await remove(name);
+      await remove(smallNameOf(name));
     },
 
     async markRemoved(names, now) {
@@ -209,6 +357,7 @@ function makeStore(dir: string, minFreeMegabytes: number): FileStore {
     },
 
     async freeMegabytes() {
+      if (opts.free) return opts.free();
       try {
         const disk = await statfs(dir);
         return Math.floor((Number(disk.bavail) * Number(disk.bsize)) / MEGABYTE);
@@ -217,9 +366,12 @@ function makeStore(dir: string, minFreeMegabytes: number): FileStore {
       }
     },
 
-    async hasRoom() {
+    async room() {
+      if (used >= maxTotalMegabytes * MEGABYTE) return "store_full";
       const free = await store.freeMegabytes();
-      return free === null || free >= minFreeMegabytes;
+      // Closed where the disk does not say what it has: this is a guard, and it guards.
+      if (free === null) return "disk_unknown";
+      return free >= minFreeMegabytes ? "ok" : "disk_low";
     },
 
     async sweep(db, now) {
@@ -234,30 +386,39 @@ function makeStore(dir: string, minFreeMegabytes: number): FileStore {
       );
       let removed = 0;
       let kept = 0;
+      // What the directory holds once this is done: every file in it is weighed on the way,
+      // and the running count is set to that.
+      let holds = 0;
+      const before = used;
       for (const entry of entries) {
+        if (!entry.isFile()) continue;
+        const info = await lstat(join(dir, entry.name)).catch(() => null);
+        if (!info?.isFile()) continue;
         // Only files of this module's making, by their exact names: anything else in the
         // directory is somebody else's and is never touched. Never a directory or a link.
         const ours =
           STORED.test(entry.name) || SMALL.test(entry.name) || UNFINISHED.test(entry.name);
-        if (!ours || !entry.isFile()) continue;
-        if (named.has(entry.name)) {
-          kept += 1;
+        if (!ours) {
+          holds += info.size;
           continue;
         }
-        const path = at(entry.name);
-        const info = await lstat(path).catch(() => null);
-        if (!info?.isFile()) continue;
-        if (now.getTime() - info.mtimeMs <= delay) {
+        if (named.has(entry.name) || now.getTime() - info.mtimeMs <= delay) {
           kept += 1;
+          holds += info.size;
           continue;
         }
-        await unlink(path).then(
+        await unlink(at(entry.name)).then(
           () => {
             removed += 1;
           },
-          () => {},
+          () => {
+            holds += info.size;
+          },
         );
       }
+      // Files written while this ran were counted as they were written, and are not in the
+      // list read at its start: they stay on the count.
+      used = holds + Math.max(0, used - before);
       return { removed, kept };
     },
   };

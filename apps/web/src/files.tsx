@@ -302,6 +302,7 @@ export function FilesField({
         maxMegabytes: FILES.maxProposalMegabytes,
         characters: FILES.descriptionChars,
         minutes: FILES.windowMinutes,
+        dailyMegabytes: FILES.megabytesStoredPerDay,
         email: config.contactEmail,
         ...refusal.vars,
       })

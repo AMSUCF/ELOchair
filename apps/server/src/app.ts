@@ -183,7 +183,12 @@ export function createApp(deps: Deps, exposure: Exposure) {
     }),
   );
 
-  app.get("/healthz", (c) => c.json({ ok: true, exposure }));
+  // Whether the server is up, and whether it is taking files: "ok", why not ("store_full",
+  // "disk_low", "disk_unknown": services/fileStore.ts), or "off" where it keeps none. The
+  // server is healthy either way; whoever watches it can tell that uploads are being refused.
+  app.get("/healthz", async (c) =>
+    c.json({ ok: true, exposure, files: deps.files ? await deps.files.room() : "off" }),
+  );
 
   // What the server says about whoever asks (/api/me) is never to be kept by anything on the
   // way: the frame of every page asks GET /api/me/menu, at the same address for everyone, and

@@ -341,6 +341,10 @@ export const submissionEn = {
     "The site could not be reached, so nothing was done: the connection was lost on the way. Check your connection, then try again.",
   filesUnreachable:
     "The site is not answering at the moment, so nothing was done. Try again in a few minutes.",
+  filesDailyLimit:
+    "You have added as many pictures as one person can in a day ({dailyMegabytes} MB, counting any you took off again). Try again tomorrow; if you need more before then, write to {email}.",
+  filesTooSlow:
+    "The picture took too long to prepare, so it was not added. Save a smaller copy of it and add that.",
   filesFailed:
     "Something went wrong on the site, not with your picture, and nothing was done. Try again in a few minutes; if it happens again, write to {email}.",
   issue_generic: "Check this value.",

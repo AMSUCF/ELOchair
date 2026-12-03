@@ -29,6 +29,7 @@ const VARS = {
   maxMegabytes: FILES.maxProposalMegabytes,
   characters: FILES.descriptionChars,
   minutes: FILES.windowMinutes,
+  dailyMegabytes: FILES.megabytesStoredPerDay,
   email: "call@example.org",
 };
 
@@ -131,8 +132,9 @@ describe("what the page says of a refused upload", () => {
     [409, "call_closed", "editClosed"],
     [422, "field_full", "filesFieldFull"],
     [422, "proposal_full", "filesProposalFull"],
-    [503, "files_unavailable", "filesUnavailable"],
     [503, "busy", "filesBusy"],
+    [429, "daily_limit", "filesDailyLimit"],
+    [503, "files_unavailable", "filesUnavailable"],
     [413, "too_large", "filesTooLarge"],
     [408, "upload_timeout", "filesSlow"],
     [400, "empty_file", "filesEmpty"],
@@ -141,6 +143,7 @@ describe("what the page says of a refused upload", () => {
     [422, "kind_not_accepted", "filesKindNotTaken"],
     [422, "too_many_pixels", "filesTooManyPixels"],
     [422, "animated", "filesAnimated"],
+    [422, "too_slow", "filesTooSlow"],
     [422, "invalid", "filesWouldBreak"],
     [500, "internal", "filesFailed"],
   ];

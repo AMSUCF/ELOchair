@@ -351,6 +351,10 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
     "Não foi possível chegar ao sítio, por isso nada foi feito: a ligação perdeu-se pelo caminho. Verifique a sua ligação e tente de novo.",
   filesUnreachable:
     "O sítio não está a responder neste momento, por isso nada foi feito. Tente de novo dentro de alguns minutos.",
+  filesDailyLimit:
+    "Juntou todas as imagens que uma pessoa pode juntar num dia ({dailyMegabytes} MB, contando as que retirou depois). Tente de novo amanhã; se precisar de mais antes disso, escreva para {email}.",
+  filesTooSlow:
+    "A imagem demorou demasiado a preparar, por isso não foi junta. Guarde uma cópia mais pequena e junte essa.",
   filesFailed:
     "Algo falhou no sítio, não na sua imagem, e nada foi feito. Tente de novo dentro de alguns minutos; se voltar a acontecer, escreva para {email}.",
   issue_generic: "Verifique este valor.",

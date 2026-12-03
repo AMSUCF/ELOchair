@@ -353,6 +353,10 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
     "No se pudo llegar al sitio, así que no se hizo nada: la conexión se perdió por el camino. Revisa tu conexión e inténtalo de nuevo.",
   filesUnreachable:
     "El sitio no responde en este momento, así que no se hizo nada. Inténtalo de nuevo dentro de unos minutos.",
+  filesDailyLimit:
+    "Has añadido todas las imágenes que una persona puede añadir en un día ({dailyMegabytes} MB, contando las que quitaste después). Inténtalo de nuevo mañana; si necesitas más antes, escribe a {email}.",
+  filesTooSlow:
+    "La imagen tardó demasiado en prepararse, así que no se añadió. Guarda una copia más pequeña y añade esa.",
   filesFailed:
     "Algo falló en el sitio, no en tu imagen, y no se hizo nada. Inténtalo de nuevo dentro de unos minutos; si vuelve a pasar, escribe a {email}.",
   issue_generic: "Revisa este valor.",

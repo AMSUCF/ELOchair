@@ -23,7 +23,14 @@ import { audit } from "../audit";
 import type { AppEnv } from "../context";
 import { submissionFiles, submissions } from "../db/schema";
 import { loadSubmission } from "../repo";
-import { letGoFiles, readUpload, roomFor, storedNameIsUsed, storedNameOf } from "../services/files";
+import {
+  letGoFiles,
+  logNoRoom,
+  readUpload,
+  roomFor,
+  storedNameIsUsed,
+  storedNameOf,
+} from "../services/files";
 import { cleanImage, ImageRefused } from "../services/images";
 import { mutateSubmission, requireVersion, unprocessable } from "../services/mutations";
 import { idParam, Refusal, writer } from "./common";
@@ -107,9 +114,14 @@ export const fileRoutes = new Hono<AppEnv>()
     if (!store) throw new Refusal(503, "files_unavailable");
 
     // Against abuse: so many uploads, and so many bytes, for each person and for each proposal
-    // in a window. A refused upload counts like any other. The first refusal in a window is
-    // on record, with the limit's name and nothing of the file.
-    const hold = async (limit: string, outcome: "allowed" | "refused_first" | "refused") => {
+    // in a window, and so many bytes kept for one person in a day. A refused upload counts
+    // like any other. The first refusal in a window is on record, with the limit's name and
+    // nothing of the file.
+    const hold = async (
+      limit: string,
+      outcome: "allowed" | "refused_first" | "refused",
+      code = "rate_limited",
+    ) => {
       if (outcome === "allowed") return;
       if (outcome === "refused_first") {
         await audit(deps.db, viewer, {
@@ -120,24 +132,36 @@ export const fileRoutes = new Hono<AppEnv>()
           details: { limit },
         });
       }
-      throw new Refusal(429, "rate_limited");
+      throw new Refusal(
+        429,
+        code,
+        code === "daily_limit" ? { megabytes: FILES.megabytesStoredPerDay } : {},
+      );
     };
-    await hold("uploads_per_person", deps.limits.uploadsPerPerson.attempt(viewer.personId));
-    await hold("uploads_per_proposal", deps.limits.uploadsPerProposal.attempt(id));
-    await hold("megabytes_per_person", deps.limits.uploadBytesPerPerson.check(viewer.personId));
-    await hold("megabytes_per_proposal", deps.limits.uploadBytesPerProposal.check(id));
 
-    // A place among the uploads the server holds at once, before a byte of this one is read.
+    // A place among the uploads the server holds at once, before a byte of this one is read
+    // and before it is counted: whoever is told to try again in a moment has used up nothing
+    // of their own.
     const leave = deps.uploads.enter(viewer.personId);
     if (!leave) {
       c.header("Retry-After", "10");
       throw new Refusal(503, "busy");
     }
     try {
-      if (!(await store.hasRoom())) {
-        console.error(
-          `files: fewer than ${FILES.minFreeMegabytes} MB are free on the disk that holds ${store.dir}; no file is taken until there is room`,
-        );
+      await hold("uploads_per_person", deps.limits.uploadsPerPerson.attempt(viewer.personId));
+      await hold("uploads_per_proposal", deps.limits.uploadsPerProposal.attempt(id));
+      await hold("megabytes_per_person", deps.limits.uploadBytesPerPerson.check(viewer.personId));
+      await hold("megabytes_per_proposal", deps.limits.uploadBytesPerProposal.check(id));
+      await hold(
+        "megabytes_stored_per_day",
+        deps.limits.storedBytesPerPerson.check(viewer.personId),
+        "daily_limit",
+      );
+      // Whether the store may take another file at all: it holds less than it may, and the
+      // disk has the room that must stay free. Asked before a byte is read.
+      const room = await store.room();
+      if (room !== "ok") {
+        logNoRoom(store, room);
         throw new Refusal(503, "files_unavailable");
       }
       const bytes = await readUpload(c.req.raw, rules.maxBytes);
@@ -216,6 +240,12 @@ export const fileRoutes = new Hono<AppEnv>()
             },
           });
         });
+        // What this person has put on the disk today, as it is stored: the picture and its
+        // small copy. It counts from now, whether or not they take the picture off again.
+        deps.limits.storedBytesPerPerson.spend(
+          viewer.personId,
+          clean.data.byteLength + clean.small.byteLength,
+        );
       } catch (err) {
         // Its row was not written, so the file goes at once. Should the database not say
         // whether it was (the connection went at the very end), the file stays: a row may name
@@ -282,21 +312,24 @@ export const fileRoutes = new Hono<AppEnv>()
     const size = c.req.query("size");
     if (size !== undefined && size !== "small") throw new Refusal(404, "not_found");
     const file = loaded.rec.submission.files?.find((f) => f.id === fileId);
-    const name = file && deps.files ? await storedNameOf(deps.db, fileId) : null;
+    const store = deps.files;
+    const name = file && store ? await storedNameOf(deps.db, fileId) : null;
     // A picture whose small copy is not there is given whole: the list still shows it.
-    const small = size && name && deps.files ? await deps.files.readSmall(name) : null;
-    const bytes = small ?? (name && deps.files ? await deps.files.read(name) : null);
-    if (!file || !bytes) throw new Refusal(404, "not_found");
+    const small = size && name && store ? await store.open(name, "small") : null;
+    const sent = small ?? (name && store ? await store.open(name) : null);
+    if (!file || !sent) throw new Refusal(404, "not_found");
     const kind = small ? "webp" : file.kind;
     // The whole file, every time: a request for a part of it, or for it "if changed", is
     // answered like any other, after the same question. What a browser is told about it is
     // what was found on arrival, and that it is to be shown inside a page or saved, never
     // opened as a page of its own (app.ts adds the rest to every answer from this address).
-    return new Response(new Uint8Array(bytes), {
+    // Sent a piece at a time from the open file, never read whole into memory; the file is
+    // closed when the last piece has gone, and when whoever asked goes away before that.
+    return new Response(sent.body, {
       status: 200,
       headers: {
         "Content-Type": FILE_MEDIA_TYPES[kind],
-        "Content-Length": String(bytes.byteLength),
+        "Content-Length": String(sent.size),
         "Content-Disposition": `attachment; filename="picture-${fileId.slice(0, 8)}${small ? "-small" : ""}.${FILE_EXTENSIONS[kind]}"`,
         "Accept-Ranges": "none",
       },

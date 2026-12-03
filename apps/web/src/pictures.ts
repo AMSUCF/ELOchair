@@ -117,6 +117,8 @@ const BY_CODE: Record<string, PictureRefusal> = {
   not_found: { at: "file", key: "filesGone" },
   forbidden: { at: "file", key: "filesNotYours" },
   internal: { at: "file", key: "filesFailed" },
+  daily_limit: { at: "file", key: "filesDailyLimit" },
+  too_slow: { at: "file", key: "filesTooSlow" },
   too_large: { at: "file", key: "filesTooLarge" },
   not_an_image: { at: "file", key: "filesNotPicture" },
   kind_not_accepted: { at: "file", key: "filesKindNotTaken" },

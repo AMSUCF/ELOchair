@@ -64,6 +64,19 @@ export const FILES = {
   windowMinutes: 15,
   uploadsPerWindow: 40,
   megabytesPerWindow: 200,
+  /**
+   * The most megabytes one person may add to the server's disk in a day, as stored (pictures
+   * and their small copies), whether or not they have removed them since: a removed file
+   * stays on the disk for a day. Five proposals filled to the brim; a twentieth of what the
+   * whole store may hold.
+   */
+  megabytesStoredPerDay: 250,
+  /**
+   * A body has to keep arriving: one that delivers fewer than `minKilobytesPerStall` in any
+   * `stallSeconds` is given up on. 128 KB in 5 seconds is about 205 kilobits a second.
+   */
+  stallSeconds: 5,
+  minKilobytesPerStall: 128,
   /** Pictures the server works on at once; a further upload waits its turn. */
   atOnce: 2,
   /** Uploads that may wait for a turn. One more is refused, and asked to try again. */
@@ -74,8 +87,18 @@ export const FILES = {
    * turn.
    */
   perPersonAtOnce: 1,
-  /** Megabytes that must stay free on the disk that holds the files: below it, none is taken. */
-  minFreeMegabytes: 500,
+  /**
+   * Megabytes that must stay free on the disk that holds the files: below it, none is taken.
+   * The default of FILES_MIN_FREE_MB. The disk is shared with the database, the backups and
+   * whatever else the machine runs.
+   */
+  minFreeMegabytes: 5120,
+  /**
+   * The most megabytes the directory of files may hold in all, everything in it counted:
+   * pictures, small copies, removed files that wait for the sweep, unfinished ones. At it, no
+   * file is taken. The default of FILES_MAX_TOTAL_MB.
+   */
+  maxTotalMegabytes: 5120,
 } as const;
 
 /** The part of a field's configuration that is about files. */

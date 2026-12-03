@@ -47,9 +47,15 @@ const SECONDS = 30;
  * - `not_an_image`: not a JPEG, PNG or WebP by its content, or one that does not decode;
  * - `kind_not_accepted`: a picture, of a kind the field does not take;
  * - `too_many_pixels`: more pixels than FILES.maxPixels;
- * - `animated`: more than one frame.
+ * - `animated`: more than one frame;
+ * - `too_slow`: a picture that reads, and was not written again within the time one is given.
  */
-export type ImageRefusal = "not_an_image" | "kind_not_accepted" | "too_many_pixels" | "animated";
+export type ImageRefusal =
+  | "not_an_image"
+  | "kind_not_accepted"
+  | "too_many_pixels"
+  | "animated"
+  | "too_slow";
 
 export class ImageRefused extends Error {
   constructor(readonly reason: ImageRefusal) {
@@ -102,8 +108,34 @@ export function isAnimatedPng(bytes: Uint8Array): boolean {
   return false;
 }
 
+const said = (err: unknown) => String((err as Error)?.message ?? err);
 /** What the library says when a header claims more pixels than it was told to read. */
-const overPixels = (err: unknown) => /pixel limit/i.test(String((err as Error)?.message ?? err));
+const overPixels = (err: unknown) => /pixel limit/i.test(said(err));
+/** What it says when the time a picture is given ran out. */
+const outOfTime = (err: unknown) => /timeout/i.test(said(err));
+/** What it says when the machine, and not the file, is why it failed. */
+const outOfMemory = (err: unknown) =>
+  /out of memory|unable to allocate|vips_malloc/i.test(said(err));
+
+/**
+ * A picture that could be read and could not be written again, and why: for the log, with
+ * its kind and its size and nothing of what it shows.
+ */
+export class ImageFailed extends Error {}
+
+/**
+ * What a failure while a picture is decoded and written again is: more pixels than are read
+ * (`too_many_pixels`), the time one is given run out (`too_slow`), the machine's own failure
+ * (`failed`), or, whatever else it says, the file's: cut short, or broken inside
+ * (`not_an_image`).
+ */
+export function whyNotWritten(
+  err: unknown,
+): "too_many_pixels" | "too_slow" | "failed" | "not_an_image" {
+  if (overPixels(err)) return "too_many_pixels";
+  if (outOfTime(err)) return "too_slow";
+  return outOfMemory(err) ? "failed" : "not_an_image";
+}
 
 /**
  * A picture as the app stores it: decoded and written again, of the kind that was found, with
@@ -113,6 +145,8 @@ const overPixels = (err: unknown) => /pixel limit/i.test(String((err as Error)?.
 export async function cleanImage(
   bytes: Uint8Array,
   accept: readonly FileKind[],
+  /** Seconds one picture is given: for tests. */
+  seconds: number = SECONDS,
 ): Promise<CleanImage> {
   const kind = sniffKind(bytes);
   if (!kind) throw new ImageRefused("not_an_image");
@@ -151,15 +185,35 @@ export async function cleanImage(
       withoutEnlargement: true,
     })
     .toColourspace("srgb")
-    .timeout({ seconds: SECONDS });
+    .timeout({ seconds });
   const written =
     kind === "jpeg"
       ? pipeline.jpeg({ quality: 85 })
       : kind === "png"
         ? pipeline.png({ compressionLevel: 9 })
         : pipeline.webp({ quality: 85 });
+  const what = `a ${kind.toUpperCase()} of ${meta.width} × ${meta.height} pixels`;
+  let data: Buffer;
+  let size: { width: number; height: number };
   try {
-    const { data, info } = await written.toBuffer({ resolveWithObject: true });
+    const out = await written.toBuffer({ resolveWithObject: true });
+    data = out.data;
+    size = out.info;
+  } catch (err) {
+    const why = whyNotWritten(err);
+    // A picture that reads and takes too long is not "no picture": it is too much for the
+    // time one is given, and its owner is told to send a smaller one. On record, in numbers.
+    if (why === "too_slow") {
+      console.error(`files: ${what} was not written again within ${seconds} seconds; refused`);
+    }
+    // The machine's failure is the site's, and is said to be (500, and on record).
+    if (why === "failed") {
+      throw new ImageFailed(`files: no memory to write ${what} again: ${said(err)}`);
+    }
+    // Whatever else stops the decoding is the file's own: cut short, or broken inside.
+    throw new ImageRefused(why);
+  }
+  try {
     // The small copy is made from what was just written: the app's own picture, upright, in
     // sRGB, within the largest size kept. The file as it came is decoded once and no more.
     const small = await sharp(data, { limitInputPixels: FILES.maxPixels, failOn: "error" })
@@ -169,12 +223,17 @@ export async function cleanImage(
         fit: "inside",
         withoutEnlargement: true,
       })
-      .timeout({ seconds: SECONDS })
+      .timeout({ seconds })
       .webp({ quality: 75 })
       .toBuffer();
-    return { kind, data, width: info.width, height: info.height, small };
+    return { kind, data, width: size.width, height: size.height, small };
   } catch (err) {
-    throw new ImageRefused(overPixels(err) ? "too_many_pixels" : "not_an_image");
+    if (whyNotWritten(err) === "too_slow") {
+      console.error(`files: the small copy of ${what} was not made within ${seconds} seconds`);
+      throw new ImageRefused("too_slow");
+    }
+    // The picture was the app's own by now: this is no fault of the file's.
+    throw new ImageFailed(`files: the small copy of ${what} could not be made: ${said(err)}`);
   }
 }
 
