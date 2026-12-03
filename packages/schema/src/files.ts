@@ -63,6 +63,12 @@ export const FILES = {
   atOnce: 2,
   /** Uploads that may wait for a turn. One more is refused, and asked to try again. */
   waiting: 8,
+  /**
+   * Uploads one person may have on their way at once. The page sends one at a time; a
+   * second at the same moment is asked to try again, so that one account cannot take every
+   * turn.
+   */
+  perPersonAtOnce: 1,
   /** Megabytes that must stay free on the disk that holds the files: below it, none is taken. */
   minFreeMegabytes: 500,
 } as const;

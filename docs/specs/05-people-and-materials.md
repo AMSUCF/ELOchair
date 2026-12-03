@@ -219,7 +219,7 @@ Decided in `packages/policy` and nowhere else (`shownIdentity` in `derived.ts`, 
 | One picture | 40 million pixels; stored no larger than 2560 pixels on a side |
 | What a picture is said to show | one line, 500 characters |
 | One person, and one proposal | 40 uploads and 200 MB read in 15 minutes; a refused upload counts |
-| The whole server | 10 uploads held at once, 2 of one person's; 2 pictures worked on at once |
+| The whole server | 10 uploads held at once, one of each person's; 2 pictures worked on at once |
 | One upload | 120 seconds to arrive; 30 seconds to be written again |
 | The disk | no file is taken while fewer than 500 MB are free |
 | A removed file | leaves the disk 24 hours after its row |

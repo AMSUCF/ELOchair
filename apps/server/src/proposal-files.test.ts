@@ -21,6 +21,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runCli } from "./cli";
 import type { AppEnv } from "./context";
 import { assignments, auditLog, conferences, submissionFiles, submissions } from "./db/schema";
+import { loadEnv } from "./env";
 import { filesFormats, fixtureCall } from "./fixtures";
 import { Budget, RateLimiter } from "./ratelimit";
 import { createApiToken, grantRole, saveConference } from "./repo";
@@ -1055,7 +1056,18 @@ describe("limits against abuse", () => {
     } finally {
       openLimits();
     }
-    // One person holds two places at most, whatever is free.
+    // As the server has it: one person has one upload on its way at a time, and ten are held.
+    const usual = new UploadDesk();
+    const theirs = usual.enter("p");
+    expect(usual.enter("p")).toBeNull();
+    const others = Array.from({ length: FILES.atOnce + FILES.waiting - 1 }, (_, i) =>
+      usual.enter(`other-${i}`),
+    );
+    expect(others.every((place) => place !== null)).toBe(true);
+    expect(usual.enter("one-more")).toBeNull();
+    theirs?.();
+    expect(usual.enter("one-more")).not.toBeNull();
+    // A desk may be told otherwise: here one person holds two places at most.
     const desk = new UploadDesk(2, 10, 2);
     const mine = [desk.enter("p"), desk.enter("p"), desk.enter("p")];
     expect(mine.map((x) => x !== null)).toEqual([true, true, false]);
@@ -1123,6 +1135,24 @@ describe("limits against abuse", () => {
     } finally {
       chmodSync(locked, 0o755);
     }
+    // The files are never where the web app is served from, where anyone could ask for them.
+    const base = { NODE_ENV: "test", SECRET_KEY: "x".repeat(32) };
+    for (const [files, web] of [
+      ["/srv/web/dist", "/srv/web/dist"],
+      ["/srv/web/dist/files", "/srv/web/dist"],
+      ["/srv/web/dist/a/../uploads", "/srv/web/dist/"],
+      ["/srv/data", "/srv/data/dist"],
+    ]) {
+      expect(() => loadEnv({ ...base, FILES_DIR: files, WEB_DIST: web })).toThrow(
+        /FILES_DIR .* and WEB_DIST .* must not be the same directory or one inside the other/,
+      );
+    }
+    expect(
+      loadEnv({ ...base, FILES_DIR: "/data/files", WEB_DIST: "/app/apps/web/dist" }).FILES_DIR,
+    ).toBe("/data/files");
+    expect(
+      loadEnv({ ...base, FILES_DIR: "/srv/web/dist-files", WEB_DIST: "/srv/web/dist" }).FILES_DIR,
+    ).toBe("/srv/web/dist-files");
     // One that can be used is made if it is not there, and is left with nothing in it.
     const fresh = join(mkdtempSync(join(tmpdir(), "elochair-files-new-")), "a", "b");
     await openFileStore(fresh).check();
@@ -1687,6 +1717,9 @@ describe("taking a picture away", () => {
       const gone = await resetTestData(t.db, k, "system", { files: store, now: NOW });
       expect(gone.proposals).toBe(1);
       expect(await rowsOf(made.json.id)).toEqual([]);
+      expect(existsSync(join(dir, testName ?? ""))).toBe(true);
+      // The file was written a week ago, by the clock: its day begins at the reset, not then.
+      await store.sweep(t.db, later(DAY - 60_000));
       expect(existsSync(join(dir, testName ?? ""))).toBe(true);
       await store.sweep(t.db, later(DAY + 60_000));
       expect(existsSync(join(dir, testName ?? ""))).toBe(false);

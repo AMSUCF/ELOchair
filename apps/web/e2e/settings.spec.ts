@@ -1119,6 +1119,24 @@ test.describe("conference settings", () => {
     await post("/api/me/acting/end");
     await post(`/api/conferences/${ROOM}/test-people/reset`);
 
+    // The chairs' settings offer a files field's own two numbers, beside its label and its
+    // help: how many files it takes, and how large each may be. Left empty, the app's ceiling.
+    await chair.goto(`/en/c/${ROOM}/settings`);
+    await expect(
+      chair.getByRole("heading", { level: 1, name: "Conference settings" }),
+    ).toBeVisible();
+    await chair.locator("summary", { hasText: "Installation (anonymized review)" }).click();
+    const pictures = chair.getByRole("group", { name: /Pictures of the work/ });
+    await expect(pictures.getByLabel("Most files")).toHaveValue("3");
+    await expect(pictures.getByLabel("Largest file, in megabytes")).toHaveValue("");
+    const plan = chair.getByRole("group", { name: /A diagram of the space/ });
+    await expect(plan.getByLabel("Most files")).toHaveValue("1");
+    await expect(plan.getByLabel("Largest file, in megabytes")).toHaveValue("1");
+    // A field that takes typed text has neither.
+    await expect(
+      chair.getByRole("group", { name: /Technical notes/ }).getByLabel("Most files"),
+    ).toHaveCount(0);
+
     await chair.goto(`/en/c/${ROOM}/test-users`);
     await chair.getByRole("button", { name: "View as Test author 1" }).click();
     await expect(chair).toHaveURL(new RegExp(`/en/c/${ROOM}/submit$`));
@@ -4309,7 +4327,7 @@ test.describe("conference settings", () => {
 
   /*
    * The emails of the review phase, as a chair chooses them (spec 03, §1.7). The chair of these
-   * tests chairs five conferences and reviews at one of them, `chair-reviews`: each part of the
+   * tests chairs seven conferences and reviews at one of them, `chair-reviews`: each part of the
    * choices is shown only where its role is held. What is changed is the chair's own choice at
    * `phase-room`, an empty conference where nothing ever happens to be told of, so that no
    * email follows from it. A second attempt finds what the first one left: the page is held
@@ -4387,14 +4405,14 @@ test.describe("conference settings", () => {
     ).toHaveCount(0);
     await expect(form.getByRole("checkbox")).toHaveCount(0);
     // What cannot be turned off is said once, under the heading: not again for each of the
-    // six conferences this chair has. (Five, before the conference that test users are tried
-    // in was seeded: spec 04.)
+    // seven conferences this chair has. (Five, before the conference that test users are tried
+    // in was seeded: spec 04. Six, before the one that pictures are tried in: spec 05.)
     const always = emails.getByText(
       "Invitations, sign-in emails and the decisions about your own proposals are always sent: without them you could not take part.",
     );
     await expect(always).toHaveCount(1);
     await expect(always).toBeVisible();
-    await expect(emails.locator("form")).toHaveCount(6);
+    await expect(emails.locator("form")).toHaveCount(7);
     await expect(emails.locator("> *").nth(1)).toHaveText(
       "Invitations, sign-in emails and the decisions about your own proposals are always sent: without them you could not take part.",
     );
@@ -4431,7 +4449,8 @@ test.describe("conference settings", () => {
     ] as const) {
       await chair.goto(`/${lang}/me`);
       const part = chair.getByRole("region", { name: heading });
-      await expect(part.getByRole("group", { name: legend })).toHaveCount(6);
+      // One for each conference this chair has: seven, with the one pictures are tried in.
+      await expect(part.getByRole("group", { name: legend })).toHaveCount(7);
       await expectNoHorizontalScroll(chair);
     }
   });

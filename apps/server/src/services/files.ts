@@ -155,8 +155,8 @@ export async function storedNameIsUsed(db: Db, name: string): Promise<boolean> {
  * file in memory while it is read and worked on, and decoding a picture is the costly part,
  * so both are bounded here, in memory, as the rate limits are:
  * - `enter`: a place for one upload, before any of its body is read. There are FILES.atOnce +
- *   FILES.waiting places, and one person holds two at most; with none free the upload is
- *   refused at once (503 `busy`) and nothing of it is read.
+ *   FILES.waiting places, and one person holds FILES.perPersonAtOnce of them; with none free
+ *   the upload is refused at once (503 `busy`) and nothing of it is read.
  * - `work`: the turn to decode and write a picture again. FILES.atOnce at a time; the others
  *   that hold a place wait.
  */
@@ -169,7 +169,7 @@ export class UploadDesk {
   constructor(
     private readonly atOnce: number = FILES.atOnce,
     private readonly places: number = FILES.atOnce + FILES.waiting,
-    private readonly perPerson = 2,
+    private readonly perPerson: number = FILES.perPersonAtOnce,
   ) {}
 
   /** Take a place, or null where there is none. Call what is returned to give it back. */

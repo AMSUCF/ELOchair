@@ -73,7 +73,7 @@ A conference's form can ask for pictures (a field of kind `files` in its configu
 | One proposal | 20 files and 50 MB on the disk, over all its fields |
 | One picture | 40 million pixels at most; stored no larger than 2560 pixels on a side |
 | One person, and one proposal | 40 uploads and 200 MB read in 15 minutes |
-| The whole server | 10 uploads held at once, 2 pictures worked on at once |
+| The whole server | 10 uploads held at once, one of each person's; 2 pictures worked on at once |
 | The disk | no file is taken while fewer than 500 MB are free |
 
 **The proxy in front has to let a file through.** A request's body may be 10 MB for the one address that takes a file, `POST /api/submissions/<id>/fields/<field>/files`. The Caddy of this stack is set so (`deploy/Caddyfile`). Where nginx sits in front instead, its own limit is 1 MB unless it says otherwise, and a picture over that is refused by nginx before the app sees it. In the `server` block that proxies to ELOchair:

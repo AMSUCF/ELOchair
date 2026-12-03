@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { relative, resolve } from "node:path";
 import { z } from "zod";
 
 const bool = z
@@ -66,6 +67,20 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   }
   if (env.ENABLE_TEST_ENDPOINTS && env.NODE_ENV !== "test") {
     throw new Error("ENABLE_TEST_ENDPOINTS is only allowed when NODE_ENV=test");
+  }
+  // The files people add to proposals are sent by the app alone, to whoever may see them.
+  // Kept inside the directory the web app is served from, they would be sent to anyone who
+  // asked for them by name: the two are never the same place, nor one inside the other.
+  if (env.FILES_DIR && env.WEB_DIST) {
+    const within = (inner: string, outer: string) => {
+      const path = relative(resolve(outer), resolve(inner));
+      return path === "" || (!path.startsWith("..") && !path.startsWith("/"));
+    };
+    if (within(env.FILES_DIR, env.WEB_DIST) || within(env.WEB_DIST, env.FILES_DIR)) {
+      throw new Error(
+        `FILES_DIR (${env.FILES_DIR}) and WEB_DIST (${env.WEB_DIST}) must not be the same directory or one inside the other: the files people add to proposals would be served to anyone`,
+      );
+    }
   }
   return env;
 }
