@@ -32,12 +32,14 @@ import {
   openFileStore,
   smallNameOf,
 } from "./services/fileStore";
-import { readUpload, UploadDesk, uploadMs } from "./services/files";
+import { readUpload, UPLOAD_PACE, UploadDesk, uploadMs } from "./services/files";
 import {
   cleanImage,
   ImageFailed,
   ImageRefused,
   isAnimatedPng,
+  isWholePng,
+  smallCopy,
   sniffKind,
   whyNotWritten,
 } from "./services/images";
@@ -50,6 +52,7 @@ import {
   jpegWithHiddenDetails,
   otherKind,
   plainPicture,
+  pngChunk,
   pngClaiming,
   pngWithText,
   scriptedSvg,
@@ -619,6 +622,58 @@ describe("a picture on arrival", () => {
     s = await add(s, "images", await png("#123456", { width: 3, height: 5 }), "A tiny picture");
     expect([s.files?.[1]?.width, s.files?.[1]?.height]).toEqual([3, 5]);
   }, 60_000);
+
+  it("a PNG that is cut short, even by its last byte, is refused; what follows a complete one is neither read nor kept", async () => {
+    const whole = await png("#123456", { width: 80, height: 80 });
+    expect(isWholePng(whole)).toBe(true);
+    const s = await draft(cookies.owner);
+    const refused = async (what: string, bytes: Uint8Array) => {
+      expect([what, isWholePng(bytes)]).toEqual([what, false]);
+      await expect(cleanImage(bytes, ["png"]), what).rejects.toEqual(
+        new ImageRefused("not_an_image"),
+      );
+      const res = await upload({ cookie: cookies.owner }, s, "images", bytes);
+      expect([what, res.status, res.json.error]).toEqual([what, 422, "not_an_image"]);
+    };
+    // The library itself takes each of these without a word: that is why it is looked for.
+    for (const cut of [1, 2, 10]) {
+      const short = whole.subarray(0, whole.length - cut);
+      expect((await sharp(short, { failOn: "error" }).png().toBuffer()).byteLength).toBeGreaterThan(
+        0,
+      );
+      await refused(`${cut} bytes short`, short);
+    }
+    // The whole last chunk gone, and a cut inside the picture's data.
+    await refused("without its last chunk", whole.subarray(0, whole.length - 12));
+    const data = whole.indexOf("IDAT");
+    expect(data).toBeGreaterThan(0);
+    await refused("cut inside its data", whole.subarray(0, data + 10));
+    // A chunk that says it is longer than what is left of the file: by one byte, and by all
+    // a length can say. The walk stops there.
+    const longer = Buffer.from(whole);
+    longer.writeUInt32BE(longer.readUInt32BE(data - 4) + 13, data - 4);
+    await refused("a chunk one chunk too long", longer);
+    const endless = Buffer.from(whole);
+    endless.writeUInt32BE(0xffffffff, data - 4);
+    await refused("a chunk of four gigabytes", endless);
+    // A last chunk that holds something, and one whose checksum is not a last chunk's.
+    const end = whole.length - 12;
+    const filled = Buffer.concat([whole.subarray(0, end), pngChunk("IEND", Buffer.from("more"))]);
+    await refused("a last chunk with data in it", filled);
+    const unsummed = Buffer.from(whole);
+    unsummed.writeUInt8(unsummed.readUInt8(unsummed.length - 1) ^ 0xff, unsummed.length - 1);
+    await refused("a last chunk with another checksum", unsummed);
+    await refused("its first eight bytes and no chunk", whole.subarray(0, 8));
+    expect(await rowsOf(s.id)).toEqual([]);
+    // Whatever follows a complete last chunk is not the picture's, and is not looked at:
+    // the picture is taken, and nothing of what followed is in what is stored.
+    const tailed = Buffer.concat([whole, scriptTail("AFTERTHEEND")]);
+    expect(isWholePng(tailed)).toBe(true);
+    const kept = await cleanImage(tailed, ["png"]);
+    expect([kept.width, kept.height]).toEqual([80, 80]);
+    expect(kept.data.includes("AFTERTHEEND") || kept.small.includes("AFTERTHEEND")).toBe(false);
+    expect(isWholePng(kept.data)).toBe(true);
+  });
 
   it("an animated picture is refused, in its own words", async () => {
     const s = await draft(cookies.owner);
@@ -1964,77 +2019,92 @@ describe("how much the server keeps, and how a picture is sent", () => {
     expect(counted.usedBytes()).toBe(7);
   });
 
-  it("adding and removing in a loop meets one person's day first, and then the ceiling of the whole directory; neither reads a byte of the picture it refuses", async () => {
-    const own = mkdtempSync(join(tmpdir(), "elochair-files-ceiling-"));
-    // The directory may hold 200 KB; one person may add 80 KB in a day.
-    const ceiling = openFileStore(own, { minFreeMegabytes: 0, maxTotalMegabytes: 200 / 1024 });
-    t.deps.files = ceiling.store;
-    t.deps.limits.storedBytesPerPerson = new Budget(80 * 1024, DAY, () => t.deps.now().getTime());
-    const picture = await noise(100);
+  /** The most an upload to the diagram's field may come to store: what is held for it. */
+  const MOST = MEGABYTE + FILES.smallMaxKilobytes * 1024;
+  /** A store of its own for a test, in a directory of its own, with the limits it names. */
+  const storeOf = (opts: Parameters<typeof openFileStore>[1]) => {
+    const own = mkdtempSync(join(tmpdir(), "elochair-files-own-"));
+    return { own, store: openFileStore(own, { minFreeMegabytes: 0, ...opts }).store };
+  };
+  const dayOf = (megabytes: number) =>
+    new Budget(megabytes * MEGABYTE, DAY, () => t.deps.now().getTime());
+  const held = (who: Who) => t.deps.limits.storedBytesPerPerson.held(ids[who]);
+  const spent = (who: Who) => t.deps.limits.storedBytesPerPerson.spentBy(ids[who]);
+  const onDiskOf = (own: string) =>
+    readdirSync(own).reduce((sum, name) => sum + statSync(join(own, name)).size, 0);
+  /** Add a picture to the diagram of a draft and take it off again, until refused. */
+  const loop = async (who: Who, picture: Buffer) => {
+    let s = await draft(cookies[who]);
+    for (let added = 0; ; added++) {
+      const res = await upload({ cookie: cookies[who] }, s, "diagram", picture);
+      if (res.status !== 201) {
+        // The same answer to a body of which nothing was read.
+        const body = unread();
+        const again = await upload({ cookie: cookies[who] }, s, "diagram", body.stream);
+        expect([again.status, again.json.error]).toEqual([res.status, res.json.error]);
+        expect(body.state.pulled).toBeLessThanOrEqual(1);
+        return { added, refused: res, s };
+      }
+      s = res.json;
+      const file = s.files?.at(-1) as FileView;
+      s = (await remove({ cookie: cookies[who] }, s, file.id)).json;
+    }
+  };
+
+  it("adding and removing in a loop meets one person's day, and then the ceiling of the whole directory; neither number is ever passed, and nothing is read of a picture that is refused", async () => {
+    // The directory may hold 4 MB; one person may add 3 MB in a day. A picture is half a
+    // megabyte, and room for 1.25 MB is held for each while it is on its way.
+    const { own, store: small } = storeOf({ maxTotalMegabytes: 4 });
+    t.deps.files = small;
+    t.deps.limits.storedBytesPerPerson = dayOf(3);
+    const picture = await noise(420);
     try {
-      expect(await health()).toBe("ok");
-      /** Add a picture and take it off again, until refused: how many went in, and the refusal. */
-      const loop = async (who: "owner" | "other" | "co") => {
-        let s = await draft(cookies[who]);
-        for (let added = 0; ; added++) {
-          const res = await upload({ cookie: cookies[who] }, s, "images", picture);
-          if (res.status !== 201) {
-            // The same answer to a body of which nothing was read.
-            const body = unread();
-            const again = await upload({ cookie: cookies[who] }, s, "images", body.stream);
-            expect([again.status, again.json.error]).toEqual([res.status, res.json.error]);
-            expect(body.state.pulled).toBeLessThanOrEqual(1);
-            return { added, refused: res, s };
-          }
-          s = res.json;
-          const file = s.files?.at(-1) as FileView;
-          s = (await remove({ cookie: cookies[who] }, s, file.id)).json;
-        }
-      };
-      // The first person's day is used up after three, though nothing of theirs is left on
-      // any proposal: what they added counts, removed or not.
-      const first = await loop("owner");
-      expect([first.added, first.refused.status, first.refused.json]).toEqual([
-        3,
+      // The first person's day is used up, though nothing of theirs is left on any proposal:
+      // what they added counts, removed or not. And it is used up before it is passed.
+      const first = await loop("owner", picture);
+      expect([first.refused.status, first.refused.json]).toEqual([
         429,
         { error: "daily_limit", megabytes: FILES.megabytesStoredPerDay },
       ]);
+      expect(first.added).toBeGreaterThan(1);
+      expect(spent("owner")).toBeLessThanOrEqual(3 * MEGABYTE);
+      expect(spent("owner") + MOST).toBeGreaterThan(3 * MEGABYTE);
       expect((await auditOf(first.s.id, "file.upload_rate_limited")).map((a) => a.details)).toEqual(
         [{ limit: "megabytes_stored_per_day" }],
       );
       expect(await rowsOf(first.s.id)).toEqual([]);
-      expect(await health()).toBe("ok");
       // A second person fills what is left of the directory: removed pictures are still on
       // the disk, with their small copies, and all of it counts.
       const lines = await logged(async () => {
-        const second = await loop("other");
-        expect(second.refused.status).toBe(429);
-        expect(ceiling.store.usedBytes()).toBeGreaterThanOrEqual(200 * 1024);
-        expect(ceiling.store.usedBytes()).toBe(
-          readdirSync(own).reduce((sum, name) => sum + statSync(join(own, name)).size, 0),
-        );
+        const second = await loop("other", picture);
+        expect([second.refused.status, second.refused.json.error]).toEqual([
+          503,
+          "files_unavailable",
+        ]);
+        expect(second.added).toBeGreaterThan(0);
+        // At the ceiling or under it, never over; and counted as the directory really is.
+        expect(small.usedBytes()).toBeLessThanOrEqual(4 * MEGABYTE);
+        expect(small.usedBytes() + MOST).toBeGreaterThan(4 * MEGABYTE);
+        expect(small.usedBytes()).toBe(onDiskOf(own));
         expect(readdirSync(own).some((name) => name.endsWith("-small.webp"))).toBe(true);
         // A third, who has added nothing today, is refused for the directory's sake, unread;
         // and again, and again: the log says so once.
         for (let again = 0; again < 3; again++) {
-          const third = await loop("co");
-          expect([third.added, third.refused.status, third.refused.json.error]).toEqual([
-            0,
-            503,
-            "files_unavailable",
-          ]);
+          const third = await loop("co", picture);
+          expect([third.added, third.refused.status]).toEqual([0, 503]);
         }
       });
       expect(lines).toHaveLength(1);
       expect(lines[0]).toMatch(
-        /^files: no file is being taken: the directory of files \(.*\) holds 0 MB, which is all it may \(FILES_MAX_TOTAL_MB=0\.1953125\)/,
+        /^files: no file is being taken: the directory of files \(.*\) holds \d MB, with 0 MB more held for uploads on their way, and may hold 4 MB in all \(FILES_MAX_TOTAL_MB\)/,
       );
-      expect(await health()).toBe("store_full");
+      expect([small.reservedBytes(), held("owner"), held("other"), held("co")]).toEqual([
+        0, 0, 0, 0,
+      ]);
       // A day later the sweep has taken what was removed, and files are taken again.
-      await ceiling.store.sweep(t.db, later(DAY + 60_000));
-      expect(ceiling.store.usedBytes()).toBe(0);
-      expect(await health()).toBe("ok");
-      const s = await add(await draft(cookies.co), "images", picture, "Noise", cookies.co);
+      await small.sweep(t.db, later(DAY + 60_000));
+      expect(small.usedBytes()).toBe(0);
+      const s = await add(await draft(cookies.co), "diagram", picture, "Noise", cookies.co);
       expect(s.files).toHaveLength(1);
     } finally {
       t.deps.files = store;
@@ -2042,32 +2112,357 @@ describe("how much the server keeps, and how a picture is sent", () => {
     }
   });
 
-  it("where the disk does not say how much is free, no file is taken: the guard fails closed, and says so", async () => {
-    const blind = openFileStore(dir, { minFreeMegabytes: 0, free: async () => null }).store;
-    t.deps.files = blind;
+  it("two pictures that arrive together at a directory with room for one: one is taken, and the directory stays within what it may hold; so with ten", async () => {
+    const picture = await noise(420);
+    // Room for one upload on its way, and not for two.
+    const one = storeOf({ maxTotalMegabytes: 2 });
+    t.deps.files = one.store;
+    // One person may have ten on their way, for this test: the ten are ten drafts of theirs.
+    t.deps.uploads = new UploadDesk(2, 20, 20);
     try {
-      const s = await draft(cookies.owner);
+      const [a, b] = [await draft(cookies.owner), await draft(cookies.other)];
+      const together = await Promise.all([
+        upload({ cookie: cookies.owner }, a, "diagram", picture),
+        upload({ cookie: cookies.other }, b, "diagram", picture),
+      ]);
+      expect(together.map((r) => r.status).sort()).toEqual([201, 503]);
+      expect(one.store.usedBytes()).toBeLessThanOrEqual(2 * MEGABYTE);
+      expect(one.store.usedBytes()).toBe(onDiskOf(one.own));
+      expect(one.store.reservedBytes()).toBe(0);
+      // What was held for the one that was taken is now what it came to; the next fits, and
+      // the one after that would not: asked one after the other, the answer is the same.
+      const next = together[0]?.status === 201 ? b : a;
+      const who = together[0]?.status === 201 ? "other" : "owner";
+      expect((await upload({ cookie: cookies[who] }, next, "diagram", picture)).status).toBe(201);
+      const third = await upload(
+        { cookie: cookies.co },
+        await draft(cookies.co),
+        "diagram",
+        picture,
+      );
+      expect([third.status, third.json.error]).toEqual([503, "files_unavailable"]);
+      expect(one.store.usedBytes()).toBeLessThanOrEqual(2 * MEGABYTE);
+
+      // Ten at once, at a directory with room for three on their way.
+      const three = storeOf({ maxTotalMegabytes: 4 });
+      t.deps.files = three.store;
+      const drafts = [];
+      for (let n = 0; n < 10; n++) drafts.push(await draft(cookies.owner));
+      const ten = await Promise.all(
+        drafts.map((d) => upload({ cookie: cookies.owner }, d, "diagram", picture)),
+      );
+      expect(ten.map((r) => r.status).sort()).toEqual([201, 201, 201, ...Array(7).fill(503)]);
+      expect(three.store.usedBytes()).toBeLessThanOrEqual(4 * MEGABYTE);
+      expect(three.store.usedBytes()).toBe(onDiskOf(three.own));
+      expect(three.store.reservedBytes()).toBe(0);
+      expect(t.deps.uploads.busy).toBe(0);
+    } finally {
+      t.deps.files = store;
+      t.deps.uploads = new UploadDesk();
+      openLimits();
+    }
+  });
+
+  it("a person just under their day is refused the upload that could pass it, and ten at once never pass it together", async () => {
+    const picture = await noise(420);
+    // Two megabytes in a day: the first picture and the second have room held, the third
+    // has not, although it would have fitted as it turned out. The day is never passed.
+    t.deps.limits.storedBytesPerPerson = dayOf(2);
+    t.deps.uploads = new UploadDesk(2, 20, 20);
+    try {
+      const first = await loop("owner", picture);
+      expect([first.added, first.refused.status, first.refused.json.error]).toEqual([
+        2,
+        429,
+        "daily_limit",
+      ]);
+      expect(spent("owner")).toBeLessThanOrEqual(2 * MEGABYTE);
+      expect(spent("owner") + picture.byteLength).toBeLessThan(2 * MEGABYTE);
+      expect(held("owner")).toBe(0);
+      // Ten at once, from one person, in a day that has room for two on their way.
+      t.deps.limits.storedBytesPerPerson = dayOf((2 * MOST) / MEGABYTE);
+      const drafts = [];
+      for (let n = 0; n < 10; n++) drafts.push(await draft(cookies.other));
+      const ten = await Promise.all(
+        drafts.map((d) => upload({ cookie: cookies.other }, d, "diagram", picture)),
+      );
+      expect(ten.map((r) => r.status).sort()).toEqual([201, 201, ...Array(8).fill(429)]);
+      expect(spent("other")).toBeLessThanOrEqual(2 * MOST);
+      expect(held("other")).toBe(0);
+    } finally {
+      t.deps.uploads = new UploadDesk();
+      openLimits();
+    }
+  });
+
+  it("the disk keeps what must stay free: with exactly that much free no picture is taken, and of two that arrive together where one fits, one is; where the disk does not say, none", async () => {
+    const picture = await noise(420);
+    const s = await draft(cookies.owner);
+    try {
+      // Exactly the floor is free: a picture would leave less.
+      const atTheFloor = storeOf({ minFreeMegabytes: 100, free: async () => 100 });
+      t.deps.files = atTheFloor.store;
       const body = unread();
-      const lines = await logged(async () => {
-        const res = await upload({ cookie: cookies.owner }, s, "images", body.stream);
+      const res = await upload({ cookie: cookies.owner }, s, "diagram", body.stream);
+      expect([res.status, res.json.error]).toEqual([503, "files_unavailable"]);
+      expect(body.state.pulled).toBeLessThanOrEqual(1);
+      expect(await health()).toBe("disk_low");
+      // Room for one upload on its way above the floor, and two arrive.
+      const forOne = storeOf({ minFreeMegabytes: 100, free: async () => 100 + MOST / MEGABYTE });
+      t.deps.files = forOne.store;
+      const two = await Promise.all([
+        upload({ cookie: cookies.owner }, s, "diagram", picture),
+        upload({ cookie: cookies.other }, await draft(cookies.other), "diagram", picture),
+      ]);
+      expect(two.map((r) => r.status).sort()).toEqual([201, 503]);
+      expect(forOne.store.reservedBytes()).toBe(0);
+      // The disk does not say what it has free: the guard is closed, and says so.
+      const blind = storeOf({ free: async () => null });
+      t.deps.files = blind.store;
+      const unseen = unread();
+      const said = await logged(async () => {
+        const res = await upload(
+          { cookie: cookies.co },
+          await draft(cookies.co),
+          "diagram",
+          unseen.stream,
+        );
         expect([res.status, res.json.error]).toEqual([503, "files_unavailable"]);
       });
-      expect(body.state.pulled).toBeLessThanOrEqual(1);
-      expect(lines).toEqual([
-        `files: no file is being taken: the free space on the disk that holds ${dir} cannot be read`,
+      expect(unseen.state.pulled).toBeLessThanOrEqual(1);
+      expect(said).toEqual([
+        `files: no file is being taken: the free space on the disk that holds ${blind.own} cannot be read`,
       ]);
-      expect(await blind.room()).toBe("disk_unknown");
       expect(await health()).toBe("disk_unknown");
-      // And with less free than must stay free.
-      t.deps.files = openFileStore(dir, { minFreeMegabytes: 100, free: async () => 99 }).store;
-      expect(await health()).toBe("disk_low");
-      t.deps.files = openFileStore(dir, { minFreeMegabytes: 100, free: async () => 100 }).store;
+      // What /healthz says is whether a picture of the largest size would be let in.
+      t.deps.files = storeOf({ maxTotalMegabytes: 20 }).store;
       expect(await health()).toBe("ok");
+      t.deps.files = storeOf({ maxTotalMegabytes: 10 }).store;
+      expect(await health()).toBe("store_full");
       t.deps.files = null;
       expect(await health()).toBe("off");
     } finally {
       t.deps.files = store;
+      openLimits();
     }
+  });
+
+  it("what is held for an upload is given back however the upload ends: every refusal there is, a reader that goes away mid-way, and a picture that is taken", async () => {
+    const picture = await noise(420);
+    const mine = { cookie: cookies.owner };
+    let s = await draft(cookies.owner);
+    const realWork = t.deps.uploads.work.bind(t.deps.uploads);
+    const realPut = store.put.bind(store);
+    const pace = { ...UPLOAD_PACE };
+    /** A body that sends a little and then breaks off, as a connection that is lost does. */
+    const lost = () =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(picture.subarray(0, 1000));
+          setTimeout(() => controller.error(new Error("the connection was lost")), 10);
+        },
+      });
+    /** A body that keeps trickling for as long as anyone listens. */
+    const trickle = () => {
+      let timer: ReturnType<typeof setInterval> | undefined;
+      return new ReadableStream<Uint8Array>({
+        start(controller) {
+          timer = setInterval(() => controller.enqueue(new Uint8Array(1)), 5);
+        },
+        cancel() {
+          clearInterval(timer);
+        },
+      });
+    };
+    const endings: [
+      string,
+      number,
+      string,
+      () => Promise<{ status: number; json: { error?: string } }>,
+    ][] = [
+      [
+        "a body over the field's size as it arrives",
+        413,
+        "too_large",
+        () => upload(mine, s, "diagram", Buffer.concat([picture, Buffer.alloc(MEGABYTE)])),
+      ],
+      [
+        "a length that says it is over",
+        413,
+        "too_large",
+        () =>
+          upload(mine, s, "diagram", picture, {
+            headers: { "content-length": String(5 * MEGABYTE) },
+          }),
+      ],
+      ["nothing at all", 400, "empty_file", () => upload(mine, s, "diagram", new Uint8Array(0))],
+      [
+        "a connection lost mid-way",
+        400,
+        "upload_interrupted",
+        () => upload(mine, s, "diagram", lost()),
+      ],
+      [
+        "a body that trickles",
+        408,
+        "upload_timeout",
+        async () => {
+          Object.assign(UPLOAD_PACE, { everyMs: 60, bytes: 1000 });
+          try {
+            return await upload(mine, s, "diagram", trickle());
+          } finally {
+            Object.assign(UPLOAD_PACE, pace);
+          }
+        },
+      ],
+      [
+        "no picture",
+        422,
+        "not_an_image",
+        () => upload(mine, s, "diagram", Buffer.from("no picture")),
+      ],
+      [
+        "a PNG cut short",
+        422,
+        "not_an_image",
+        () => upload(mine, s, "diagram", picture.subarray(0, picture.length - 1)),
+      ],
+      [
+        "a kind the field does not take",
+        422,
+        "kind_not_accepted",
+        async () => upload(mine, s, "diagram", await webp()),
+      ],
+      [
+        "too many pixels",
+        422,
+        "too_many_pixels",
+        () => upload(mine, s, "diagram", pngClaiming(30_000, 30_000)),
+      ],
+      [
+        "an animated picture",
+        422,
+        "animated",
+        async () => upload(mine, s, "diagram", await animatedPng()),
+      ],
+      [
+        "a picture that takes too long",
+        422,
+        "too_slow",
+        async () => {
+          t.deps.uploads.work = async () => {
+            throw new ImageRefused("too_slow");
+          };
+          return upload(mine, s, "diagram", picture);
+        },
+      ],
+      [
+        "the machine failing",
+        500,
+        "internal",
+        async () => {
+          t.deps.uploads.work = async () => {
+            throw new ImageFailed("files: no memory");
+          };
+          return upload(mine, s, "diagram", picture);
+        },
+      ],
+      [
+        "a picture that is over the field's size as stored",
+        413,
+        "too_large",
+        async () => {
+          t.deps.uploads.work = (async () => ({
+            ...(await cleanImage(picture, ["png"])),
+            data: Buffer.alloc(MEGABYTE + 1),
+          })) as typeof t.deps.uploads.work;
+          return upload(mine, s, "diagram", picture);
+        },
+      ],
+      [
+        "the disk refusing the file",
+        500,
+        "internal",
+        async () => {
+          store.put = async () => {
+            throw new Error("EIO: the disk said no");
+          };
+          return upload(mine, s, "diagram", picture);
+        },
+      ],
+      [
+        "the proposal changed while the picture was on its way",
+        409,
+        "stale",
+        async () => {
+          t.deps.uploads.work = (async (fn: () => Promise<unknown>) => {
+            await t.db
+              .update(submissions)
+              .set({ version: s.version + 1 })
+              .where(eq(submissions.id, s.id));
+            return realWork(fn);
+          }) as typeof t.deps.uploads.work;
+          const res = await upload(mine, s, "diagram", picture);
+          s = await read(cookies.owner, s.id);
+          return res;
+        },
+      ],
+    ];
+    const error = console.error;
+    console.error = () => {};
+    try {
+      for (const [what, status, code, send] of endings) {
+        const res = await send();
+        t.deps.uploads.work = realWork;
+        store.put = realPut;
+        expect([what, res.status, res.json.error]).toEqual([what, status, code]);
+        expect([what, store.reservedBytes(), held("owner"), t.deps.uploads.busy]).toEqual([
+          what,
+          0,
+          0,
+          0,
+        ]);
+      }
+      // Refused for the directory's sake, what was held of the person's day is given back;
+      // refused for the day's sake, nothing was held at all.
+      t.deps.files = storeOf({ maxTotalMegabytes: 1 }).store;
+      expect((await upload(mine, s, "diagram", picture)).status).toBe(503);
+      expect(held("owner")).toBe(0);
+      t.deps.files = store;
+      t.deps.limits.storedBytesPerPerson = dayOf(1);
+      expect((await upload(mine, s, "diagram", picture)).status).toBe(429);
+      expect([store.reservedBytes(), held("owner")]).toEqual([0, 0]);
+      openLimits();
+      // Nothing leaked: after all of it a picture is taken, and what was held for it has
+      // become what it came to.
+      const before = store.usedBytes();
+      const taken = await upload(mine, s, "diagram", picture);
+      expect(taken.status).toBe(201);
+      const file = taken.json.files.at(-1) as FileView;
+      expect([store.reservedBytes(), held("owner"), t.deps.uploads.busy]).toEqual([0, 0, 0]);
+      expect(spent("owner")).toBe(store.usedBytes() - before);
+      expect(store.usedBytes() - before).toBeGreaterThan(file.bytes);
+      expect(store.usedBytes() - before).toBeLessThanOrEqual(MOST);
+    } finally {
+      console.error = error;
+      t.deps.uploads.work = realWork;
+      store.put = realPut;
+      Object.assign(UPLOAD_PACE, pace);
+      t.deps.files = store;
+      openLimits();
+    }
+  });
+
+  it("a small copy is never more than it is said to be: one that comes out larger is written again more coarsely, and what cannot be brought within it is not stored", async () => {
+    const data = await noise(480);
+    const usual = await smallCopy(data);
+    expect(usual.byteLength).toBeLessThanOrEqual(FILES.smallMaxKilobytes * 1024);
+    // Held to less than it comes to, it is written more coarsely until it fits.
+    const tight = await smallCopy(data, 30, Math.floor(usual.byteLength / 2));
+    expect(tight.byteLength).toBeLessThanOrEqual(Math.floor(usual.byteLength / 2));
+    expect((await sharp(tight).metadata()).format).toBe("webp");
+    // Held to what nothing fits in, it is the app's failure, and no refusal of the file.
+    await expect(smallCopy(data, 30, 100)).rejects.toBeInstanceOf(ImageFailed);
   });
 
   it("a picture is sent a piece at a time from its open file: forty at once take no memory to speak of, and a reader that goes away leaves no file open", async () => {

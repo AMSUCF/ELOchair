@@ -147,23 +147,29 @@ export const fileRoutes = new Hono<AppEnv>()
       c.header("Retry-After", "10");
       throw new Refusal(503, "busy");
     }
+    /** What is held for this upload, given back when it ends, however it ends. */
+    const giveBack: (() => void)[] = [];
     try {
       await hold("uploads_per_person", deps.limits.uploadsPerPerson.attempt(viewer.personId));
       await hold("uploads_per_proposal", deps.limits.uploadsPerProposal.attempt(id));
       await hold("megabytes_per_person", deps.limits.uploadBytesPerPerson.check(viewer.personId));
       await hold("megabytes_per_proposal", deps.limits.uploadBytesPerProposal.check(id));
-      await hold(
-        "megabytes_stored_per_day",
-        deps.limits.storedBytesPerPerson.check(viewer.personId),
-        "daily_limit",
-      );
-      // Whether the store may take another file at all: it holds less than it may, and the
-      // disk has the room that must stay free. Asked before a byte is read.
-      const room = await store.room();
-      if (room !== "ok") {
-        logNoRoom(store, room);
+      // Room is held for the most this upload could come to store, before a byte of it is
+      // read: its field's limit for the picture, and the most a small copy is. It is let in
+      // only if the person's day and the whole directory have that room, counting what is
+      // held for every upload on its way, and the disk keeps its floor. So none of the three
+      // numbers is passed, by one upload or by ten at once. What is held is given back when
+      // this ends, however it ends; what was stored is on the counts by then.
+      const most = rules.maxBytes + FILES.smallMaxKilobytes * 1024;
+      const day = deps.limits.storedBytesPerPerson.reserve(viewer.personId, most);
+      await hold("megabytes_stored_per_day", day, "daily_limit");
+      giveBack.push(() => deps.limits.storedBytesPerPerson.release(viewer.personId, most));
+      const held = await store.reserve(most);
+      if (!held.ok) {
+        logNoRoom(store, held.room);
         throw new Refusal(503, "files_unavailable");
       }
+      giveBack.push(held.release);
       const bytes = await readUpload(c.req.raw, rules.maxBytes);
       deps.limits.uploadBytesPerPerson.spend(viewer.personId, bytes.byteLength);
       deps.limits.uploadBytesPerProposal.spend(id, bytes.byteLength);
@@ -255,6 +261,7 @@ export const fileRoutes = new Hono<AppEnv>()
         throw err;
       }
     } finally {
+      for (const give of giveBack) give();
       leave();
     }
     return c.json(await projected(c, id), 201);

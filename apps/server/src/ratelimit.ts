@@ -60,7 +60,10 @@ export class RateLimiter {
  * Bounded like it: expired entries are swept once a window, and past `maxKeys` the oldest go.
  */
 export class Budget {
-  private readonly spent = new Map<string, { units: number; resetAt: number; refused: boolean }>();
+  private readonly spent = new Map<
+    string,
+    { units: number; held: number; resetAt: number; refused: boolean }
+  >();
   private lastSweep = 0;
 
   constructor(
@@ -70,7 +73,7 @@ export class Budget {
     private readonly maxKeys = 50_000,
   ) {}
 
-  private entry(key: string): { units: number; resetAt: number; refused: boolean } {
+  private entry(key: string): { units: number; held: number; resetAt: number; refused: boolean } {
     const t = this.now();
     if (t - this.lastSweep >= this.windowMs) {
       for (const [k, v] of this.spent) if (v.resetAt <= t) this.spent.delete(k);
@@ -84,7 +87,7 @@ export class Budget {
       if (oldest === undefined) break;
       this.spent.delete(oldest);
     }
-    const fresh = { units: 0, resetAt: t + this.windowMs, refused: false };
+    const fresh = { units: 0, held: 0, resetAt: t + this.windowMs, refused: false };
     this.spent.set(key, fresh);
     return fresh;
   }
@@ -99,5 +102,40 @@ export class Budget {
 
   spend(key: string, units: number): void {
     this.entry(key).units += Math.max(0, units);
+  }
+
+  /**
+   * Hold `units` for work that is about to start, where the work's cost is known only once it
+   * is done and the limit must never be passed: the most it could cost is held, and the work
+   * is let through only if what is spent, what is held for other work on its way and this
+   * stay within the limit. `release` gives back what was held, whatever became of the work
+   * (what it did cost is recorded by `spend`). So the limit holds for one piece of work and
+   * for ten at once; the price is that the last piece before the limit may be refused
+   * although it would have fitted.
+   */
+  reserve(key: string, units: number): "allowed" | "refused_first" | "refused" {
+    const entry = this.entry(key);
+    if (entry.units + entry.held + units <= this.limit) {
+      entry.held += units;
+      return "allowed";
+    }
+    if (entry.refused) return "refused";
+    entry.refused = true;
+    return "refused_first";
+  }
+
+  release(key: string, units: number): void {
+    const entry = this.entry(key);
+    entry.held = Math.max(0, entry.held - units);
+  }
+
+  /** What is held for this key's work on its way. */
+  held(key: string): number {
+    return this.entry(key).held;
+  }
+
+  /** What this key has spent in its window. */
+  spentBy(key: string): number {
+    return this.entry(key).units;
   }
 }

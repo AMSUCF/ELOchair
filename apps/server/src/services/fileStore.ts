@@ -36,6 +36,11 @@ import { submissionFiles } from "../db/schema";
  *   to what the directory holds by every sweep (at start and each hour). So it cannot drift
  *   for longer than an hour, and only by what something other than the app put in or took
  *   out (restore-files, an operator).
+ * - An upload is let in only with room reserved for the most it could come to store
+ *   (`reserve`): what is stored, what is reserved for uploads on their way and this one stay
+ *   within the ceiling, and the disk keeps its floor with all of that taken off what is free.
+ *   So neither number is passed, by one upload or by ten at once. The reservation is given
+ *   back when the upload ends, however it ends; what was stored is on the count by then.
  * - A file is sent as a stream from its open handle, a piece at a time: never read whole
  *   into memory.
  */
@@ -44,6 +49,8 @@ import { submissionFiles } from "../db/schema";
 const STORED = /^[0-9a-f]{32}\.(jpg|png|webp)$/;
 /** A picture's small copy: the picture's digits, and always a WebP. */
 const SMALL = /^[0-9a-f]{32}-small\.webp$/;
+/** The most a picture and its small copy can come to on the disk, whatever field they are for. */
+const LARGEST = FILES.maxMegabytes * MEGABYTE + FILES.smallMaxKilobytes * 1024;
 /** How much of a file is read, and held in memory, for each piece that is sent. */
 const PIECE = 64 * 1024;
 /** A file that is still being written. One that stays is from an upload that never finished. */
@@ -78,6 +85,17 @@ export type FileStore = {
   readonly sending: number;
   /** Bytes the directory holds, everything in it counted. */
   usedBytes(): number;
+  /** Bytes held for uploads that are on their way. */
+  reservedBytes(): number;
+  /**
+   * Hold room for an upload that may come to store `bytes` at most, before any of it is
+   * read. It is let in only if what is stored, what is held for the others on their way and
+   * this stay within the ceiling, and the disk keeps its floor with all that is held taken
+   * off what it has free. `release` gives the room back, once, however the upload ended.
+   */
+  reserve(
+    bytes: number,
+  ): Promise<{ ok: true; release: () => void } | { ok: false; room: Exclude<Room, "ok"> }>;
   /**
    * Remove a picture and its small copy now: for an upload whose row was never written. Safe
    * on a missing file.
@@ -91,8 +109,9 @@ export type FileStore = {
   /** Megabytes free on the disk that holds the directory, or null where it cannot be told. */
   freeMegabytes(): Promise<number | null>;
   /**
-   * Whether another file may be taken: the store holds less than it may in all, and the disk
-   * has the room that must stay free. Where the free space cannot be read, the answer is no.
+   * Whether a picture of the largest size the app takes would be let in now (`reserve`,
+   * without holding anything): for the health check and the log. Where the free space
+   * cannot be read, the answer is no.
    */
   room(): Promise<Room>;
   /**
@@ -169,6 +188,31 @@ function makeStore(
     if (entry.isFile()) used += lstatSync(join(dir, entry.name)).size;
   }
   let sending = 0;
+  /** Bytes held for uploads on their way: the most each could come to store. */
+  let reserved = 0;
+  /** The asking for room that is going on now: the next waits for it. */
+  let asking: Promise<void> = Promise.resolve();
+  /** Bytes free on the disk, or null where that cannot be told. */
+  const freeBytes = async (): Promise<number | null> => {
+    if (opts.free) {
+      const megabytes = await opts.free();
+      return megabytes === null ? null : megabytes * MEGABYTE;
+    }
+    try {
+      const disk = await statfs(dir);
+      return Number(disk.bavail) * Number(disk.bsize);
+    } catch {
+      return null;
+    }
+  };
+  /** Why `bytes` more, on top of what is stored and held, may not be taken; or "ok". */
+  const fits = async (bytes: number): Promise<Room> => {
+    if (used + reserved + bytes > maxTotalMegabytes * MEGABYTE) return "store_full";
+    const free = await freeBytes();
+    // Closed where the disk does not say what it has: this is a guard, and it guards.
+    if (free === null) return "disk_unknown";
+    return free - reserved - bytes >= minFreeMegabytes * MEGABYTE ? "ok" : "disk_low";
+  };
   /** The only way a path is made: the directory and a name of this module's own making. */
   const at = (name: string): string => {
     if (!STORED.test(name) && !SMALL.test(name) && !UNFINISHED.test(name)) {
@@ -339,6 +383,32 @@ function makeStore(
 
     usedBytes: () => used,
 
+    reservedBytes: () => reserved,
+
+    reserve(bytes) {
+      // One at a time: asked and held in one step, so that of two uploads that arrive
+      // together the second is asked with what the first holds already counted.
+      const decided = asking.then(async () => {
+        const room = await fits(bytes).catch(() => "disk_unknown" as const);
+        if (room !== "ok") return { ok: false as const, room };
+        reserved += bytes;
+        let given = false;
+        return {
+          ok: true as const,
+          release: () => {
+            if (given) return;
+            given = true;
+            reserved = Math.max(0, reserved - bytes);
+          },
+        };
+      });
+      asking = decided.then(
+        () => {},
+        () => {},
+      );
+      return decided;
+    },
+
     limits: { maxTotalMegabytes, minFreeMegabytes },
 
     async discard(name) {
@@ -357,22 +427,11 @@ function makeStore(
     },
 
     async freeMegabytes() {
-      if (opts.free) return opts.free();
-      try {
-        const disk = await statfs(dir);
-        return Math.floor((Number(disk.bavail) * Number(disk.bsize)) / MEGABYTE);
-      } catch {
-        return null;
-      }
+      const free = await freeBytes();
+      return free === null ? null : Math.floor(free / MEGABYTE);
     },
 
-    async room() {
-      if (used >= maxTotalMegabytes * MEGABYTE) return "store_full";
-      const free = await store.freeMegabytes();
-      // Closed where the disk does not say what it has: this is a guard, and it guards.
-      if (free === null) return "disk_unknown";
-      return free >= minFreeMegabytes ? "ok" : "disk_low";
-    },
+    room: () => fits(LARGEST),
 
     async sweep(db, now) {
       // The directory first, the rows afterwards: a file whose row is written in between is

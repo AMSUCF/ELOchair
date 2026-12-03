@@ -72,7 +72,7 @@ A conference's form can ask for pictures (a field of kind `files` in its configu
 | One field | 10 files at most; a field may set fewer (`maxFiles`) |
 | One proposal | 20 files and 50 MB on the disk, over all its fields |
 | One picture | 40 million pixels at most; stored no larger than 2560 pixels on a side |
-| Its small copy | a WebP no larger than 480 pixels on a side, made with it, for lists; a few tens of kilobytes, counted toward none of the limits above |
+| Its small copy | a WebP no larger than 480 pixels on a side, made with it, for lists; a few tens of kilobytes and never more than 256 KB, counted toward none of the limits above |
 | One person, and one proposal | 40 uploads and 200 MB read in 15 minutes |
 | One person, in a day | 250 MB added to the disk as stored, counting what they removed since |
 | The whole server | 10 uploads held at once, one of each person's; 2 pictures worked on at once |
@@ -93,6 +93,7 @@ That is the app's ceiling and no more. A larger number there (a site that alread
 - `FILES_MAX_TOTAL_MB` (default `5120`): the most the volume of files may hold in all. At it no file is taken until files have left (a removed file leaves a day after it was removed) or the number is raised. Raise it where the conference needs more and the disk has it: allow the same again for the copies in `deploy/backups/files/`. Set it in `deploy/.env` and start the app again (`up -d app`, or `up -d app backup` where services are named).
 - `FILES_MIN_FREE_MB` (default `5120`): what must stay free on the disk that holds the volume. The disk is shared with the database, the backups and whatever else the machine runs; lower it only on a disk that is the files' own.
 - **When either is reached**: whoever adds a picture is told "This site cannot take pictures at the moment. Please write to …" (the conference's contact address); the app's log says why, once a minute at most (`files: no file is being taken: …`, with the number that was reached and the setting's name); and `GET /healthz` answers `"files": "store_full"`, `"disk_low"` or `"disk_unknown"` in place of `"ok"` (the app itself stays healthy: only uploads are refused).
+- **Neither number is ever passed.** Before a picture is read, room is held for the most it could come to (its field's limit, and 256 KB for its small copy), counting what is held for every other upload on its way; a picture that could take the volume over `FILES_MAX_TOTAL_MB`, or the disk under `FILES_MIN_FREE_MB`, is refused unread. So the last picture before a limit may be refused although it would have fitted: with the default field limit of 10 MB, uploads to such a field stop about 10 MB short of either number.
 - One person can add 250 MB a day at most, as stored, whether or not they remove it again; so no single account can fill the volume, and twenty of them need a day to reach the default ceiling. That count is kept in memory: a restart of the app forgets it, and the ceiling, which is measured from the volume, is not forgotten.
 
 **Watch the disk.** Pictures are the one thing here that grows with use. A full disk stops the database too, so the app stops taking files while 5 GB are still free (or what `FILES_MIN_FREE_MB` says), and its log says so (`files: no file is being taken: fewer than 5120 MB are free …`). Look now and then, and before a deadline:

@@ -85,6 +85,32 @@ export function sniffKind(bytes: Uint8Array): FileKind | null {
   return null;
 }
 
+/** The checksum of a PNG's last chunk, which holds nothing: the same in every PNG. */
+const PNG_END = [0xae, 0x42, 0x60, 0x82];
+
+/**
+ * Whether a PNG is whole: its chunks follow one another to a complete last one (`IEND`: no
+ * data, the four letters, its checksum), each within the file. The library reads a PNG that
+ * is cut off inside or just before that last chunk without a word, so it is looked for here.
+ * One pass over the chunks' headers, which stops at the first whose length points past the
+ * end of the file. What follows a complete `IEND` is not looked at: it is not part of the
+ * picture, and is never read or kept.
+ */
+export function isWholePng(bytes: Uint8Array): boolean {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let at = 8;
+  // A chunk is a length, four letters, the data and a checksum.
+  while (at + 12 <= bytes.length) {
+    const length = view.getUint32(at);
+    if (at + 12 + length > bytes.length) return false;
+    if (startsWith(bytes, at + 4, 0x49, 0x45, 0x4e, 0x44)) {
+      return length === 0 && startsWith(bytes, at + 8, ...PNG_END);
+    }
+    at += 12 + length;
+  }
+  return false;
+}
+
 /**
  * Whether a PNG says it is animated (an `acTL` chunk before its first image data). The
  * library reads such a file as its first picture and says nothing, so it is looked for here.
@@ -151,6 +177,8 @@ export async function cleanImage(
   const kind = sniffKind(bytes);
   if (!kind) throw new ImageRefused("not_an_image");
   if (!accept.includes(kind)) throw new ImageRefused("kind_not_accepted");
+  // A PNG that is cut short, even by its last byte, is not one that can be read.
+  if (kind === "png" && !isWholePng(bytes)) throw new ImageRefused("not_an_image");
   if (kind === "png" && isAnimatedPng(bytes)) throw new ImageRefused("animated");
 
   const input = () =>
@@ -214,8 +242,33 @@ export async function cleanImage(
     throw new ImageRefused(why);
   }
   try {
-    // The small copy is made from what was just written: the app's own picture, upright, in
-    // sRGB, within the largest size kept. The file as it came is decoded once and no more.
+    const small = await smallCopy(data, seconds);
+    return { kind, data, width: size.width, height: size.height, small };
+  } catch (err) {
+    if (err instanceof ImageFailed) throw err;
+    if (whyNotWritten(err) === "too_slow") {
+      console.error(`files: the small copy of ${what} was not made within ${seconds} seconds`);
+      throw new ImageRefused("too_slow");
+    }
+    // The picture was the app's own by now: this is no fault of the file's.
+    throw new ImageFailed(`files: the small copy of ${what} could not be made: ${said(err)}`);
+  }
+}
+
+/**
+ * The small copy of a picture, for lists: a WebP no larger than FILES.smallEdge on a side,
+ * made from the picture as the app wrote it (upright, in sRGB, within the largest size kept;
+ * the file as it came is decoded once and no more). It is never more than `maxBytes`: what
+ * an upload may come to store is counted before it arrives, and the small copy's share of
+ * that has to be true. One that comes out larger is written again more coarsely, and one
+ * that cannot be brought within it is the app's failure, and no picture is stored.
+ */
+export async function smallCopy(
+  data: Uint8Array,
+  seconds: number = SECONDS,
+  maxBytes: number = FILES.smallMaxKilobytes * 1024,
+): Promise<Buffer> {
+  for (const quality of [75, 50, 25, 10]) {
     const small = await sharp(data, { limitInputPixels: FILES.maxPixels, failOn: "error" })
       .resize({
         width: FILES.smallEdge,
@@ -224,17 +277,11 @@ export async function cleanImage(
         withoutEnlargement: true,
       })
       .timeout({ seconds })
-      .webp({ quality: 75 })
+      .webp({ quality })
       .toBuffer();
-    return { kind, data, width: size.width, height: size.height, small };
-  } catch (err) {
-    if (whyNotWritten(err) === "too_slow") {
-      console.error(`files: the small copy of ${what} was not made within ${seconds} seconds`);
-      throw new ImageRefused("too_slow");
-    }
-    // The picture was the app's own by now: this is no fault of the file's.
-    throw new ImageFailed(`files: the small copy of ${what} could not be made: ${said(err)}`);
+    if (small.byteLength <= maxBytes) return small;
   }
+  throw new ImageFailed(`files: no small copy of a picture comes within ${maxBytes} bytes`);
 }
 
 /** A picture of one colour, made here: for fixtures and tests, which use no real photograph. */

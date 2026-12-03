@@ -53,6 +53,12 @@ export const FILES = {
    * It is the app's own (a WebP of a few tens of kilobytes) and counts toward no limit above.
    */
   smallEdge: 480,
+  /**
+   * The most kilobytes a small copy is ever stored as. It is written smaller until it is
+   * within this, so that what an upload may come to store is known before it arrives: its
+   * field's limit for the picture, and this for the small copy.
+   */
+  smallMaxKilobytes: 256,
   /** The most characters of a picture's description. */
   descriptionChars: 500,
   /** Hours a file stays on the disk after its row is gone, so that no backup lacks it. */

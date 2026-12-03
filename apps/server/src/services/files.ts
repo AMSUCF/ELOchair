@@ -310,9 +310,9 @@ export function logNoRoom(store: FileStore, room: Exclude<Room, "ok">, now = Dat
   const { maxTotalMegabytes, minFreeMegabytes } = store.limits;
   const why =
     room === "store_full"
-      ? `the directory of files (${store.dir}) holds ${Math.round(store.usedBytes() / MEGABYTE)} MB, which is all it may (FILES_MAX_TOTAL_MB=${maxTotalMegabytes}). Removed files leave it a day after they were removed; raise the number in deploy/.env if the disk has the room`
+      ? `the directory of files (${store.dir}) holds ${Math.round(store.usedBytes() / MEGABYTE)} MB, with ${Math.round(store.reservedBytes() / MEGABYTE)} MB more held for uploads on their way, and may hold ${maxTotalMegabytes} MB in all (FILES_MAX_TOTAL_MB): there is no room for another picture. Removed files leave it a day after they were removed; raise the number in deploy/.env if the disk has the room`
       : room === "disk_low"
-        ? `fewer than ${minFreeMegabytes} MB are free on the disk that holds ${store.dir} (FILES_MIN_FREE_MB)`
+        ? `another picture would leave fewer than ${minFreeMegabytes} MB free on the disk that holds ${store.dir} (FILES_MIN_FREE_MB)`
         : `the free space on the disk that holds ${store.dir} cannot be read`;
   console.error(`files: no file is being taken: ${why}`);
 }
