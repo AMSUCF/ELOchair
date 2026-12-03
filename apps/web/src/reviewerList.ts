@@ -270,42 +270,70 @@ const LANGUAGE_ALSO: Readonly<Record<string, string>> = {
   farsi: "fa",
 };
 
+/** One part of a cell of languages, as it was read. */
+type LanguageRead = {
+  /** The language of the list it names, or null. */
+  code: string | null;
+  /** What stood in brackets after the name and is no part of the entry, brackets and all. */
+  leftOut: string[];
+};
+
 /**
  * One language by its name in any of the app's languages, or by its code in the list.
  *
- * What stands in brackets after a name says which kind is meant ("Portuguese (Brazil)",
- * "Chinese (Mandarin)"), and the list holds no kinds: the name before the brackets is the
- * language the person said. Unless the two together are an entry of the list themselves:
- * "Norwegian (Nynorsk)" is Norwegian Nynorsk, not Norwegian.
+ * What stands in brackets after a name says which kind is meant, or how well it is spoken
+ * ("Portuguese (Brazil)", "Chinese (Cantonese)", "Spanish (native)"), and the list holds
+ * neither. The name before the brackets is the language the person said, and it is taken; what
+ * the brackets say is NOT DROPPED SILENTLY: it is given back as left out, for the row to say,
+ * whatever it is ("(Brazil)" as much as "(Cantonese)": the page keeps no list of what does not
+ * matter). Where the two together are an entry of the list themselves, they are that entry,
+ * which is exactly what was said, and nothing is left out: "Norwegian (Nynorsk)" is Norwegian
+ * Nynorsk.
  */
-function oneLanguage(text: string, lang: Lang): string | null {
+function readLanguage(text: string, lang: Lang): LanguageRead {
   const typed = clean(text);
-  if (!typed) return null;
+  const none: LanguageRead = { code: null, leftOut: [] };
+  if (!typed) return none;
   const named = (name: string): string | null =>
     languageCode(name, lang) ?? LANGUAGE_ALSO[plain(name)] ?? null;
   const whole = named(typed);
-  if (whole) return whole;
-  const inside = [...typed.matchAll(/\(([^()]*)\)/g)].map((m) => clean(m[1] ?? "")).join(" ");
+  if (whole) return { code: whole, leftOut: [] };
+  const brackets = typed.match(/\([^()]*\)/g) ?? [];
   const outside = clean(typed.replace(/\([^()]*\)/g, " "));
-  if (!outside || outside === typed) return null;
-  return (
-    (inside ? (named(`${outside} ${inside}`) ?? named(`${inside} ${outside}`)) : null) ??
-    named(outside)
-  );
+  if (brackets.length === 0 || !outside) return none;
+  const inside = brackets.map((b) => clean(b.slice(1, -1))).join(" ");
+  const together = inside ? (named(`${outside} ${inside}`) ?? named(`${inside} ${outside}`)) : null;
+  if (together) return { code: together, leftOut: [] };
+  const code = named(outside);
+  // Brackets with nothing in them say nothing, and are not shown.
+  return code ? { code, leftOut: brackets.filter((b) => says(b) !== "") } : none;
 }
 
-/** What stands between two languages in one cell: punctuation, or "and" in the three languages. */
-const BETWEEN_LANGUAGES = /\s*[,;/|·&+\n]\s*|\s+(?:and|y|e|et)\s+/iu;
+/** The language one part of a cell names, whatever else the part says. */
+const oneLanguage = (text: string, lang: Lang): string | null => readLanguage(text, lang).code;
 
 /**
- * The languages a cell names, as codes, each once, and what in it is no language of the list.
- * The cell as a whole is tried first ("Norwegian Bokmål"), then its parts between commas,
- * semicolons, slashes or "and", then its words ("en es"). No more are kept than a profile takes:
- * the others are given back with what was not understood.
+ * What stands between two languages in one cell: punctuation, a dash with a space on either
+ * side ("English - fluent": a hyphen, or a longer dash), or "and" in the three languages.
  */
-export function parseLanguages(text: string, lang: Lang): { codes: string[]; unknown: string[] } {
+const BETWEEN_LANGUAGES = /\s*[,;/|·&+\n]\s*|\s+[-\u{2013}\u{2014}]\s+|\s+(?:and|y|e|et)\s+/iu;
+
+/**
+ * The languages a cell names, and everything else it says.
+ * - `codes`: the languages, as codes, each once.
+ * - `unknown`: what is not kept, in the order it was written, for the row to say: a part that
+ *   is no language of the list, and what stood in brackets after one that is.
+ * - `strangers`: how many of those are parts that named no language at all.
+ * The cell as a whole is tried first ("Norwegian Bokmål"), then its parts between commas,
+ * semicolons, slashes, dashes or "and", then its words ("en es"). No more are kept than a
+ * profile takes: the others are given back with what was not understood.
+ */
+function languagesIn(
+  text: string,
+  lang: Lang,
+): { codes: string[]; unknown: string[]; strangers: number } {
   const typed = clean(text);
-  if (!says(typed)) return { codes: [], unknown: [] };
+  if (!says(typed)) return { codes: [], unknown: [], strangers: 0 };
   const whole = oneLanguage(typed, lang);
   let parts = whole ? [typed] : typed.split(BETWEEN_LANGUAGES).map(clean).filter(Boolean);
   // Words with nothing between them ("en es pt", "English Spanish"): only if every one is known.
@@ -315,13 +343,31 @@ export function parseLanguages(text: string, lang: Lang): { codes: string[]; unk
   }
   const codes: string[] = [];
   const unknown: string[] = [];
+  let strangers = 0;
   for (const part of parts) {
-    const code = oneLanguage(part, lang);
-    if (!code) unknown.push(part);
-    else if (codes.includes(code)) continue;
-    else if (codes.length >= ROLE_INVITATIONS.listLanguages) unknown.push(part);
-    else codes.push(code);
+    const { code, leftOut } = readLanguage(part, lang);
+    if (!code) {
+      unknown.push(part);
+      strangers += 1;
+    } else if (!codes.includes(code) && codes.length >= ROLE_INVITATIONS.listLanguages) {
+      // One language more than a profile takes: the part is given back as it was written.
+      unknown.push(part);
+      strangers += 1;
+    } else {
+      if (!codes.includes(code)) codes.push(code);
+      unknown.push(...leftOut);
+    }
   }
+  return { codes, unknown, strangers };
+}
+
+/**
+ * The languages a cell names, as codes, each once, and what in it is not kept: what is no
+ * language of the list, and what stood in brackets after one that is (languagesIn). Nothing a
+ * person wrote about a language is dropped without being given back here.
+ */
+export function parseLanguages(text: string, lang: Lang): { codes: string[]; unknown: string[] } {
+  const { codes, unknown } = languagesIn(text, lang);
   return { codes, unknown };
 }
 
@@ -1104,9 +1150,11 @@ export function recognizeList(
   // A name that fits several countries is still a country's name: the column is the country's.
   const isCountry = (cell: string) => countryCell(cell, lang);
   const isLanguages = (cell: string) => {
-    const { codes, unknown } = parseLanguages(cell, lang);
+    // What a language's brackets say ("Portuguese (Brazil)") does not make the cell less a
+    // cell of languages: only a part that names no language at all does.
+    const { codes, strangers } = languagesIn(cell, lang);
     // A column of short words with one capital ("Li", "An") is names before it is codes.
-    return codes.length > 0 && unknown.length === 0 && !/^\p{Lu}\p{Ll}{1,2}$/u.test(cell);
+    return codes.length > 0 && strangers === 0 && !/^\p{Lu}\p{Ll}{1,2}$/u.test(cell);
   };
 
   if (!taken("email")) {

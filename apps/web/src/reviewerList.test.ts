@@ -656,6 +656,48 @@ describe("a country", () => {
     }
   });
 
+  it("with something in brackets or after it, is not narrowed to the part that is known: all of it is given back", () => {
+    // None of these is a name the lists have as it stands, and none is cut down to one that is.
+    const whole = [
+      "Korea (South)",
+      "Congo (Kinshasa)",
+      "Georgia (country)",
+      "Georgia (US)",
+      "Colombia (Bogotá)",
+      "Bogotá, Colombia",
+      "Colombia, Bogotá",
+      "Brazil - São Paulo",
+      "USA (California)",
+      "United States (USA)",
+      "México (MX)",
+      "CO (Colombia)",
+      "Spain / Portugal",
+    ];
+    for (const lang of LANGS) {
+      for (const text of whole) {
+        expect(readCountry(text, lang), text).toMatchObject({ code: null, candidates: [] });
+      }
+    }
+    const { roles, rows } = read(
+      ["Email\tCountry", ...whole.map((text, i) => `p${i}@example.org\t${text}`)].join("\n"),
+    );
+    expect(roles).toEqual(["email", "country"]);
+    // Each row has no country, and says what it was given, whole.
+    expect(rows.map((r) => [r.country, r.countryUnknown, r.countryChoice])).toEqual(
+      whole.map((text) => [null, text, null]),
+    );
+    // What is exactly a name of the list is that country: a dash that is in the name, an
+    // article before it, a full stop after it.
+    for (const [text, code] of [
+      ["Congo - Kinshasa", "CD"],
+      ["Congo - Brazzaville", "CG"],
+      ["the United Kingdom", "GB"],
+      ["Mexico.", "MX"],
+    ] as const) {
+      expect(readCountry(text, "en"), text).toMatchObject({ code, candidates: [] });
+    }
+  });
+
   it("is never guessed: what names no country, or more than one, is given back as typed", () => {
     for (const text of ["Atlantis", "Korea", "Congo", "Colomb", "co", "Europe", "N/A", ""]) {
       expect(parseCountry(text, "en"), text).toBeNull();
@@ -728,8 +770,7 @@ describe("the languages", () => {
       ["español y portugués", ["es", "pt"]],
       ["Português e Inglês", ["pt", "en"]],
       ["English and Spanish & French", ["en", "es", "fr"]],
-      ["Spanish (native), English (fluent)", ["es", "en"]],
-      ["Chinese (Mandarin)", ["zh"]],
+      ["English - Spanish", ["en", "es"]],
       ["Castellano", ["es"]],
       ["Castilian", ["es"]],
       ["Castelhano", ["es"]],
@@ -757,20 +798,6 @@ describe("the languages", () => {
       unknown: ["a bit of Spanish"],
     });
     expect(parseLanguages("many", "en")).toEqual({ codes: [], unknown: ["many"] });
-    // In brackets after a name is the kind that is meant, which the list does not hold; but
-    // where the two together are an entry of the list, they are that entry and no other.
-    for (const [text, codes] of [
-      ["Portuguese (Brazil)", ["pt"]],
-      ["English (US)", ["en"]],
-      ["French (CA)", ["fr"]],
-      ["Norwegian", ["no"]],
-      ["Norwegian (Nynorsk)", ["nn"]],
-      ["Norwegian (Bokmål)", ["nb"]],
-      ["Sami (Northern)", ["se"]],
-      ["Gaelic (Scottish)", ["gd"]],
-    ] as const) {
-      expect(parseLanguages(text, "en"), text).toEqual({ codes, unknown: [] });
-    }
     expect(parseLanguages("(Mandarin)", "en")).toEqual({ codes: [], unknown: ["(Mandarin)"] });
     // A language the list does not have is not rewritten into one it has.
     for (const lang of LANGS) {
@@ -791,6 +818,114 @@ describe("the languages", () => {
     }
     // A code that is in no list of the app is not one the page knows.
     expect(parseLanguages("quc, pt-BR", "en")).toEqual({ codes: [], unknown: ["quc", "pt-BR"] });
+  });
+
+  it("nothing a person wrote about a language is dropped without being given back", () => {
+    // The language before the brackets is taken, and what the brackets say is given back as
+    // left out, whatever it is: a kind of the language, a place, a level.
+    const narrowed: [string, string[], string[]][] = [
+      ["Chinese (Cantonese)", ["zh"], ["(Cantonese)"]],
+      ["Portuguese (Brazil)", ["pt"], ["(Brazil)"]],
+      ["Chinese (Mandarin)", ["zh"], ["(Mandarin)"]],
+      ["Spanish (native)", ["es"], ["(native)"]],
+      ["French (B2)", ["fr"], ["(B2)"]],
+      ["English (US)", ["en"], ["(US)"]],
+      ["French (CA)", ["fr"], ["(CA)"]],
+      ["Spanish (native), English (fluent)", ["es", "en"], ["(native)", "(fluent)"]],
+      ["Chinese (Mandarin), English", ["zh", "en"], ["(Mandarin)"]],
+      ["English and Spanish (Latin America)", ["en", "es"], ["(Latin America)"]],
+      // Said twice with two kinds: one language, and both kinds given back.
+      ["Chinese (Cantonese); Chinese (Mandarin)", ["zh"], ["(Cantonese)", "(Mandarin)"]],
+      ["Chinese (Mandarin) (native)", ["zh"], ["(Mandarin)", "(native)"]],
+      // In the order it was written, among what is no language at all.
+      ["Klingon, Chinese (Cantonese), Elvish", ["zh"], ["Klingon", "(Cantonese)", "Elvish"]],
+      // After a dash, a slash or a comma, what is no language is given back in the same way.
+      ["English - fluent", ["en"], ["fluent"]],
+      ["English \u{2013} fluent", ["en"], ["fluent"]],
+      ["English \u{2014} fluent", ["en"], ["fluent"]],
+      ["English/fluent", ["en"], ["fluent"]],
+      ["English, fluent", ["en"], ["fluent"]],
+      ["Chinese - Cantonese", ["zh"], ["Cantonese"]],
+      // Where no part of it is a name the page knows, all of it is given back.
+      ["Français (B2)", [], ["Français (B2)"]],
+      ["Spanish: native", [], ["Spanish: native"]],
+      ["native Spanish", [], ["native Spanish"]],
+      ["Spanish [native]", [], ["Spanish [native]"]],
+      ["Cantonese (Chinese)", [], ["Cantonese (Chinese)"]],
+      // A dash without spaces is part of a word, not something between two.
+      ["Serbo-Croatian", [], ["Serbo-Croatian"]],
+    ];
+    for (const lang of LANGS) {
+      for (const [text, codes, unknown] of narrowed) {
+        expect(parseLanguages(text, lang), text).toEqual({ codes, unknown });
+      }
+    }
+    // What is exactly an entry of the list is that entry, and nothing of it is left out:
+    // brackets that are part of a name the list has, or that make one with what is before them.
+    const exact: [string, string[]][] = [
+      ["Norwegian", ["no"]],
+      ["Norwegian (Nynorsk)", ["nn"]],
+      ["Norwegian (Bokmål)", ["nb"]],
+      ["Sami (Northern)", ["se"]],
+      ["Gaelic (Scottish)", ["gd"]],
+      ["Akan (ak)", ["ak"]],
+      ["Twi (tw)", ["tw"]],
+      ["Nahuatl (nah)", ["nah"]],
+      // Brackets that say nothing say nothing.
+      ["Spanish ()", ["es"]],
+    ];
+    for (const [text, codes] of exact) {
+      expect(parseLanguages(text, "en"), text).toEqual({ codes, unknown: [] });
+    }
+  });
+
+  it("a row says what was left out of its languages, counts as a row to look at, and sends only the language", () => {
+    // The two the reviewer tried, under headings, and one row with nothing left out.
+    const { roles, rows } = read(
+      [
+        "Email\tLanguages",
+        "ana@example.org\tChinese (Cantonese)",
+        "joao@example.org\tPortuguese (Brazil)",
+        "kim@example.org\tSpanish; English",
+      ].join("\n"),
+    );
+    expect(roles).toEqual(["email", "languages"]);
+    expect(rows.map((r) => [r.languages, r.languagesUnknown])).toEqual([
+      [["zh"], ["(Cantonese)"]],
+      [["pt"], ["(Brazil)"]],
+      [["es", "en"], []],
+    ]);
+    // What the page counts as "rows with a language that was not understood": the first two.
+    expect(rows.filter((r) => r.languagesUnknown.length > 0)).toHaveLength(2);
+    // What was left out keeps a row from nothing, and is not sent.
+    expect(rows.map((r) => r.problem)).toEqual([null, null, null]);
+    expect(sentRow(rows[0] as ListRow, "en")).toEqual({
+      email: "ana@example.org",
+      languages: ["zh"],
+      lang: "en",
+    });
+    // The row's form holds both, and read again it is the same row: nothing is lost on the way
+    // through "Edit", and nothing is said twice.
+    expect((rows[0] as ListRow).text.languages).toBe("Chinese, (Cantonese)");
+    for (const row of rows) expect(understand(row.text, row.line, "en")).toEqual(row);
+    // The text that is given back holds what is kept, and is read again as the same rows.
+    for (const lang of LANGS) expect(people(listAsText(rows, lang), lang)).toEqual(rows.map(said));
+    expect(listAsText(rows, "en").split("\n")[1]).toBe('"ana@example.org","","","","Chinese"');
+
+    // Without headings too, a column of languages with their kinds is the languages' column.
+    const bare = read(
+      [
+        "ana@example.org,Portuguese (Brazil)",
+        "joao@example.org,English (US)",
+        "kim@example.org,Spanish (Mexico)",
+      ].join("\n"),
+    );
+    expect(bare.roles).toEqual(["email", "languages"]);
+    expect(bare.rows.map((r) => [r.languages, r.languagesUnknown])).toEqual([
+      [["pt"], ["(Brazil)"]],
+      [["en"], ["(US)"]],
+      [["es"], ["(Mexico)"]],
+    ]);
   });
 
   it("are as many as a profile takes, and the rest is given back", () => {

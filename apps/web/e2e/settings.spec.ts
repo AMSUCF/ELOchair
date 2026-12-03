@@ -3103,7 +3103,7 @@ test.describe("conference settings", () => {
       [
         "Name\tEmail\tAffiliation\tCountry\tLanguages",
         `Ana Listed\t${mail("ana")}\tUniversidad Inventada del Norte\tColombia\tSpanish; English`,
-        `"Listado, João"\t${mail("joao").toUpperCase()}\tUniversidade Inventada\tPortugal\tPortuguês`,
+        `"Listado, João"\t${mail("joao").toUpperCase()}\tUniversidade Inventada\tPortugal\tPortuguês (Brasil)`,
         `Kim Listed\t${mail("kim")}\tExample College\tAtlantis\tEnglish, Klingon`,
         `<b>Bold</b>\t${mail("bold")}\t=1+1\tBrasil\tfr`,
         "No Address\t\tNowhere\tPeru\tSpanish",
@@ -3128,7 +3128,7 @@ test.describe("conference settings", () => {
     ).toBeVisible();
     await expect(
       inviting.getByText(
-        "Rows with a country or a language that was not understood: 1. Each says so below. What is not understood is left out, never guessed.",
+        "Rows with a country or a language that was not understood: 2. Each says so below. What is not understood is left out, never guessed.",
       ),
     ).toBeVisible();
 
@@ -3163,6 +3163,10 @@ test.describe("conference settings", () => {
     // A name written family name first is turned round, and an address is kept in small letters.
     await expect(rowOf(usable, mail("joao"))).toContainText("Name: João Listado");
     await expect(rowOf(usable, mail("joao"))).toContainText("Languages: Portuguese");
+    // The language is taken, and what stood in brackets after it is said as left out.
+    await expect(rowOf(usable, mail("joao"))).toContainText(
+      "Not understood as a language, and left out: “(Brasil)”.",
+    );
     // What is pasted is text and nothing else: a tag is shown as it was typed, and is no tag.
     const bold = rowOf(usable, mail("bold"));
     await expect(bold).toContainText("Name: <b>Bold</b> · Affiliation: =1+1");
