@@ -1,9 +1,10 @@
-import { projectPeople } from "@elochair/policy";
+import { projectInvitedList, projectPeople } from "@elochair/policy";
 import {
   InvitationTokenInput,
   RemovableRole,
   RoleInvitationAnswerInput,
   RoleInvitationInput,
+  RoleInvitationListInput,
   RoleRemovalInput,
 } from "@elochair/schema";
 import { Hono } from "hono";
@@ -11,6 +12,7 @@ import type { AppEnv } from "../context";
 import {
   answerRoleInvitation,
   cancelRoleInvitation,
+  inviteListToRole,
   inviteToRole,
   loadPeopleRecord,
   removeRole,
@@ -31,7 +33,7 @@ export const peopleRoutes = new Hono<AppEnv>()
   .get("/", async (c) => {
     const { viewer, k } = await chairInPerson(c);
     const { db, now } = c.get("deps");
-    const view = projectPeople(viewer, await loadPeopleRecord(db, k), now());
+    const view = projectPeople(viewer, await loadPeopleRecord(db, k, viewer, now()), now());
     if (!view) throw new Refusal(403, "forbidden");
     return c.json(view);
   })
@@ -40,6 +42,16 @@ export const peopleRoutes = new Hono<AppEnv>()
     writer(c);
     const input = RoleInvitationInput.parse(await c.req.json());
     return c.json(await inviteToRole(c.get("deps"), viewer, k, input), 201);
+  })
+  // A pasted list of reviewers (spec 05, §1.7): every row is answered for itself.
+  .post("/invitations/list", async (c) => {
+    const { viewer, k } = await chairInPerson(c);
+    writer(c);
+    const input = RoleInvitationListInput.parse(await c.req.json());
+    const done = await inviteListToRole(c.get("deps"), viewer, k, input);
+    const view = projectInvitedList(viewer, k.id, done);
+    if (!view) throw new Refusal(403, "forbidden");
+    return c.json(view);
   })
   .post("/invitations/:id/resend", async (c) => {
     const { viewer, k } = await chairInPerson(c);

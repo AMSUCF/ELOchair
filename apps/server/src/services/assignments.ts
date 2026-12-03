@@ -34,6 +34,7 @@ import {
   people,
   reviewerProfiles,
   reviews,
+  roleInvitations,
   submissions,
 } from "../db/schema";
 import {
@@ -133,6 +134,30 @@ export async function loadReviewersRecord(
           .select()
           .from(reviewerProfiles)
           .where(eq(reviewerProfiles.conferenceId, conference.id));
+  // What the chairs typed about a reviewer when they invited them (spec 05, §1.7), read from
+  // the invitations to review that were accepted. A test reviewer was never invited.
+  const typed =
+    which === "test"
+      ? []
+      : await db
+          .select({
+            id: roleInvitations.id,
+            conferenceId: roleInvitations.conferenceId,
+            personId: roleInvitations.personId,
+            answeredAt: roleInvitations.answeredAt,
+            invitedName: roleInvitations.invitedName,
+            invitedAffiliation: roleInvitations.invitedAffiliation,
+            invitedCountry: roleInvitations.invitedCountry,
+            invitedLanguages: roleInvitations.invitedLanguages,
+          })
+          .from(roleInvitations)
+          .where(
+            and(
+              eq(roleInvitations.conferenceId, conference.id),
+              eq(roleInvitations.role, "reviewer"),
+              eq(roleInvitations.answer, "accepted"),
+            ),
+          );
   // Sent reviews only: a draft is its reviewer's own, and is not read for a chair.
   const sent = await loadSentReviews(db, conference.id, which);
   // What is read of the record of releases for the policy: who said they could not review
@@ -199,6 +224,12 @@ export async function loadReviewersRecord(
       maxLoad: p.maxLoad,
     })),
     people: new Map(rows.map((p) => [p.id, toPerson(p)])),
+    invitations: typed.map((inv) => ({
+      ...inv,
+      role: "reviewer" as const,
+      answer: "accepted" as const,
+      answeredAt: inv.answeredAt ? inv.answeredAt.toISOString() : null,
+    })),
     submissions: records,
     conflictReleased,
     reviews: sent,

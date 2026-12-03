@@ -163,7 +163,8 @@ export function createApp(deps: Deps, exposure: Exposure) {
     c.res.headers.set("Cache-Control", "no-store");
   });
 
-  // Request bodies: 64 KB, except whole conference configurations (256 KB).
+  // Request bodies: 64 KB, except whole conference configurations and a pasted list of
+  // reviewers, which carries up to 200 people with what was typed about each (256 KB).
   const small = bodyLimit({
     maxSize: 64 * 1024,
     onError: (c) => c.json({ error: "too_large" }, 413),
@@ -173,7 +174,7 @@ export function createApp(deps: Deps, exposure: Exposure) {
     onError: (c) => c.json({ error: "too_large" }, 413),
   });
   app.use("/api/*", (c, next) =>
-    /^\/api\/conferences\/[^/]+\/config(\/preview)?$/.test(c.req.path)
+    /^\/api\/conferences\/[^/]+\/(config(\/preview)?|people\/invitations\/list)$/.test(c.req.path)
       ? large(c, next)
       : small(c, next),
   );

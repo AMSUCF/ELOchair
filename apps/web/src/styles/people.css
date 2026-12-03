@@ -84,3 +84,107 @@
 .invited-to {
   margin-bottom: 16px;
 }
+
+/*
+ * A pasted list of reviewers (spec 05, §1.7): the text, what was understood of it, and what
+ * was sent. Rows are cards, as everywhere on this page: nothing here is wider than a phone.
+ */
+.paste-list > * {
+  margin: 0;
+}
+
+.paste-list > .paste-part {
+  margin-top: 8px;
+}
+
+/* The question before a list is sent: its lines as close as the rest of the form's. */
+.paste-list .confirm > * {
+  margin: 0;
+}
+
+/* A pasted row is as wide as it is: the box scrolls, the page does not. */
+.paste-list textarea {
+  font-family: var(--font-mono);
+  font-size: 0.875rem;
+}
+
+/* A column and what it was taken for: the words above, the choice under them. */
+.paste-column {
+  display: grid;
+  gap: 4px;
+}
+
+.paste-column label {
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.paste-column select,
+.paste-list > select {
+  width: 100%;
+  max-width: 28rem;
+}
+
+/*
+ * One person of a pasted list, in a line or two: the address with "Edit" and "Remove" beside
+ * it, and under it the details, each by its name. A hundred and fifty of them are a list to
+ * read down, not a page of cards.
+ */
+.paste-rows {
+  gap: 4px;
+}
+
+.paste-rows > li {
+  gap: 0;
+  padding: 2px 6px 5px 10px;
+}
+
+.paste-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+/*
+ * An address has no space to break at: it wraps wherever it must, beside its two buttons, and
+ * its two lines are no taller than they are.
+ */
+.paste-row > .who {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.9375rem;
+  line-height: 1.3;
+}
+
+.paste-row-actions {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+/* Small beside the address, and still as tall and as wide as a finger needs. */
+.paste-row-actions > button {
+  min-width: var(--touch);
+  padding: 0 9px;
+  font-size: 0.8125rem;
+}
+
+.paste-row-details {
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.paste-rows .field-error {
+  font-size: 0.875rem;
+  line-height: 1.35;
+}
+
+/* Addresses the server answered about, one to a line. */
+.plain-list {
+  margin: 0;
+  padding-left: 20px;
+  overflow-wrap: anywhere;
+}
