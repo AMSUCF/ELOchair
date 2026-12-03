@@ -81,6 +81,9 @@ function invitation(n: number, state: State, more: Partial<RoleInvitation> = {})
     pools: [POOLS[0] as string],
     invitedEmail: `typed-${n}@example.org`,
     invitedName: `TYPED-NAME-${n}`,
+    invitedAffiliation: null,
+    invitedCountry: null,
+    invitedLanguages: [],
     lang: "en",
     sentAt: at(-40 + (n % 7)),
     expiresAt: state === "expired" ? at(-1) : at(20),
@@ -99,6 +102,7 @@ function record(more: Partial<PeopleRecord> = {}): PeopleRecord {
     reviewerProfiles: [],
     people: new Map(),
     invitations: [],
+    sentByViewer: 0,
     submissions: [],
     sentReviews: [],
     ...more,
@@ -194,6 +198,7 @@ describe("who may see the People page", () => {
         reviewers: [],
         trackChairs: [],
         invitations: [],
+        invitationsLeft: 200,
       });
     }
   });
@@ -214,7 +219,7 @@ describe("who may see the People page", () => {
 describe("the People page", () => {
   const me = chairOf(CONFERENCE, uuid(10));
 
-  it("shows role holders by their profile: name and address, and nothing else of it", () => {
+  it("shows role holders by their profile: name and address, a reviewer's affiliation, country and languages, and nothing else of it", () => {
     const rec = record({
       grants: [
         { personId: uuid(10), role: "chair", scope: [] },
@@ -237,6 +242,12 @@ describe("the People page", () => {
         personId: uuid(12),
         displayName: "MARK-NAME-12",
         email: person(12).email,
+        // A reviewer's affiliation, country and working languages are their profile's
+        // (spec 05, §1.7): nothing here was typed by the chairs.
+        affiliation: "MARK-AFFILIATION-12",
+        country: "CO",
+        worksIn: ["es"],
+        typed: [],
         pools: [POOLS[0]],
         assigned: 0,
         sent: 0,
@@ -252,15 +263,12 @@ describe("the People page", () => {
         tracks: ["some_track"],
       },
     ]);
+    // Of a chair and of a track chair: the name and the address. Of nobody: a bio or pronouns.
     expect(
-      findLeaks(
-        view,
-        [10, 11, 12, 13].flatMap((n) => [
-          `MARK-AFFILIATION-${n}`,
-          `MARK-BIO-${n}`,
-          `MARK-PRONOUNS-${n}`,
-        ]),
-      ),
+      findLeaks(view, [
+        ...[10, 11, 13].map((n) => `MARK-AFFILIATION-${n}`),
+        ...[10, 11, 12, 13].flatMap((n) => [`MARK-BIO-${n}`, `MARK-PRONOUNS-${n}`]),
+      ]),
     ).toEqual([]);
   });
 
@@ -275,6 +283,10 @@ describe("the People page", () => {
         personId: uuid(12),
         displayName: null,
         email: person(12).email,
+        affiliation: "MARK-AFFILIATION-12",
+        country: "CO",
+        worksIn: ["es"],
+        typed: [],
         pools: POOLS,
         assigned: 0,
         sent: 0,
@@ -329,6 +341,9 @@ describe("the People page", () => {
         pools: [],
         email: "typed-41@example.org",
         name: "TYPED-NAME-41",
+        affiliation: null,
+        country: null,
+        languages: [],
         lang: "pt",
         state: "declined",
         sentAt: inv.sentAt,

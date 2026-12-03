@@ -251,6 +251,16 @@ describe("who may manage a conference's people", () => {
       at("/invitations", slug),
       { email: "people-refused@example.org", role: "chair", lang: "en" },
     ],
+    // A pasted list of reviewers (spec 05, §1.7).
+    [
+      "POST",
+      at("/invitations/list", slug),
+      {
+        id: "00000000-0000-4000-8000-00000000a001",
+        pool: POOL_A,
+        rows: [{ email: "people-refused@example.org", lang: "en" }],
+      },
+    ],
     ["POST", at(`/invitations/${waitingId}/resend`, slug), {}],
     ["POST", at(`/invitations/${waitingId}/cancel`, slug), {}],
     ["DELETE", at(`/${reviewerId}/roles/reviewer`, slug), { assignments: 0 }],
@@ -353,6 +363,12 @@ describe("who may manage a conference's people", () => {
         personId: reviewerId,
         displayName: "Rhea Reviewerson",
         email: "people-reviewer@example.org",
+        // Their profile's affiliation, country and languages (spec 05, §1.7): none of it was
+        // typed by the chairs.
+        affiliation: null,
+        country: null,
+        worksIn: ["en"],
+        typed: [],
         pools: [POOL_A],
         assigned: 0,
         sent: 0,
@@ -426,6 +442,10 @@ describe("inviting someone", () => {
         pools: [POOL_B, POOL_A],
         email,
         name: "Fia First",
+        // One address invited by itself has a name and nothing else typed about it.
+        affiliation: null,
+        country: null,
+        languages: [],
         lang: "es",
         state: "waiting",
         sentAt: NOW.toISOString(),
@@ -832,6 +852,10 @@ describe("the invitation's link", () => {
       personId: invitee,
       displayName: "Bo Bound",
       email,
+      affiliation: null,
+      country: null,
+      worksIn: [],
+      typed: [],
       pools: [POOL_A],
       assigned: 0,
       sent: 0,
@@ -2183,6 +2207,23 @@ describe("a chair removed between a route's check and its transaction", () => {
         ),
     },
     {
+      what: "inviting a list",
+      request: (cookie) =>
+        call(t.public, "POST", at("/invitations/list", INFLIGHT), {
+          cookie,
+          body: {
+            // The same list each time it is asked for: refused for a chair who was removed,
+            // and so not kept, it is still free for the chair who is not.
+            id: "00000000-0000-4000-8000-00000000a002",
+            pool: POOL_A,
+            rows: [
+              { email: "people-inflight-listed-1@example.org", lang: "en" },
+              { email: "people-inflight-listed-2@example.org", lang: "en" },
+            ],
+          },
+        }),
+    },
+    {
       what: "sending an invitation again",
       request: (cookie) => resend({ cookie }, waitingId, INFLIGHT),
     },
@@ -2226,6 +2267,7 @@ describe("a chair removed between a route's check and its transaction", () => {
       });
     }
     expect(await mailTo("people-inflight-invitee@example.org")).toEqual([]);
+    expect(await mailTo("people-inflight-listed-1@example.org")).toEqual([]);
     expect((await getConference(t.db, INFLIGHT))?.phase).toBe("cfp_open");
   });
 
@@ -2256,11 +2298,12 @@ describe("a chair removed between a route's check and its transaction", () => {
       expect(statuses).toEqual({
         "saving the configuration": 200,
         "inviting someone": 201,
+        "inviting a list": 200,
         "sending an invitation again": 429,
         "cancelling an invitation": 204,
         "removing another chair": 204,
       });
-      expect(opened).toBeGreaterThanOrEqual(5);
+      expect(opened).toBeGreaterThanOrEqual(6);
       // The phase last: there and back, which leaves the call open as the tests above found it.
       const there = await call(t.public, "PUT", at2("phase"), {
         cookie: v.cookie,

@@ -1,6 +1,6 @@
 # Spec 05: People and materials
 
-Status: steps 1 to 3 are built (step 1: roles that match the format, people on a proposal, the email check; step 2: the people of a proposal and their bios, kept by the submitter; step 3: files on a form, which in this step are pictures). No conference's form asks for files yet: that is step 4. Steps 4 and 5 are rules only: each is built in a pull request of its own.
+Status: steps 1, 2, 3 and 5 are built (step 1: roles that match the format, people on a proposal, the email check; step 2: the people of a proposal and their bios, kept by the submitter; step 3: files on a form, which in this step are pictures; step 5: reviewers brought in as a list, whose detail is in [spec 05b](05b-reviewer-list.md)). No conference's form asks for files yet: that is step 4, which is rules only and is built in a pull request of its own.
 
 **Builds on:** [spec 02](02-submission-mvp.md), [spec 03](03-review.md) and [spec 04](04-test-people.md). It follows the house rules in [AGENTS.md](../../AGENTS.md) throughout.
 
@@ -315,12 +315,17 @@ For ELO 2027, as configuration once steps 2 and 3 exist, imported on the owner's
 
 ### 1.7 Reviewers brought in as a list (step 5)
 
-- On the People page, beside "Invite someone", a chair **pastes a list**: rows copied from a spreadsheet, or lines of text.
-- **The page recognizes the columns by what is in them**: the address, the name, the affiliation, the country, the languages spoken. A first row of headings is used and not invited.
-- **It shows what it understood for the chair to correct**: each column with what it was taken for, each row as it will be sent, and apart from them the rows it could not use (no address, an address twice, someone who already holds the role or has an invitation waiting). Nothing is sent, and nothing leaves the browser, before the chair confirms.
-- **One step invites them all to a committee**: the committee and the language of the email are chosen once for the list.
-- **Within the daily limits** (`ROLE_INVITATIONS`: 200 invitations a day for each chair, 3 for each address). The confirmation says how many will go out now. Those beyond the limit are not sent and not queued: the page gives them back as text, to paste again the next day.
-- What a chair typed about someone is for the chairs' own list, as a typed name is today: never mailed, never written to anyone's profile, never shown to the invited person.
+Built. This section says what the step is; every rule of it, its route, its table and what is not built are in [spec 05b](05b-reviewer-list.md).
+
+- On the People page, in "Invite someone", **"Paste a list"** opens a form in place of the one for a single address: rows copied from a spreadsheet, values between commas or semicolons, lines of text, or the "To" line of an email. At most 500 rows.
+- **The page recognizes the columns by what is in them**, in the browser: the address, the name, the affiliation, the country, the languages spoken. A first row of headings is used and not invited.
+  - A country or a language is matched against the lists the app has, and never guessed. A name that fits more than one country ("Congo", "Korea") is asked about, with the countries it fits.
+  - A name and an affiliation are never told apart silently: where two columns could each be the name, they are taken in the usual order and the page says so at the columns.
+- **It shows what it understood for the chair to correct**: each column with what it was taken for; each row as it will be sent, in a line or two, with every detail by its name in words; and apart from them the rows it could not use, each with why (no address, an address twice, someone who already reviews or has an invitation waiting, a test person's address). A correction is one detail of one row, and what is sent is what is shown. Nothing is sent, and nothing leaves the browser, before the chair confirms.
+- **One step invites them all to a committee**: the committee and the language of the emails are chosen once for the list, with "each person's own language" as a choice where the list gives languages.
+- **One press of the send button is one sending.** Each confirmation has an id; a request that arrives again under an id the server has kept is answered as the first time, and sends nothing.
+- **Within the daily limits** (`ROLE_INVITATIONS`: 200 invitations a day for each chair, 3 for each address). The confirmation says how many will go out now. Those beyond the limit are not sent and not queued: the page gives them back as text, which cannot run as a formula in a spreadsheet, to paste again the next day.
+- **What a chair typed about someone is for the chairs' own lists**: never mailed, never written to anyone's profile, never shown to the invited person. Once the person has accepted, their own profile counts wherever it says something; what the chairs typed fills in where it says nothing, marked "Typed by the chairs".
 - Each invitation is the invitation of spec 03, §1.2 in every other respect: its link, its limits, its audit row, and no agent.
 
 ## 2. Contracts
@@ -386,7 +391,7 @@ A configuration's files fields are public, like the rest of a configuration. The
 
 **The table.** `submission_files`: `id`; `submission_id` (a foreign key that takes the row with its proposal); `field_key`; `kind` (`jpeg`, `png` or `webp`, held to that by a check); `bytes`, `width`, `height`; `description`; `storage_name` (unique, and held by a check to thirty-two hexadecimal digits and `.jpg`, `.png` or `.webp`); `added_by_person_id` (null once that person's record is deleted); `added_at`; `seq`, the order files were added in. No existing table is changed.
 
-**One migration.** `0015_submission_files` makes the table, as drizzle-kit wrote it.
+**One migration.** `0016_submission_files` makes the table, as drizzle-kit wrote it.
 
 **The environment.** `FILES_DIR`: the directory the files are kept in. `deploy/docker-compose.yml` sets it to `/data/files` and mounts the volume `files-data` there.
 
@@ -405,7 +410,7 @@ A configuration's files fields are public, like the rest of a configuration. The
 2. **Built:** the people of a proposal and their bios, kept by the submitter (§1.4). Two migrations: the entries, and moving over.
 3. **Built:** files on a form (§1.5), which in this step are pictures. One migration, a volume, the proxy's limit, the backups. No conference's configuration has a files field: ELO 2027's gets its own in step 4, by an import the owner approves, after the server has its volume and its proxy lets a picture through (`deploy/README.md`, "The upgrade that brings in files").
 4. The exhibition's form (§1.6): configuration only.
-5. Reviewers brought in as a list (§1.7).
+5. **Built:** reviewers brought in as a list (§1.7, and [spec 05b](05b-reviewer-list.md) for the detail). One migration: what the chairs typed, on the invitation, and the record of each list that was sent.
 
 ## 4. Open questions for the owner
 
@@ -429,4 +434,8 @@ A configuration's files fields are public, like the rest of a configuration. The
 8. **Technical requirements** (§1.6): four short answers, as written here, or one text? Which of them are required?
 9. **"What does this exhibition mean to you"** (§1.6): who reads the answer, the reviewers or the chairs only? A field for the chairs only does not exist yet. Is it required?
 10. **Beyond the daily limit** (§1.7): given back as text to paste the next day, as written here, or sent by the app the next day without anyone pressing anything?
+    - **Built as: given back as text**, not sent and not queued. A default, and the owner's to change ([spec 05b](05b-reviewer-list.md), §1.4).
+    - To change it: sending the next day needs a queue of invitations that nobody is watching, and an email that leaves a day after a chair confirmed it.
 11. **After a reviewer accepts** (§1.7): do the chairs keep what they typed about them (country, languages), or does the person's own profile take its place?
+    - **Built as: both.** The chairs keep what they typed; the person's own profile is what the app shows and uses wherever it says something, and what the chairs typed fills in only where it says nothing, marked as theirs. A default, and the owner's to change ([spec 05b](05b-reviewer-list.md), §1.6).
+    - To change it: `reviewerDetails` and `chairsTyped` in `packages/policy` are the one rule for which of the two is shown.

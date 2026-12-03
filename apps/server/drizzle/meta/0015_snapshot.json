@@ -1,5 +1,5 @@
 {
-  "id": "adfbeeb8-625b-47f2-82b0-4ca62a57c89b",
+  "id": "6043e36f-6091-42fa-94bc-5ea85235277e",
   "prevId": "457aadf5-5484-4274-ab0d-18b365b535ef",
   "version": "7",
   "dialect": "postgresql",
@@ -2467,6 +2467,82 @@
       },
       "isRLSEnabled": false
     },
+    "public.role_invitation_lists": {
+      "name": "role_invitation_lists",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "conference_id": {
+          "name": "conference_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "inviter_person_id": {
+          "name": "inviter_person_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "request_hash": {
+          "name": "request_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "results": {
+          "name": "results",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "role_invitation_lists_conference_id_conferences_id_fk": {
+          "name": "role_invitation_lists_conference_id_conferences_id_fk",
+          "tableFrom": "role_invitation_lists",
+          "tableTo": "conferences",
+          "columnsFrom": [
+            "conference_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "role_invitation_lists_inviter_person_id_people_id_fk": {
+          "name": "role_invitation_lists_inviter_person_id_people_id_fk",
+          "tableFrom": "role_invitation_lists",
+          "tableTo": "people",
+          "columnsFrom": [
+            "inviter_person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.role_invitation_sends": {
       "name": "role_invitation_sends",
       "schema": "",
@@ -2645,6 +2721,25 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "invited_affiliation": {
+          "name": "invited_affiliation",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "invited_country": {
+          "name": "invited_country",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "invited_languages": {
+          "name": "invited_languages",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
         },
         "lang": {
           "name": "lang",
@@ -2898,159 +2993,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.submission_files": {
-      "name": "submission_files",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "submission_id": {
-          "name": "submission_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "field_key": {
-          "name": "field_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "bytes": {
-          "name": "bytes",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "width": {
-          "name": "width",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "height": {
-          "name": "height",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "description": {
-          "name": "description",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "storage_name": {
-          "name": "storage_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "added_by_person_id": {
-          "name": "added_by_person_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "added_at": {
-          "name": "added_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "seq": {
-          "name": "seq",
-          "type": "bigserial",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "submission_files_submission_idx": {
-          "name": "submission_files_submission_idx",
-          "columns": [
-            {
-              "expression": "submission_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "field_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "submission_files_submission_id_submissions_id_fk": {
-          "name": "submission_files_submission_id_submissions_id_fk",
-          "tableFrom": "submission_files",
-          "tableTo": "submissions",
-          "columnsFrom": [
-            "submission_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "submission_files_added_by_person_id_people_id_fk": {
-          "name": "submission_files_added_by_person_id_people_id_fk",
-          "tableFrom": "submission_files",
-          "tableTo": "people",
-          "columnsFrom": [
-            "added_by_person_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "submission_files_storage_name_unique": {
-          "name": "submission_files_storage_name_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "storage_name"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "submission_files_kind_check": {
-          "name": "submission_files_kind_check",
-          "value": "\"submission_files\".\"kind\" in ('jpeg','png','webp')"
-        },
-        "submission_files_storage_name_check": {
-          "name": "submission_files_storage_name_check",
-          "value": "\"submission_files\".\"storage_name\" ~ '^[0-9a-f]{32}[.](jpg|png|webp)$'"
-        }
-      },
       "isRLSEnabled": false
     },
     "public.submissions": {

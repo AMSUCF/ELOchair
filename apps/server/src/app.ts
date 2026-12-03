@@ -194,14 +194,15 @@ export function createApp(deps: Deps, exposure: Exposure) {
     c.res.headers.set("Cache-Control", "no-store");
   });
 
-  // Request bodies: 64 KB, except whole conference configurations (256 KB). An upload is the
-  // one request that neither limit is put on here, because this middleware would read a body
-  // without a stated length into memory before anyone is asked who they are. An upload's body
-  // is read by its route alone (readUpload in services/files.ts), and only once the route
-  // knows that the person may add a file to that proposal now and has a place for it: counted
-  // byte by byte against the field's own limit, never over the largest file the app takes
-  // (FILES.maxMegabytes), and given up on if it does not arrive in time. An upload that is
-  // refused before that has none of its body read.
+  // Request bodies: 64 KB, except whole conference configurations and a pasted list of
+  // reviewers, which carries up to 200 people with what was typed about each (256 KB). An
+  // upload is the one request that neither limit is put on here, because this middleware would
+  // read a body without a stated length into memory before anyone is asked who they are. An
+  // upload's body is read by its route alone (readUpload in services/files.ts), and only once
+  // the route knows that the person may add a file to that proposal now and has a place for
+  // it: counted byte by byte against the field's own limit, never over the largest file the
+  // app takes (FILES.maxMegabytes), and given up on if it does not arrive in time. An upload
+  // that is refused before that has none of its body read.
   const small = bodyLimit({
     maxSize: 64 * 1024,
     onError: (c) => c.json({ error: "too_large" }, 413),
@@ -213,7 +214,9 @@ export function createApp(deps: Deps, exposure: Exposure) {
   app.use("/api/*", (c, next) =>
     isUpload(c)
       ? next()
-      : /^\/api\/conferences\/[^/]+\/config(\/preview)?$/.test(c.req.path)
+      : /^\/api\/conferences\/[^/]+\/(config(\/preview)?|people\/invitations\/list)$/.test(
+            c.req.path,
+          )
         ? large(c, next)
         : small(c, next),
   );

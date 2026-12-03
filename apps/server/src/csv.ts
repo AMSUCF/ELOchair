@@ -1,24 +1,14 @@
 import type { ChairContributor, ChairSubmission, DecisionColumns } from "@elochair/policy";
-import { type ConferenceConfig, findType, localize } from "@elochair/schema";
+import { type ConferenceConfig, csvCell, findType, localize } from "@elochair/schema";
 
 /*
  * CSV exports for chairs: RFC 4180 quoting, a UTF-8 BOM (so Excel reads "Rodríguez" and
  * "São Paulo" correctly), and protection against formula injection: any cell that a
- * spreadsheet could read as a formula is prefixed with an apostrophe.
+ * spreadsheet could read as a formula is prefixed with an apostrophe (csvCell, in
+ * packages/schema, which the People page's "rows to paste again" use as well).
  */
 
-const FORMULA_START = /^[=+\-@\t\r]/;
-
-export function csvCell(value: unknown): string {
-  let s =
-    value === null || value === undefined
-      ? ""
-      : Array.isArray(value)
-        ? value.join("; ")
-        : String(value);
-  if (FORMULA_START.test(s)) s = `'${s}`;
-  return `"${s.replace(/"/g, '""')}"`;
-}
+export { csvCell };
 
 export function toCsv(header: string[], rows: unknown[][]): string {
   const lines = [header, ...rows].map((r) => r.map(csvCell).join(","));

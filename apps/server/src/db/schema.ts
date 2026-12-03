@@ -693,6 +693,14 @@ export const roleInvitations = pgTable(
     /** What the chair typed: shown instead of the profile until the invitation is accepted. */
     invitedEmail: text("invited_email").notNull(),
     invitedName: text("invited_name"),
+    /**
+     * What else the chairs typed about the person, from a pasted list of reviewers (spec 05,
+     * §1.7): for the chairs' own list, like the name. A country is its two-letter code; the
+     * languages are codes. Never mailed, never written to a profile, never shown to the person.
+     */
+    invitedAffiliation: text("invited_affiliation"),
+    invitedCountry: text("invited_country"),
+    invitedLanguages: text("invited_languages").array().notNull().default(sql`'{}'::text[]`),
     /** The language of the email, chosen by the chair. */
     lang: text("lang").notNull(),
     tokenHash: text("token_hash").notNull().unique(),
@@ -755,6 +763,31 @@ export const roleInvitationSends = pgTable(
     index("role_invitation_sends_recipient_idx").on(t.recipientPersonId, t.sentAt),
   ],
 );
+
+/**
+ * The lists of reviewers that were sent (spec 05, §1.7): one row for each time a chair
+ * confirmed a list, under the id the page made at that moment. One press of the send button
+ * is one sending: a request that arrives again under an id that is here is answered with what
+ * happened the first time, and sends nothing, whatever the invited people have done since.
+ * - `request_hash` is a hash of what was asked for (the committee and the rows). A request
+ *   under the same id that asks for something else is not the same list, and is refused.
+ * - `results` is what each row was answered, in the order of the list: outcome words only. No
+ *   address is here, and nothing a chair typed.
+ * Server-internal and never projected. Rows are kept, as invitations are.
+ */
+export const roleInvitationLists = pgTable("role_invitation_lists", {
+  /** Made by the page when the chair confirmed; never by the database. */
+  id: uuid("id").primaryKey(),
+  conferenceId: uuid("conference_id")
+    .notNull()
+    .references(() => conferences.id, { onDelete: "cascade" }),
+  inviterPersonId: uuid("inviter_person_id")
+    .notNull()
+    .references(() => people.id, { onDelete: "cascade" }),
+  requestHash: text("request_hash").notNull(),
+  results: jsonb("results").notNull(),
+  createdAt: ts("created_at").notNull(),
+});
 
 /**
  * A person's choices about the emails of the review phase at one conference (spec 03, §1.7):

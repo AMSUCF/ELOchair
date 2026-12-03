@@ -18,9 +18,11 @@ import { formatDateTime, viewerTimeZone } from "../format";
 import { cleanName } from "../forms";
 import { LANG_NAMES, LANGS, type Lang, type MessageKey, useT } from "../i18n";
 import { ManageMenu } from "../manage";
+import { countryName, languageName } from "../names";
 import { nobodySignedIn, SignInHere } from "../signIn";
 import { Localized, PageHeading } from "../ui";
 import { useApi } from "../useApi";
+import { PasteList } from "./PasteList";
 
 /*
  * The chairs' People page (spec 03, §1.2): who holds a role at the conference, inviting
@@ -71,6 +73,8 @@ export function PeoplePage() {
   /** Said inside the open confirmation when it stays open: what went wrong, to try again. */
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  /** Whether the form that takes a pasted list is open, in place of the one for one address. */
+  const [listOpen, setListOpen] = useState(false);
   const inFlight = useRef(false);
   /** The id of what takes focus after the next render (a button that reappears). */
   const focusAfter = useRef<string | null>(null);
@@ -228,6 +232,8 @@ export function PeoplePage() {
       id: string;
       level: "h3" | "h4";
       you?: boolean;
+      /** The name is what the chairs typed: the person's profile has none. */
+      nameTyped?: boolean;
       lines?: ReactNode;
       assigned?: number;
       /** How many of the assigned proposals have a review of theirs that was sent. */
@@ -249,6 +255,7 @@ export function PeoplePage() {
               {t("peopleYou")}
             </span>
           )}
+          {v.nameTyped && <span className="badge">{t("peopleTypedMark")}</span>}
         </p>
         <p className="meta">{p.email}</p>
         {v.lines}
@@ -309,6 +316,13 @@ export function PeoplePage() {
     );
   };
 
+  /** Beside a detail of a reviewer that is the chairs' own words, not the person's. */
+  const typedMark = (
+    <>
+      {" "}
+      <span className="badge">{t("peopleTypedMark")}</span>
+    </>
+  );
   const assignedText = (n: number) =>
     n === 0
       ? t("peopleAssignedNone")
@@ -321,10 +335,32 @@ export function PeoplePage() {
       role: "reviewer",
       id: `reviewer-${group}-${r.personId}`,
       level: "h4",
+      nameTyped: r.typed.includes("displayName"),
       assigned: r.assigned,
       sent: r.sent,
       lines: (
         <>
+          {/* Their profile's, or else what the chairs typed when inviting them, marked. */}
+          {r.affiliation && (
+            <p className="meta">
+              {t("peopleAffiliation", { value: r.affiliation })}
+              {r.typed.includes("affiliation") && typedMark}
+            </p>
+          )}
+          {r.country && (
+            <p className="meta">
+              {t("peopleCountry", { value: countryName(r.country, lang) })}
+              {r.typed.includes("country") && typedMark}
+            </p>
+          )}
+          {r.worksIn.length > 0 && (
+            <p className="meta">
+              {t("peopleWorksIn", {
+                value: r.worksIn.map((code) => languageName(code, lang)).join(", "),
+              })}
+              {r.typed.includes("worksIn") && typedMark}
+            </p>
+          )}
           <p>
             {assignedText(r.assigned)}
             {r.sent > 0 &&
@@ -357,15 +393,44 @@ export function PeoplePage() {
       <section aria-labelledby="people-invite-title">
         <h2 id="people-invite-title">{t("peopleInviteTitle")}</h2>
         <p>{t("peopleInviteIntro", { days: ROLE_INVITATIONS.days })}</p>
-        <InviteForm
-          slug={slug}
-          config={config}
-          said={saidInvite}
-          onInvited={async (email) => {
-            await reread();
-            saidInvite.say(t("peopleInvited", { email }));
-          }}
-        />
+        {/* A list of reviewers is pasted in a form of its own, closed until it is asked for. */}
+        <p className="actions">
+          <button
+            type="button"
+            className="secondary"
+            id="people-list-open"
+            aria-expanded={listOpen}
+            aria-controls="people-list-form"
+            onClick={() => {
+              saidInvite.say("");
+              setListOpen((open) => !open);
+            }}
+          >
+            {t("peopleListOpen")}
+          </button>
+        </p>
+        {listOpen ? (
+          <PasteList
+            slug={slug}
+            config={config}
+            people={data}
+            onChanged={reread}
+            onClose={() => {
+              setListOpen(false);
+              focusAfter.current = "people-list-open";
+            }}
+          />
+        ) : (
+          <InviteForm
+            slug={slug}
+            config={config}
+            said={saidInvite}
+            onInvited={async (email) => {
+              await reread();
+              saidInvite.say(t("peopleInvited", { email }));
+            }}
+          />
+        )}
         <StatusLine said={saidInvite} />
       </section>
 
@@ -389,6 +454,9 @@ export function PeoplePage() {
       <section aria-labelledby="people-reviewers-title">
         <h2 id="people-reviewers-title">{t("peopleReviewersTitle")}</h2>
         <p className="meta">{t("peopleReviewersIntro")}</p>
+        {data.reviewers.some((r) => r.typed.length > 0) && (
+          <p className="meta">{t("peopleTypedHint")}</p>
+        )}
         <StatusLine said={saidReviewers} />
         {config.reviewPools.map((pool) => {
           const members = data.reviewers.filter((r) => r.pools.includes(pool.key));
@@ -456,6 +524,19 @@ export function PeoplePage() {
                   {/* As the chair typed it: the address, and the name if one was typed. */}
                   <p className="who">{inv.email}</p>
                   {inv.name && <p className="meta">{inv.name}</p>}
+                  {inv.affiliation && <p className="meta">{inv.affiliation}</p>}
+                  {inv.country && (
+                    <p className="meta">
+                      {t("peopleCountry", { value: countryName(inv.country, lang) })}
+                    </p>
+                  )}
+                  {inv.languages.length > 0 && (
+                    <p className="meta">
+                      {t("peopleWorksIn", {
+                        value: inv.languages.map((code) => languageName(code, lang)).join(", "),
+                      })}
+                    </p>
+                  )}
                   <p>
                     {inv.role === "chair"
                       ? t("peopleInvitationRole_chair")

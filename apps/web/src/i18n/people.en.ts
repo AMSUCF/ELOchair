@@ -12,7 +12,7 @@ export const peopleEn = {
   peopleYou: "You",
   peopleInviteTitle: "Invite someone",
   peopleInviteIntro:
-    "The person gets an email with a link. Nothing changes until they open the link and accept: then the address you typed gets the role, whoever opened the link. The link works for {days} days. You invite one address at a time.",
+    "The person gets an email with a link. Nothing changes until they open the link and accept: then the address you typed gets the role, whoever opened the link. The link works for {days} days. Invite one address here, or paste a list of reviewers.",
   peopleInviteEmail: "Email address",
   peopleInviteName: "Name (optional)",
   peopleInviteNameHint:
@@ -41,6 +41,146 @@ export const peopleEn = {
   peopleAlreadyHasRole: "This address already holds that role at this conference.",
   peopleInviteLimited:
     "Not sent: too many invitations have gone out today. You can send {perInviter} a day, and one address can be sent {perRecipient} a day. Try again tomorrow.",
+  /* Reviewers brought in as a list (spec 05, §1.7). */
+  peopleListOpen: "Paste a list",
+  peopleListHow:
+    "Paste rows copied from a spreadsheet, or put one person on each line: an email address and, if you have them, a name, an affiliation, a country and the languages they work in. Nothing is sent, and nothing leaves this page, until you have checked what was understood and confirmed.",
+  peopleListText: "The list",
+  peopleListExample:
+    "For example: Ana Pérez <ana@example.org>, Universidad del Norte, Colombia, Spanish; English",
+  peopleListRead: "Read the list",
+  peopleListClose: "Close",
+  peopleListEmpty: "Paste or type a list first.",
+  peopleListTooMany: "This list has {rows} rows. A list can have at most {max}: paste it in parts.",
+  peopleListTooWide:
+    "This list has {columns} columns. A list can have at most {max}: paste only the columns that are about the people.",
+  peopleListTooLong:
+    "One piece of this text is {characters} characters long. Nothing about a person is longer than {max}, so this is not read as a list. Put one person on each line, with commas or tabs between their details.",
+  peopleListUnderstoodTitle: "What was understood",
+  peopleListSummary:
+    "Rows read: {rows}. People who can be invited: {usable}. Rows that cannot be used: {unusable}.",
+  peopleListHeadings:
+    "The first row was read as headings. It says what the columns are, and is not invited.",
+  peopleListUnclear:
+    "Rows with a country or a language that was not understood: {n}. Each says so below. What is not understood is left out, never guessed.",
+  peopleListColumnsTitle: "Columns",
+  peopleListColumnsHint:
+    "Each column is used as it says here. Change one if it was taken for the wrong thing.",
+  peopleListUnsure_name_affiliation:
+    "We could not tell which column is the name: check Columns {a} and {b}. They were taken in the usual order, the name first and the affiliation after it.",
+  peopleListUnsure_given_family:
+    "We could not tell what Columns {a} and {b} are: check them. Each holds single words, so they were taken for a given name and a family name.",
+  peopleListCountriesTitle: "Which country?",
+  peopleListCountriesHint:
+    "A name that fits more than one country is not guessed. What you choose here is used for every row that says that name.",
+  peopleListCountryAsk:
+    "“{typed}” fits more than one country. Which one do the rows that say it mean? (Rows: {n})",
+  peopleListCountryNotChosen: "Not chosen: the country is left out",
+  peopleListCountryChoose:
+    "“{typed}” fits more than one country ({countries}). Say which is meant under “Which country?”, above. Until then it is left out.",
+  peopleListName: "Name: {value}",
+  peopleListColumn: "Column {n}: {sample}",
+  peopleListColumnEmpty: "Column {n}",
+  peopleListRole_email: "Email address",
+  peopleListRole_name: "Name",
+  peopleListRole_givenName: "Given name",
+  peopleListRole_familyName: "Family name",
+  peopleListRole_affiliation: "Affiliation",
+  peopleListRole_country: "Country",
+  peopleListRole_languages: "Languages",
+  peopleListRole_none: "Not used",
+  peopleListPool: "Committee",
+  peopleListPoolHint: "Everyone in the list is invited to review for this committee.",
+  peopleListPoolRequired: "Choose a committee.",
+  peopleListLang: "Language of the emails",
+  peopleListOwnLang:
+    "Write to each person in their own language, where the list says they work in English, Spanish or Portuguese",
+  peopleListOwnLangHint:
+    "The first of the three that a row names is used. Everyone else gets the language chosen above.",
+  peopleListRowsTitle: "People who will be invited: {n}",
+  peopleListRowsNone: "No row of this list can be invited.",
+  peopleListCountry: "Country: {country}",
+  peopleListLanguages: "Languages: {languages}",
+  peopleListMailIn: "Email in: {language}",
+  peopleListCountryUnknown:
+    "Country not understood: “{typed}”. It is left out unless you correct it.",
+  peopleListLanguagesUnknown: "Not understood as a language, and left out: {typed}.",
+  peopleListEdit: "Edit",
+  peopleListEditFor: "Edit the row for {who}",
+  peopleListRemove: "Remove",
+  peopleListRemoveFor: "Remove the row for {who}",
+  peopleListRemoved: "The row for {who} was removed from the list.",
+  peopleListEdited: "The row for {who} was changed.",
+  peopleListMore: "Show {n} more",
+  peopleListEditEmail: "Email address",
+  peopleListEditName: "Name",
+  peopleListEditAffiliation: "Affiliation",
+  peopleListEditCountry: "Country",
+  peopleListEditLanguages: "Languages",
+  peopleListEditLanguagesHint: "Their names or codes, with commas between them.",
+  peopleListEditDone: "Done",
+  peopleListEditCancel: "Cancel",
+  peopleListLine: "Line {line}",
+  peopleListNoAddress: "no address",
+  peopleListUnusableTitle: "Rows that cannot be used: {n}",
+  peopleListUnusableHint: "These are not sent. Correct a row to use it, or leave it.",
+  peopleListWhy_no_address: "This row has no email address.",
+  peopleListWhy_bad_address: "This is not an email address the app can write to.",
+  peopleListWhy_several_addresses: "This row has more than one email address. Keep one.",
+  peopleListWhy_twice: "This address is in the list twice. The first row with it is used.",
+  peopleListWhy_already_reviewer: "This address already reviews for this conference.",
+  peopleListWhy_already_invited: "An invitation to review is already waiting for this address.",
+  peopleListWhy_test_address: "This is a test person's address. Nobody can be invited at one.",
+  peopleListWhy_too_long:
+    "The name or the affiliation is too long: at most {name} and {affiliation} characters.",
+  peopleListLeft: "You can send {left} more invitations today, of {perInviter} a day.",
+  peopleListOver:
+    "This list has {n} people. The first {now} will be sent now. The other {over} are over today's limit: they are not sent and not kept. You get those rows back as text, to paste again tomorrow.",
+  peopleListNoneToday:
+    "You have sent {perInviter} invitations today, so none of this list can be sent now. Nothing is kept. Here are its rows as text, with your corrections: paste them again tomorrow.",
+  peopleListSendOne: "Send 1 invitation",
+  peopleListSendMany: "Send {n} invitations",
+  peopleListStartOver: "Start again from the text",
+  peopleListStartOverHint:
+    "“Start again from the text” goes back to what you pasted. Corrections made to rows here are not kept.",
+  peopleListAskOne: "Send 1 invitation now?",
+  peopleListAskMany: "Send {n} invitations now?",
+  peopleListAskDoes:
+    "Each person gets an email with a link, inviting them to review for {committee}. Nothing changes until they open the link and accept. What you typed about them is for the chairs only: it is not in the email, and they are not shown it.",
+  peopleListAskLang: "The emails are in {language}.",
+  peopleListAskOwnLang:
+    "Each email is in the person's own language where the list gives one, and in {language} otherwise.",
+  peopleListAskOver:
+    "Over today's limit, and not sent: {over}. You get those rows back as text, to paste again tomorrow.",
+  peopleListYesOne: "Yes, send it",
+  peopleListYesMany: "Yes, send {n}",
+  peopleListSent: "Invitations sent: {sent}.",
+  peopleListSentNote:
+    "The emails leave over the next few minutes. Each invitation is in the list of invitations below.",
+  peopleListResult_already_has_role: "Already a reviewer here, and not invited again:",
+  peopleListResult_already_invited: "Already invited, and not written to again:",
+  peopleListResult_refused: "Not taken by the server, and not sent:",
+  peopleListRefused_invalid: "the server does not take this row as it was sent",
+  peopleListRefused_cannot_be_invited: "nobody can be invited at this address",
+  peopleListRefused_twice: "the address was in the list twice",
+  peopleListBackTitle: "Not sent because of today's limit: {n}",
+  peopleListBackHint:
+    "These were not sent and are not kept anywhere. Copy this text, and paste it here again tomorrow.",
+  peopleListBackLabel: "Rows to paste again",
+  peopleListCopy: "Copy the text",
+  peopleListCopied: "Copied.",
+  peopleListSelected: "The text is selected. Copy it.",
+  peopleListAnother: "Paste another list",
+  peopleListFailed:
+    "The server did not confirm this. The list of invitations below shows what was sent, if anything was. Rows that were sent now say that an invitation is waiting.",
+  peopleListPoolGone: "That committee is no longer part of the conference. Choose another.",
+  /* What the chairs are shown of a reviewer, and what they typed themselves. */
+  peopleAffiliation: "Affiliation: {value}",
+  peopleCountry: "Country: {value}",
+  peopleWorksIn: "Works in: {value}",
+  peopleTypedMark: "Typed by the chairs",
+  peopleTypedHint:
+    "“Typed by the chairs” marks what a chair typed when inviting the person. It is shown until their own profile says something else, and only to chairs.",
   peopleChairsTitle: "Chairs",
   peopleChairsIntro:
     "Chairs run the conference: they see every proposal, change the settings and manage this page. You cannot remove your own role, so that the conference always has a chair.",

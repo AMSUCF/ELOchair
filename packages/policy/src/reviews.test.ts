@@ -726,6 +726,7 @@ describe("a chair's view of a proposal's reviews", () => {
             reviewerProfiles: [],
             people: PEOPLE,
             invitations: [],
+            sentByViewer: 0,
             submissions: rec.submissions,
             sentReviews: rec.reviews.filter((r) => r.status === "sent"),
           });
@@ -751,6 +752,7 @@ describe("a chair's view of a proposal's reviews", () => {
       reviewerProfiles: [],
       people: PEOPLE,
       invitations: [],
+      sentByViewer: 0,
       submissions: subs,
       // Sent for the first two; the third has only an assignment.
       sentReviews: [

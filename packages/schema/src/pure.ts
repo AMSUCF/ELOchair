@@ -5,6 +5,7 @@ export { type CallState, callState, isCallOpen } from "./call";
  * Type imports from "@elochair/schema" are erased at build time and cost nothing.
  */
 export { presenterCapReport } from "./cap";
+export { csvCell, FORMULA_START } from "./csvCell";
 export { type DeadlineClock, type StatedDeadline, statedDeadline } from "./deadline";
 export { DECISION_OUTCOMES, type DecisionOutcome } from "./decisions";
 export { dressedAs } from "./dressing";

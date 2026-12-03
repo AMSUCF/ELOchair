@@ -366,6 +366,15 @@ export const RoleInvitation = z.object({
   invitedEmail: z.string(),
   /** A name the chair typed, for the chairs' own list. Never mailed, never put in a profile. */
   invitedName: z.string().nullable(),
+  /**
+   * What else the chairs typed about the person, when they were invited from a pasted list
+   * (spec 05, §1.7): an affiliation, a country (ISO 3166-1 alpha-2) and the languages they work
+   * in. Like the name: for the chairs' own list, never mailed, never put in a profile, never
+   * shown to the person. Null and empty where nothing was typed.
+   */
+  invitedAffiliation: z.string().nullable(),
+  invitedCountry: z.string().length(2).nullable(),
+  invitedLanguages: z.array(LanguageCode),
   /** The language of the email. */
   lang: z.enum(MAIL_LANGUAGES),
   /** When the invitation was last sent, and until when its link works. */

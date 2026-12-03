@@ -237,6 +237,51 @@ export const RoleInvitationInput = z
 export type RoleInvitationInput = z.infer<typeof RoleInvitationInput>;
 
 /**
+ * One person of a pasted list of reviewers (spec 05, §1.7): the address, and what the chairs
+ * typed about them. Only the address is needed. `name`, `affiliation`, `country` and
+ * `languages` are for the chairs' own list, as the name of a single invitation is: never
+ * mailed, never written to anyone's profile, never shown to the person. `lang` is the language
+ * of the email to this person.
+ */
+export const RoleInvitationListRow = z
+  .object({
+    email: z.email().max(254),
+    name: OneLine(LIMITS.name).optional(),
+    affiliation: OneLine(LIMITS.affiliation).optional(),
+    country: z
+      .string()
+      .regex(/^[A-Z]{2}$/, "a two-letter country code such as CO")
+      .optional(),
+    languages: z
+      .array(LanguageCode)
+      .max(ROLE_INVITATIONS.listLanguages)
+      .refine(distinct, "each language once")
+      .default([]),
+    lang: z.enum(MAIL_LANGUAGES),
+  })
+  .strict();
+export type RoleInvitationListRow = z.infer<typeof RoleInvitationListRow>;
+
+/**
+ * A chair invites a list of people as reviewers of one review pool, in one step (spec 05,
+ * §1.7). The rows are read one by one (RoleInvitationListRow), so that a row that is not of its
+ * kind is answered for itself and keeps no other row from being sent; a request with more rows
+ * than a chair may send in a day is refused whole.
+ *
+ * `id` is made by the page when the chair confirms the list: a new one for each confirmation.
+ * One press of the send button is one sending. A request that arrives again under an id the
+ * server has seen is answered with what happened the first time, and sends nothing.
+ */
+export const RoleInvitationListInput = z
+  .object({
+    id: Id,
+    pool: Key,
+    rows: z.array(z.unknown()).min(1).max(ROLE_INVITATIONS.listRequestRows),
+  })
+  .strict();
+export type RoleInvitationListInput = z.infer<typeof RoleInvitationListInput>;
+
+/**
  * An answer to a role invitation, by its link. Nothing here says who answers or what role is
  * given: the invitation the token belongs to decides both, and unknown keys are refused.
  * - `displayName`: the invitee's own name, needed to accept while their profile has none.

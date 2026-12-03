@@ -3,6 +3,7 @@ export * from "./call";
 export * from "./cap";
 export * as conferences from "./conferences";
 export * from "./config";
+export * from "./csvCell";
 export * from "./deadline";
 export * from "./decisions";
 export * from "./domain";

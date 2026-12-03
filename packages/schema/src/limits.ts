@@ -51,6 +51,16 @@ export const ROLE_INVITATIONS = {
   minLoad: 1,
   maxLoad: 30,
   defaultLoad: 8,
+  /**
+   * Reviewers brought in as a list (spec 05, §1.7).
+   * - `listRows`: the most rows the People page reads from one pasted list.
+   * - `listRequestRows`: the most rows one request may carry. It is `perInviterPerDay`: a
+   *   request could never send more than a chair may send in a day.
+   * - `listLanguages`: the most languages kept for one person, as on a profile.
+   */
+  listRows: 500,
+  listRequestRows: 200,
+  listLanguages: 10,
 } as const;
 
 /**

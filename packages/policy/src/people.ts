@@ -4,6 +4,7 @@ import {
   type InvitableRole,
   type LocalizedText,
   type Person,
+  ROLE_INVITATIONS,
   type RoleInvitation,
   roleInvitationState,
 } from "@elochair/schema";
@@ -13,11 +14,18 @@ import { isConferenceChair, type PersonViewer, type Viewer } from "./viewer";
 /*
  * Who holds a role at a conference, and who has been invited to one (spec 03, §1.2).
  *
- * Two rules decide everything here:
- * - A person who holds a role is shown by their profile: their name and their address.
+ * Three rules decide everything here:
+ * - A person who holds a role is shown by their profile: their name and their address. A
+ *   reviewer is shown by their profile's affiliation, country and languages as well.
  * - An invitation that has not been accepted is shown only as the chair typed it (the address,
- *   and the name the chair typed, if any), never from the invited person's profile. It reads the
- *   same whether or not that address has an account, and whatever that account holds.
+ *   and whatever else the chair typed: a name, and from a pasted list an affiliation, a country
+ *   and languages), never from the invited person's profile. It reads the same whether or not
+ *   that address has an account, and whatever that account holds.
+ * - What the chairs typed about someone stays the chairs' (spec 05, §1.7). Once the person has
+ *   accepted, their profile is what is shown, and what the chairs typed fills in only the
+ *   details the profile says nothing about, marked as typed by the chairs (reviewerDetails).
+ *   It is in no view that anyone but a chair of the conference, in person, is given: not the
+ *   invited person's, not a reviewer's, not an agent's.
  *
  * The page is for the conference's chairs, in person. An agent gets nothing, whatever its tier.
  */
@@ -38,8 +46,16 @@ export type PeopleRecord = {
   reviewerProfiles: { personId: string; languages: string[]; maxLoad: number }[];
   /** Person records. Only those of role holders are ever read. */
   people: Map<string, Person>;
-  /** The conference's role invitations, in any state. */
+  /**
+   * The conference's role invitations, in any state. Those nobody accepted are listed; those
+   * that were accepted are read for what the chairs typed about a reviewer (chairsTyped).
+   */
   invitations: RoleInvitation[];
+  /**
+   * How many invitation emails the person looking has sent in the last 24 hours, at all
+   * conferences: their own number, from which the page says how many a list can still send.
+   */
+  sentByViewer: number;
   /** The conference's submissions with their assignments, to count each reviewer's proposals. */
   submissions: SubmissionContext[];
   /**
@@ -57,7 +73,22 @@ export type PeopleChair = RoleHolder & {
   you: boolean;
 };
 
+/** A detail of a reviewer that the chairs may have typed when they invited them. */
+export type ReviewerDetail = "displayName" | "affiliation" | "country" | "worksIn";
+
 export type PeopleReviewer = RoleHolder & {
+  /**
+   * Their affiliation, their country (its two-letter code) and the languages they work in: the
+   * profile's, or else what the chairs typed when they invited them (reviewerDetails).
+   */
+  affiliation: string | null;
+  country: string | null;
+  worksIn: string[];
+  /**
+   * Which of the name, the affiliation, the country and the languages are not the profile's
+   * but what the chairs typed: the page marks each as typed by the chairs.
+   */
+  typed: ReviewerDetail[];
   /**
    * The review pools the person reviews for: the scope of their role, in the configuration's
    * order. A role without a scope (only the server's `grant` command gives one) is every pool.
@@ -89,6 +120,10 @@ export type PeopleInvitation = {
   pools: string[];
   email: string;
   name: string | null;
+  /** From a pasted list: an affiliation, a country (two-letter code) and languages (codes). */
+  affiliation: string | null;
+  country: string | null;
+  languages: string[];
   lang: RoleInvitation["lang"];
   state: "waiting" | "expired" | "declined";
   sentAt: string;
@@ -102,7 +137,120 @@ export type PeopleView = {
   reviewers: PeopleReviewer[];
   trackChairs: PeopleTrackChair[];
   invitations: PeopleInvitation[];
+  /**
+   * How many invitation emails the person looking can still send today (invitationsLeft): what
+   * the confirmation of a pasted list counts with. The server counts again when it sends.
+   */
+  invitationsLeft: number;
 };
+
+/** How many of the day's invitation emails are left to someone who has sent `sent` of them. */
+export const invitationsLeft = (sent: number): number =>
+  Math.max(0, ROLE_INVITATIONS.perInviterPerDay - sent);
+
+/**
+ * What the chairs typed about someone when they invited them (spec 05, §1.7). It is the
+ * chairs' own: no view that anyone else is given holds it.
+ */
+export type ChairsTyped = {
+  name: string | null;
+  affiliation: string | null;
+  country: string | null;
+  languages: string[];
+};
+
+const said = (text: string | null | undefined): string | null => text?.trim() || null;
+
+/** What is read of an invitation for what the chairs typed on it. */
+export type TypedOnInvitation = Pick<
+  RoleInvitation,
+  | "id"
+  | "conferenceId"
+  | "personId"
+  | "role"
+  | "answer"
+  | "answeredAt"
+  | "invitedName"
+  | "invitedAffiliation"
+  | "invitedCountry"
+  | "invitedLanguages"
+>;
+
+/**
+ * What the chairs typed about a reviewer of a conference: read from the invitations to review
+ * there that the person accepted, and from no other. Where several say something about a
+ * detail, the one that was answered last counts. An invitation that was not accepted is shown
+ * as it was typed, in the list of invitations, and gives a role holder nothing.
+ */
+export function chairsTyped(
+  invitations: readonly TypedOnInvitation[],
+  conferenceId: string,
+  personId: string,
+): ChairsTyped {
+  const accepted = invitations
+    .filter(
+      (inv) =>
+        inv.conferenceId === conferenceId &&
+        inv.personId === personId &&
+        inv.role === "reviewer" &&
+        inv.answer === "accepted",
+    )
+    .sort(
+      (a, b) =>
+        (b.answeredAt ?? "").localeCompare(a.answeredAt ?? "") || b.id.localeCompare(a.id, "en"),
+    );
+  const latest = <T>(of: (inv: TypedOnInvitation) => T | null): T | null => {
+    for (const inv of accepted) {
+      const value = of(inv);
+      if (value !== null) return value;
+    }
+    return null;
+  };
+  return {
+    name: latest((inv) => said(inv.invitedName)),
+    affiliation: latest((inv) => said(inv.invitedAffiliation)),
+    country: latest((inv) => said(inv.invitedCountry)),
+    languages: [
+      ...(latest((inv) => (inv.invitedLanguages.length ? inv.invitedLanguages : null)) ?? []),
+    ],
+  };
+}
+
+/**
+ * A reviewer's details as the chairs are shown them, and as the app uses them (spec 05, §1.7).
+ * For each detail the person's own profile is what counts once it says something. What the
+ * chairs typed fills in only where the profile says nothing, and is then named in `typed`, so
+ * that every screen can say that it was typed by the chairs and is not the person's own word.
+ */
+export function reviewerDetails(
+  profile: Pick<Person, "displayName" | "affiliation" | "country" | "languages"> | undefined,
+  typed: ChairsTyped,
+): {
+  displayName: string | null;
+  affiliation: string | null;
+  country: string | null;
+  worksIn: string[];
+  typed: ReviewerDetail[];
+} {
+  const marks: ReviewerDetail[] = [];
+  const pick = (detail: ReviewerDetail, own: string | null, chairs: string | null) => {
+    if (own !== null) return own;
+    if (chairs !== null) marks.push(detail);
+    return chairs;
+  };
+  const displayName = pick("displayName", said(profile?.displayName), typed.name);
+  const affiliation = pick("affiliation", said(profile?.affiliation), typed.affiliation);
+  const country = pick("country", said(profile?.country), typed.country);
+  const own = profile?.languages ?? [];
+  if (own.length === 0 && typed.languages.length > 0) marks.push("worksIn");
+  return {
+    displayName,
+    affiliation,
+    country,
+    worksIn: [...(own.length > 0 ? own : typed.languages)],
+    typed: marks,
+  };
+}
 
 /** A reviewer's pools as the People page shows them (see PeopleReviewer.pools). */
 export function reviewerPools(scope: readonly string[], poolKeys: readonly string[]): string[] {
@@ -195,6 +343,9 @@ export function projectPeople(viewer: Viewer, rec: PeopleRecord, now: Date): Peo
       pools: [...inv.pools],
       email: inv.invitedEmail,
       name: inv.invitedName,
+      affiliation: inv.invitedAffiliation,
+      country: inv.invitedCountry,
+      languages: [...inv.invitedLanguages],
       lang: inv.lang,
       state,
       sentAt: inv.sentAt,
@@ -223,6 +374,11 @@ export function projectPeople(viewer: Viewer, rec: PeopleRecord, now: Date): Peo
         const profile = profiles.get(id);
         return {
           ...holder(id),
+          // The profile's, or else what the chairs typed when they invited them, marked.
+          ...reviewerDetails(
+            rec.people.get(id),
+            chairsTyped(rec.invitations, rec.conferenceId, id),
+          ),
           pools: reviewerPools(scopeOf(id, "reviewer"), rec.poolKeys),
           assigned: assignedCount(viewer, id, rec.submissions),
           sent: sentCount(viewer, id, rec.submissions, rec.sentReviews),
@@ -238,6 +394,55 @@ export function projectPeople(viewer: Viewer, rec: PeopleRecord, now: Date): Peo
       })),
     ),
     invitations,
+    invitationsLeft: invitationsLeft(rec.sentByViewer),
+  };
+}
+
+/**
+ * What became of one row of a pasted list of reviewers (spec 05, §1.7), in the order the rows
+ * were sent in:
+ * - `sent`: an invitation went out;
+ * - `already_has_role`: the address already reviews for this conference;
+ * - `already_invited`: an invitation to review is waiting for an answer;
+ * - `over_limit`: not sent and not kept, because of the day's limits (the chair's, or the
+ *   address's): one answer for both, as for a single invitation;
+ * - `refused`: not an invitation the server takes, and why. `invalid` names the values that
+ *   were not of their kind; `cannot_be_invited` is a test person's address; `twice` is an
+ *   address that an earlier row of the same list has.
+ */
+export type ListRowResult =
+  | { outcome: "sent" | "already_has_role" | "already_invited" | "over_limit" }
+  | { outcome: "refused"; reason: "cannot_be_invited" | "twice" }
+  | { outcome: "refused"; reason: "invalid"; paths: string[] };
+
+export type InvitedListView = {
+  view: "invited_list";
+  /** One answer for each row, in the order of the request. */
+  results: ListRowResult[];
+  /** How many invitations went out. */
+  sent: number;
+  /** How many more the chair can send today. */
+  invitationsLeft: number;
+};
+
+/**
+ * What a chair is told after inviting a list, row by row; null for everyone else. Nothing in it
+ * is a person's: no address, no name, nothing that was typed. A row is named by its place in
+ * the list the chair sent.
+ */
+export function projectInvitedList(
+  viewer: Viewer,
+  conferenceId: string,
+  done: { results: readonly ListRowResult[]; sentByViewer: number },
+): InvitedListView | null {
+  if (!canManagePeople(viewer, conferenceId)) return null;
+  return {
+    view: "invited_list",
+    results: done.results.map((r) =>
+      r.outcome === "refused" && r.reason === "invalid" ? { ...r, paths: [...r.paths] } : { ...r },
+    ),
+    sent: done.results.filter((r) => r.outcome === "sent").length,
+    invitationsLeft: invitationsLeft(done.sentByViewer),
   };
 }
 
@@ -273,8 +478,9 @@ export function invitedPools(
 /**
  * An invitation as the holder of its link sees it, while it can still be answered; null once
  * it is answered, cancelled or expired, when a reviewer's pools are all gone from the
- * conference, and for agents, who never read or answer invitations. The name the chair typed
- * for the invitee is not shown: it is for the chairs only.
+ * conference, and for agents, who never read or answer invitations. Nothing the chairs typed
+ * about the invitee is shown but the address: not the name, and not the affiliation, the
+ * country or the languages of a pasted list. Those are for the chairs only.
  */
 export function projectRoleInvitation(
   viewer: Viewer,
