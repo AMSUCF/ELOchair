@@ -294,6 +294,31 @@ backup_now >/dev/null
 compose run --rm -T backup healthy >/dev/null || fail "unhealthy with every picture and every copy in place"
 echo "ok   a picture put back as the app's own; a missing copy is named; backups carry on"
 
+step "A backup that is cut off is a failed backup, and the service takes a new one by itself"
+# A table is held so that the dump has to wait, and the run is killed while it waits: no
+# trap can run, as when a container is stopped or the machine goes down.
+before=$(dumps)
+compose exec -T db psql -U elochair -d elochair -c "BEGIN; LOCK TABLE people IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(25);" >/dev/null 2>&1 &
+holder=$!
+sleep 2
+run=$(compose run -d --rm backup now | tail -n 1)
+sleep 4
+docker kill "$run" >/dev/null
+[ -s "$work/backups/last-failure" ] || fail "a backup that was killed left no word that it had started"
+if compose run --rm -T backup healthy >"$work/health.log" 2>&1; then fail "healthy right after a backup was killed"; fi
+grep -q "interrupted" "$work/health.log" || fail "the health check does not say the backup was interrupted: $(cat "$work/health.log")"
+[ "$(dumps)" = "$before" ] || fail "the set of dumps changed although the backup was killed"
+# Nothing is done by hand: the service's own next round takes a new backup and clears up.
+for ((i = 0; i < 150; i++)); do
+  if [ ! -e "$work/backups/last-failure" ] && [ "$(dumps | tail -n 1)" != "$(printf '%s\n' "$before" | tail -n 1)" ]; then break; fi
+  sleep 1
+done
+wait "$holder" || true
+[ ! -e "$work/backups/last-failure" ] || fail "no backup was completed after the one that was killed: $(cat "$work/backups/last-failure")"
+[ -z "$(find "$work/backups" -name '*.partial')" ] || fail "half-written files were left: $(find "$work/backups" -name '*.partial')"
+compose run --rm -T backup healthy >/dev/null || fail "unhealthy after the service took a new backup"
+echo "ok   killed while it waited; unhealthy at once; a new backup $(basename "$(dumps | tail -n 1)") by the next round"
+
 step "Setting a backup aside keeps its files, whatever the scheduled backups do afterwards"
 compose run --rm -T backup set-aside before-the-deadline | tee "$work/aside.log"
 grep -q "with before-the-deadline.files" "$work/aside.log" || fail "the list was not set aside with the dump"

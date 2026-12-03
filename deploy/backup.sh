@@ -35,6 +35,17 @@
 #   - only then do the list and the dump get their names, and only then is anything older pruned.
 # So a dump with the final name always has its list and its files, and a backup that could not
 # be completed leaves nothing behind and takes nothing away: `healthy` says no at once.
+#
+# A backup that is INTERRUPTED (the process is killed, the container stops or restarts, the
+# machine goes down) is a failed backup too, and no trap is relied on to say so: before any
+# work, a run writes "started <time>" into last-failure, and that file goes only when the pair
+# is complete and checked. A run that is cut off leaves it, and perhaps half-written files
+# (.partial). Whether a run is still at work is told by the lock it holds on the directory,
+# which the kernel lets go of however the process ends. So where last-failure says "started"
+# or a .partial is there, and nobody holds the lock, the last run did not finish: `healthy`
+# says no, and the next round takes a new backup at once. That run clears the half-written
+# files away first, under the lock, so never while another run could still be writing them.
+# A .partial is never counted, listed, restored from or set aside.
 # The app takes a file off its disk a day after the row that named it went, so every file a
 # dump names is still there to be copied. A list goes when its dump goes, and a copy goes when
 # no list in the directory names it (backup-files.sh). A dump with no list beside it is a
@@ -56,7 +67,10 @@ RETENTION="${BACKUP_RETENTION_SCRIPT:-$(dirname "$0")/backup-retention.sh}"
 PAIRS="${BACKUP_FILES_SCRIPT:-$(dirname "$0")/backup-files.sh}"
 FILES="${FILES_DIR:-}"      # where the app keeps proposals' files
 STORE="$DIR/files"          # the copies
-FAILURE="$DIR/last-failure" # why the last backup was not made; gone once one is
+# "started <time>" while a backup is at work or after one was cut off, or the time and the
+# reason of one that failed; gone once a backup is complete.
+FAILURE="$DIR/last-failure"
+LOCKED="" # set once this process holds the directory's lock
 INTERVAL_MIN="${BACKUP_INTERVAL_MINUTES:-60}"
 MAX_AGE_MIN="${BACKUP_MAX_AGE_MINUTES:-}"
 RETRY_MIN=5         # after a failed dump, wait this long before the next attempt
@@ -66,6 +80,7 @@ STALE_PARTIAL=86400 # a .partial older than this was left by a dump that was kil
 
 NAME_RE='^elochair-([0-9]{8}T[0-9]{6}Z)\.dump$'
 PARTIAL_RE='^elochair-([0-9]{8}T[0-9]{6}Z)\.dump\.partial$'
+LIST_PARTIAL_RE='^elochair-([0-9]{8}T[0-9]{6}Z)\.files\.partial$'
 LIST_RE='^elochair-([0-9]{8}T[0-9]{6}Z)\.files$'
 # A file as the app names one, a picture or its small copy: nothing else is ever copied,
 # listed, restored or deleted.
@@ -105,6 +120,56 @@ failed() {
   if [ -d "$DIR" ]; then
     printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >"$FAILURE" 2>/dev/null || true
   fi
+}
+
+# Whether a backup, a restore or a prune is at work in the directory right now: it holds the
+# lock, which the kernel releases however that process ends. Where flock is not installed
+# nobody can tell, and the answer is no.
+running_now() {
+  command -v flock >/dev/null 2>&1 || return 1
+  [ -d "$DIR" ] || return 1
+  ! (exec 8<"$DIR" && flock -n 8) 2>/dev/null
+}
+
+# The half-written files of a backup that did not finish, one on a line: a dump, a list, a
+# copy of a file. Only names this script gives such files.
+leftovers() {
+  local f name
+  for f in "$DIR"/elochair-*.partial "$STORE"/*.partial; do
+    [ -f "$f" ] || continue
+    name=${f##*/}
+    if [[ $name =~ $PARTIAL_RE || $name =~ $LIST_PARTIAL_RE ]]; then
+      real_stamp "${BASH_REMATCH[1]}" || continue
+    elif [ "${f%/*}" != "$STORE" ] || ! [[ ${name%.partial} =~ $FILE_RE ]]; then
+      continue
+    fi
+    printf '%s\n' "$f"
+  done
+}
+
+# Before a backup starts: what the run before it left behind, and the word that this one has
+# started. Called under the lock, so nothing else is writing a .partial now: whatever is
+# half-written is from a run that did not finish, and goes. (Where flock is not installed
+# there is no lock to be sure by, and a .partial goes only once it is a day old, in prune.)
+begin_run() {
+  local f said=""
+  if [ -n "$LOCKED" ]; then
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      if rm -f -- "$f"; then log "removed $f, left half-written by a backup that did not finish"; fi
+    done <<<"$(leftovers)"
+  fi
+  if [ -s "$FAILURE" ]; then IFS= read -r said <"$FAILURE" || true; fi
+  case "$said" in
+    "started "*)
+      # The run before this one was cut off. That stands until a backup is complete.
+      log "the backup that started at ${said#started } did not finish: it was interrupted. Taking a new one"
+      printf '%s the backup that started at %s did not finish: it was interrupted (the process was stopped, the container restarted or the machine went down part-way)\n' \
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${said#started }" >"$FAILURE" 2>/dev/null || true
+      ;;
+    "") printf 'started %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$FAILURE" 2>/dev/null || true ;;
+    *) ;; # the reason the last one failed stands until a backup is complete
+  esac
 }
 
 # BACKUP_TEST_NOW (seconds since the epoch) stands in for the clock in the tests.
@@ -435,6 +500,7 @@ lock_dir() {
     fi
     sleep 1
   done
+  LOCKED=1
 }
 
 take_dump() {
@@ -451,6 +517,8 @@ take_dump() {
     log "$final was written this very second; nothing to do"
     return 0
   fi
+  # From here until the pair is complete, last-failure says that a backup is not finished.
+  begin_run
   if ! pg_dump --format=custom --no-password --lock-wait-timeout=120000 --file="$partial"; then
     rm -f -- "$partial"
     failed "pg_dump did not finish; no dump was written"
@@ -515,12 +583,17 @@ newest_age() {
 }
 
 tick() {
+  # Someone is at work in the directory right now (a backup or a restore run by hand): not
+  # this round.
+  if running_now; then return 0; fi
   # No backup is due while the last one worked and the newest is whole and younger than the
-  # interval. A failed attempt (by the loop, or by hand) is tried again, and a newest dump
-  # that is not whole (one from before files were backed up, one put here without its list,
-  # one that has lost a copy) is no reason to wait: a whole backup is taken now.
-  if [ ! -s "$FAILURE" ] && newest_age && [ "$NEWEST_AGE" -lt $((INTERVAL_MIN * 60)) ] &&
-    whole "$NEWEST"; then
+  # interval. A failed attempt (by the loop, or by hand) is tried again, and so is one that
+  # was cut off: its word is still in last-failure, or its half-written files are still
+  # there. And a newest dump that is not whole (one from before files were backed up, one put
+  # here without its list, one that has lost a copy) is no reason to wait: a whole backup is
+  # taken now.
+  if [ ! -s "$FAILURE" ] && [ -z "$(leftovers)" ] && newest_age &&
+    [ "$NEWEST_AGE" -lt $((INTERVAL_MIN * 60)) ] && whole "$NEWEST"; then
     return 0
   fi
   take_dump
@@ -535,8 +608,8 @@ loop() {
   done
 }
 
-# Unhealthy when the last backup failed (at once: that is what last-failure is for), when dumps
-# have stopped arriving, when the newest one is not whole (no list beside it, or a file its
+# Unhealthy when the last backup failed or was cut off before it finished (at once: that is
+# what last-failure is for), when dumps have stopped arriving, when the newest one is not whole (no list beside it, or a file its
 # list names is not among the copies at its size), and when the retention settings are
 # unreadable (dumps would then pile up, because nothing is deleted on a setting that cannot be
 # trusted).
@@ -545,8 +618,27 @@ healthy() {
     echo "the retention settings are not valid: no dump is being deleted"
     return 1
   fi
-  if [ -s "$FAILURE" ]; then
-    echo "the last backup failed: $(cat "$FAILURE")"
+  # A backup at work holds the directory's lock, and has said "started". Without the lock,
+  # that word or a half-written file is what a run that was cut off left behind.
+  local said="" running="" left
+  if running_now; then running=1; fi
+  if [ -s "$FAILURE" ]; then IFS= read -r said <"$FAILURE" || true; fi
+  case "$said" in
+    "") ;;
+    "started "*)
+      if [ -z "$running" ]; then
+        echo "the last backup was interrupted: it started at ${said#started } and did not finish (the process was stopped, the container restarted or the machine went down part-way). Nothing needs doing by hand: the next round takes a new backup and clears away what that one left"
+        return 1
+      fi
+      ;;
+    *)
+      echo "the last backup failed: $said"
+      return 1
+      ;;
+  esac
+  left=$(leftovers)
+  if [ -z "$running" ] && [ -n "$left" ]; then
+    echo "the last backup was interrupted: ${left%%$'\n'*} is half-written, and no backup is at work. Nothing needs doing by hand: the next round takes a new backup and clears it away"
     return 1
   fi
   if ! newest_age; then
@@ -565,7 +657,7 @@ healthy() {
     echo "the newest backup is not whole: $LACKING, which elochair-$NEWEST.dump names, is missing from $STORE or is not the size it was"
     return 1
   fi
-  echo "elochair-$NEWEST.dump is $((NEWEST_AGE / 60)) min old, with the $(pictures_in "$DIR/elochair-$NEWEST.files") files it names"
+  echo "elochair-$NEWEST.dump is $((NEWEST_AGE / 60)) min old, with the $(pictures_in "$DIR/elochair-$NEWEST.files") files it names${running:+; a backup or a restore is at work now}"
   # What was set aside without its list is said too, and is no failure: it may be from before
   # files were backed up.
   local f
@@ -601,8 +693,13 @@ list() {
   done
 }
 
-# Sets DUMP_FILE to the dump a restore names: "latest", a name in $DIR, or a path.
+# Sets DUMP_FILE to the dump a restore names: "latest", a name in $DIR, or a path. Never a
+# half-written file: a backup that did not finish is not a backup.
 dump_named() {
+  if [[ $1 == *.partial ]]; then
+    log "ERROR: $1 is a half-written file, left by a backup that did not finish: it is not a backup, and nothing is restored from it"
+    return 1
+  fi
   if [ "$1" = latest ]; then
     read_stamps
     if [ ${#STAMPS[@]} -eq 0 ]; then

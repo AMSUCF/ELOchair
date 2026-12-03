@@ -149,12 +149,18 @@ docker compose -f deploy/docker-compose.yml run --rm backup list    # the backup
 
 The service reports `unhealthy`:
 
-- **at once when the last backup failed**, whatever the reason and however recent the one before it (the reason is kept in `deploy/backups/last-failure` until a backup works, and `healthy` prints it);
+- **at once when the last backup failed or was cut off before it finished**, whatever the reason and however recent the one before it (`deploy/backups/last-failure` holds the word until a backup is complete, and `healthy` prints it);
 - when the newest dump is more than two hours and five minutes old;
 - when the newest dump is not a whole backup: it has no list of files beside it (a database-only backup), or a file its list names is missing from `deploy/backups/files/` or is not the size it was;
 - when a retention setting is not a whole number.
 
 A backup that fails is logged (`FAILED:` and why), leaves nothing behind, deletes nothing older, and is tried again five minutes later; the service keeps running. Nothing sends an alert: someone has to look, or the server's monitoring has to watch the container's health.
+
+**A backup that is interrupted** (the container is stopped or restarted while one is being taken, the process is killed, the machine goes down) is a failed backup too, and **nothing needs doing by hand**:
+
+- What you see: `healthy` fails with `the last backup was interrupted`, `deploy/backups/last-failure` begins with `started` and the time, and there may be files ending in `.partial` beside the dumps and in `deploy/backups/files/`. A `.partial` is never a backup: it is not counted, not listed, never the `latest`, and `restore`, `restore-files` and `set-aside` refuse one that is named outright.
+- What happens next: the service's next round (within half a minute of its start) takes a new backup without waiting for the hour, removes the half-written files first, and says in its log that the one before it did not finish. `healthy` passes again once that backup is complete. The last complete backup is not touched by any of it.
+- How a run that was cut off is told from one that is at work: before any work a run writes `started` and the time into `last-failure`, and removes the file only when the dump and its files are complete and checked; and while it works it holds a lock on `deploy/backups/`, which the system releases however the process ends. `started` or a `.partial` with nobody holding the lock means the run did not finish. The same lock is why two runs never write at once, and why the clean-up never removes a file that a run is still writing. While a backup is at work, `healthy` says so and judges by the last complete one.
 
 ### What is kept
 
@@ -356,6 +362,7 @@ The backup of the files was checked on 2026-12-03, in a development sandbox and 
 - A dump is followed by a copy of exactly the files its rows name, each with its small copy, and a list of their names and sizes; a file in the volume that no row names, a link and a file still being written are not copied, and neither is a name that only a description mentions.
 - A picture whose row was deleted (the bytes still in the volume) is in no later backup; its copy goes when the last dump that names it does.
 - A picture the backup cannot read, and one missing from the volume, each fail the backup: the set of dumps is unchanged, nothing half-written is left, and `healthy` fails at once.
+- A backup whose container is killed while its dump waits on a held table: `healthy` fails at once and says it was interrupted, the set of dumps is unchanged, and the service's own next round takes a new backup and leaves nothing half-written.
 - `restore-files` puts back what the volume lacks, as the user the volume belongs to, and leaves what is there; after a restore of the database from the same dump, its picture is put back too.
 - A backup set aside with `set-aside` keeps its picture through later backups and puts it back; a dump copied without its list is said to be a database-only backup.
 - `backup-files.sh` gives the same answers in the `postgres:16` image, in the `rclone/rclone` image and on the machine that runs the test.

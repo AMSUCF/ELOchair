@@ -900,16 +900,17 @@ describe.skipIf(!posix)("deploy/backup.sh: a backup is a dump together with its 
     rmSync(dir, { recursive: true, force: true });
   });
 
+  const envOf = (env: Record<string, string>, when: number) => ({
+    PATH: `${join(dir, "bin")}:${PATH}`,
+    BACKUP_DIR: backups,
+    FILES_DIR: files,
+    BACKUP_TEST_NOW: String(when),
+    ...keepEnv({ ...OFF, hourly: 1 }),
+    ...env,
+  });
   function backup(args: string[], env: Record<string, string> = {}, when = NOW) {
     const r = spawnSync("bash", [BACKUP, ...args], {
-      env: {
-        PATH: `${join(dir, "bin")}:${PATH}`,
-        BACKUP_DIR: backups,
-        FILES_DIR: files,
-        BACKUP_TEST_NOW: String(when),
-        ...keepEnv({ ...OFF, hourly: 1 }),
-        ...env,
-      },
+      env: envOf(env, when),
       encoding: "utf8",
       timeout: 20_000,
     });
@@ -1210,6 +1211,200 @@ describe.skipIf(!posix)("deploy/backup.sh: a backup is a dump together with its 
         expect(backup(["healthy"]).status).toBe(0);
       },
     );
+  });
+
+  describe.skipIf(!hasFlock)("a backup that is interrupted is a failed backup", () => {
+    /** Every half-written file there is: beside the dumps, and among the copies. */
+    const partials = () =>
+      [...readdirSync(backups), ...copies()].filter((n) => n.endsWith(".partial")).sort();
+    /**
+     * A backup started now that stops at `reached` (a stand-in for a tool blocks there) and
+     * stays there until it is killed: the run and everything it started, as when a container
+     * is stopped or a machine goes down.
+     */
+    async function startedAndHeld(reached: string, env: Record<string, string>, when: number) {
+      const run = spawn("bash", [BACKUP, "now"], {
+        env: envOf(env, when),
+        detached: true,
+        stdio: "ignore",
+      });
+      const gone = new Promise<void>((resolve) => run.on("exit", () => resolve()));
+      const since = Date.now();
+      while (!existsSync(reached)) {
+        if (Date.now() - since > 15_000) throw new Error("the backup never got that far");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      return async (signal: NodeJS.Signals) => {
+        process.kill(-(run.pid as number), signal);
+        await gone;
+      };
+    }
+    /** Where a run can be cut off, each by a stand-in that says it got there and then waits. */
+    const points: { what: string; left: string[]; hold: (reached: string) => string }[] = [
+      {
+        what: "during the dump itself",
+        left: ["dump"],
+        hold: (reached) => {
+          stub(
+            "pg_dump",
+            [
+              'for a in "$@"; do case "$a" in --file=*) out=$(printf "%s" "$a" | cut -d= -f2-) ;; esac; done',
+              `echo "half a dump" > "$out"; touch "${reached}"; exec sleep 60`,
+            ].join("\n"),
+          );
+          return "pg_dump";
+        },
+      },
+      {
+        what: "during the copy of its files",
+        left: ["dump", "files", B],
+        hold: (reached) => {
+          stub(
+            "cp",
+            [
+              'for last in "$@"; do :; done',
+              `case "$last" in "${join(backups, "files")}"/*) echo "half of it" > "$last"; touch "${reached}"; exec sleep 60 ;; esac`,
+              `exec "${realCp}" "$@"`,
+            ].join("\n"),
+          );
+          return "cp";
+        },
+      },
+      {
+        what: "between the copy and the names",
+        left: ["dump", "files"],
+        hold: (reached) => {
+          stub(
+            "sync",
+            `case "$1" in *.dump.partial) touch "${reached}"; exec sleep 60 ;; esac; exit 0`,
+          );
+          return "sync";
+        },
+      },
+    ];
+    const cases = points.flatMap((point) =>
+      (["SIGTERM", "SIGKILL"] as const).map((signal) => ({ ...point, signal })),
+    );
+
+    it.each(cases)(
+      "stopped by $signal $what: the health check says no at once, the next round takes a new backup without waiting, what was half-written is cleared away then, and the backup before it is untouched",
+      async ({ signal, left, hold }) => {
+        // A whole backup ten minutes old; the policy keeps two hours.
+        const keep = keepEnv({ ...OFF, hourly: 2 });
+        picture(A);
+        rows(A);
+        expect(backup(["now"], keep, NOW - 600).status).toBe(0);
+        const before = [at(NOW - 600), listName(at(NOW - 600))].map((n) =>
+          readFileSync(join(backups, n), "utf8"),
+        );
+        picture(B);
+        rows(A, B);
+
+        const reached = join(dir, "reached");
+        const tool = hold(reached);
+        const kill = await startedAndHeld(reached, keep, NOW);
+        // While it is at work, it is not taken for one that was cut off, and the loop does not
+        // start a second beside it.
+        expect(backup(["healthy"], keep, NOW)).toMatchObject({
+          status: 0,
+          out: expect.stringContaining("is at work now"),
+        });
+        expect(backup(["tick"], keep, NOW)).toMatchObject({ status: 0, out: "" });
+        await kill(signal);
+        rmSync(join(dir, "bin", tool));
+        if (tool === "pg_dump") {
+          stub(
+            "pg_dump",
+            [
+              'for a in "$@"; do case "$a" in --file=*) out=$(printf "%s" "$a" | cut -d= -f2-) ;; esac; done',
+              `cat "${table}" > "$out"`,
+            ].join("\n"),
+          );
+        }
+
+        // What it left: the word that it had started, and its half-written files. Never a
+        // dump or a list with a name.
+        expect(readFileSync(join(backups, "last-failure"), "utf8")).toMatch(/^started \d{4}-/);
+        expect(partials()).toEqual(
+          left
+            .map((n) =>
+              n === "dump"
+                ? `${at(NOW)}.partial`
+                : n === "files"
+                  ? `${listName(at(NOW))}.partial`
+                  : `${n}.partial`,
+            )
+            .sort(),
+        );
+        expect(dumps()).toEqual([at(NOW - 600)]);
+        // Unhealthy at once, with the reason, although the backup before it is ten minutes old.
+        const health = backup(["healthy"], keep, NOW + 5);
+        expect(health.status).toBe(1);
+        expect(health.out).toContain("the last backup was interrupted");
+        expect(health.out).toContain("Nothing needs doing by hand");
+        // A half-written file is no backup: not listed, not the latest, not restored from or
+        // set aside, even when it is named outright.
+        expect(backup(["list"], keep, NOW + 5).out).not.toContain("partial");
+        for (const command of ["restore-files", "restore", "set-aside"]) {
+          const args =
+            command === "set-aside"
+              ? [command, "kept", `${at(NOW)}.partial`]
+              : [command, `${at(NOW)}.partial`];
+          const refused = backup(args, { ...keep, PGDATABASE: "elochair" }, NOW + 5);
+          expect([command, refused.status]).toEqual([command, 1]);
+          expect(refused.out).toContain("is a half-written file");
+        }
+        rmSync(join(files, A));
+        expect(backup(["restore-files", "latest"], keep, NOW + 5)).toMatchObject({ status: 0 });
+        expect(readFileSync(join(files, A), "utf8")).toBe(`picture ${A}`);
+        // The backup before it is as it was.
+        expect(
+          [at(NOW - 600), listName(at(NOW - 600))].map((n) =>
+            readFileSync(join(backups, n), "utf8"),
+          ),
+        ).toEqual(before);
+        expect(readFileSync(join(backups, "files", A), "utf8")).toBe(`picture ${A}`);
+
+        // The next round does not wait for the hour. It clears away what was half-written,
+        // says why it runs, and makes a whole backup; the one before it stays.
+        const retry = backup(["tick"], keep, NOW + 30);
+        expect(retry.status).toBe(0);
+        expect(retry.out).toContain("did not finish: it was interrupted");
+        expect(partials()).toEqual([]);
+        expect(dumps()).toEqual([at(NOW + 30), at(NOW - 600)]);
+        expect(named(NOW + 30)).toEqual([line(A), line(small(A)), line(B), line(small(B))].sort());
+        expect(existsSync(join(backups, "last-failure"))).toBe(false);
+        expect(backup(["healthy"], keep, NOW + 30).status).toBe(0);
+        // And the round after that has nothing to do.
+        expect(backup(["tick"], keep, NOW + 60)).toMatchObject({ status: 0, out: "" });
+      },
+      30_000,
+    );
+
+    it("half-written files with no word beside them are an interrupted backup too; a file that is not this script's is left alone", () => {
+      picture(A);
+      rows(A);
+      expect(backup(["now"], {}, NOW - 600).status).toBe(0);
+      // As a version from before the word was written left them, or with the word deleted.
+      const dump = `${at(NOW - 300)}.partial`;
+      writeFileSync(join(backups, dump), "half a dump");
+      const foreign = ["elochair-20260231T120000Z.dump.partial", "notes.partial"];
+      for (const name of foreign) writeFileSync(join(backups, name), "somebody else's");
+      writeFileSync(join(backups, "files", "notes.txt.partial"), "somebody else's");
+      utimesSync(join(backups, "files", "notes.txt.partial"), NOW, NOW);
+      const health = backup(["healthy"]);
+      expect(health.status).toBe(1);
+      expect(health.out).toContain(`${dump} is half-written`);
+      expect(backup(["tick"]).status).toBe(0);
+      expect(dumps()).toEqual([at(NOW)]);
+      expect(
+        readdirSync(backups)
+          .filter((n) => n.endsWith(".partial"))
+          .sort(),
+      ).toEqual(foreign.sort());
+      expect(copies()).toContain("notes.txt.partial");
+      expect(backup(["healthy"]).status).toBe(0);
+    });
   });
 
   it("a backup that is not whole never counts as the newest good one: it pushes no whole backup out, and goes itself as dumps always did", () => {
