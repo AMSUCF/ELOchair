@@ -624,14 +624,18 @@ export function reviewConfig(args: {
   const before = conference.config;
   review.changes = configChanges(before, next);
   review.issues = [
-    ...aliasConflicts(next, args.addresses ?? []).map((c) => ({
-      path: `aliases.${c.index}`,
-      code: c.code,
-      message:
-        c.code === "alias_taken"
-          ? "another conference has this short address"
-          : "a short address cannot be a conference's slug",
-    })),
+    ...aliasConflicts(next, args.addresses ?? [])
+      // (A slug is no setting: one that another conference took as a short address, in data
+      // from before the check, is not this save's to refuse.)
+      .filter((c) => c.index >= 0)
+      .map((c) => ({
+        path: `aliases.${c.index}`,
+        code: c.code,
+        message:
+          c.code === "alias_taken"
+            ? "another conference has this short address"
+            : "a short address cannot be a conference's slug",
+      })),
     ...namesRevealed(before, next, records, everAssigned),
     ...fieldsRevealed(before, next, records, everAssigned),
     ...agreementsReworded(before, next),

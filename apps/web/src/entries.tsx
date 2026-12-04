@@ -1,5 +1,5 @@
 import type { ConferenceConfig } from "@elochair/schema";
-import { entryLinkProblem, LIMITS } from "@elochair/schema/pure";
+import { bioOverLimit, entryLinkProblem, LIMITS } from "@elochair/schema/pure";
 import {
   type FormEvent,
   type KeyboardEvent,
@@ -423,6 +423,11 @@ export function PersonEntry({
   const lockedAttr = locked ? ("true" as const) : undefined;
   const changed = entryChanged(saved, form);
   const canSave = changed && !conflict && !locked;
+  // A bio that is longer than the conference allows now (the limit was lowered since it was
+  // saved): said on the card itself, to whoever can correct this card, with the way to do it
+  // right under the note. For the owner that is every card; for someone who has confirmed,
+  // their own (review of pull request 68, RC-github---amsucf-elochair-68-001).
+  const over = canEdit && !editing ? bioOverLimit(config, language, person.bio) : null;
   // On the person's own card, while a part an account can fill is empty: the way to fill it.
   const own = viewerId !== null && person.personId === viewerId;
   const lacks = ACCOUNT_PARTS.some((part) => saved[part].trim() === "");
@@ -774,6 +779,11 @@ export function PersonEntry({
           }}
         />
       )}
+      {over && (
+        <p className="notice" id={id("bio-over")}>
+          {t("entryBioOver", { count: over.count, max: over.max, over: over.count - over.max })}
+        </p>
+      )}
       {canEdit && !editing && own && lacks && (
         <p className="meta" id={id("account-help")}>
           {t("entryUseAccountHelp")}
@@ -787,6 +797,7 @@ export function PersonEntry({
               className="secondary"
               ref={editRef}
               aria-label={t("editActionFor", { action: t("entryEdit"), name: who })}
+              aria-describedby={over ? id("bio-over") : undefined}
               aria-disabled={lockedAttr}
               onClick={open}
             >

@@ -1,8 +1,12 @@
 import { ALIAS, isReservedSegment } from "@elochair/schema";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Db } from "./db/client";
+import { conferences } from "./db/schema";
 import { fixtureCall } from "./fixtures";
 import {
   AliasTaken,
+  conferenceAddresses,
   createConferenceIfMissing,
   getConference,
   grantRole,
@@ -169,3 +173,89 @@ describe("storing a configuration", () => {
     expect((await ask("/reunion31", "pt")).headers.get("location")).toBe("/pt/c/reunion-inventada");
   });
 });
+
+describe("an address two conferences hold all the same", () => {
+  it("leads nowhere: the server does not choose between them", async () => {
+    // Data such as only a version from before the check could leave: written past it here.
+    await saveConference(t.db, made("twin-one", ["twin"]), "cfp_open");
+    await saveConference(t.db, made("twin-two", []), "cfp_open");
+    const two = await getConference(t.db, "twin-two");
+    if (!two) throw new Error("no conference");
+    expect((await ask("/twin", "en")).headers.get("location")).toBe("/en/c/twin-one");
+    await t.db
+      .update(conferences)
+      .set({ config: { ...two.config, aliases: ["twin"] } })
+      .where(eq(conferences.slug, "twin-two"));
+    expect(
+      (await conferenceAddresses(t.db)).filter((k) => k.aliases?.includes("twin")),
+    ).toHaveLength(2);
+    const res = await ask("/twin", "en");
+    expect(res.status).toBe(404);
+    expect(res.headers.get("location")).toBeNull();
+  });
+
+  it("is refused for a new conference whose slug is another's short address", async () => {
+    await expect(saveConference(t.db, made("mm31", []), "draft")).rejects.toThrow(
+      /"mm31" \(slug_is_alias\)/,
+    );
+    await expect(createConferenceIfMissing(t.db, made("ri31", []), "draft")).rejects.toThrow(
+      AliasTaken,
+    );
+    expect(await getConference(t.db, "mm31")).toBeNull();
+  });
+});
+
+/*
+ * Two conferences claiming one address at the same moment (review of pull request 68,
+ * RC-github---amsucf-elochair-68-003). The in-memory database runs one transaction at a time;
+ * against a real Postgres two saves really do overlap:
+ *
+ *   docker run --rm -d -e POSTGRES_PASSWORD=aliases -p 127.0.0.1:55492:5432 postgres:16
+ *   TEST_DATABASE_URL=postgres://postgres:aliases@127.0.0.1:55492/postgres \
+ *     bunx vitest run apps/server/src/aliases.test.ts
+ */
+describe.skipIf(!process.env.TEST_DATABASE_URL)(
+  "on Postgres, two conferences claiming one address at once",
+  () => {
+    let pg: TestApp;
+    const stamp = Date.now().toString(36);
+    beforeAll(async () => {
+      pg = await makeTestApp({}, { databaseUrl: process.env.TEST_DATABASE_URL });
+    });
+    afterAll(() => pg?.close());
+    /** A save in a transaction of its own that stays open a moment, as a real one does. */
+    const claim = (slug: string, aliases: string[]) =>
+      pg.db.transaction(async (txRaw) => {
+        const saved = await saveConference(txRaw as unknown as Db, made(slug, aliases), "draft");
+        await new Promise((done) => setTimeout(done, 150));
+        return saved.slug;
+      });
+
+    it("exactly one is stored, and the other is refused as taken", async () => {
+      for (let round = 0; round < 4; round++) {
+        const alias = `race${stamp}${round}`;
+        const results = await Promise.allSettled([
+          claim(`race-a-${stamp}-${round}`, [alias]),
+          claim(`race-b-${stamp}-${round}`, [alias]),
+        ]);
+        expect(results.map((r) => r.status).sort(), alias).toEqual(["fulfilled", "rejected"]);
+        const refused = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
+        expect(refused.reason).toBeInstanceOf(AliasTaken);
+        expect(String(refused.reason.message)).toContain(`"${alias}" (alias_taken)`);
+        expect(
+          (await conferenceAddresses(pg.db)).filter((k) => k.aliases?.includes(alias)),
+        ).toHaveLength(1);
+      }
+    });
+
+    it("the same for a new conference whose slug another takes as its short address", async () => {
+      const name = `raceslug${stamp}`;
+      const results = await Promise.allSettled([claim(name, []), claim(`race-c-${stamp}`, [name])]);
+      expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+      const held = (await conferenceAddresses(pg.db)).filter(
+        (k) => k.slug === name || k.aliases?.includes(name),
+      );
+      expect(held).toHaveLength(1);
+    });
+  },
+);

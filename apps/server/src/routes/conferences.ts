@@ -36,6 +36,7 @@ import {
   loadSentReviews,
   loadSubmission,
   loadSubmissionRecords,
+  lockAddresses,
   lockConference,
   movePhase,
   shareConference,
@@ -200,6 +201,10 @@ export const conferenceRoutes = new Hono<AppEnv>()
       // Still a chair, read under the roles lock, which comes before the conference's row (the
       // one lock order, services/roles.ts): someone removed since the check above saves nothing.
       const actor = await stillChair(tx, viewer, k.id);
+      // A configuration that lists short addresses claims them: under the addresses lock,
+      // taken here, after the roles lock and before the conference's row (repo.ts says why
+      // that order closes no ring).
+      if (next.aliases.length > 0) await lockAddresses(tx);
       const stored = await lockConference(tx, k.id);
       if (!stored) throw new Refusal(404, "not_found");
       const { review } = reviewConfig({

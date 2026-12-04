@@ -207,7 +207,7 @@ describe("a reviewer who is invited and accepts in Spanish", () => {
     }
   });
 
-  it("is written to in the page's language, where they chose another than the invitation's", async () => {
+  it("keeps the invitation's language when they accept by the link on another page, until they sign in", async () => {
     const w = await world();
     const email = address("revisor");
     const invited = await call(t.public, "POST", `/api/conferences/${w.slug}/people/invitations`, {
@@ -226,6 +226,10 @@ describe("a reviewer who is invited and accepts in Spanish", () => {
       },
     });
     expect(accepted.status).toBe(200);
+    // Nobody was signed in: the link shows that the address was reached, not who pressed. What
+    // is remembered stays; the page's language counts once they are signed in as themselves.
+    expect(await remembered(email)).toBe("en");
+    await signIn(t, email, "pt");
     expect(await remembered(email)).toBe("pt");
   });
 
@@ -290,7 +294,7 @@ describe("an author", () => {
     expect(await remembered(email)).toBe("es");
   });
 
-  it("who confirms an invitation on the Spanish page gets the receipt in Spanish", async () => {
+  it("who confirms by the link, not signed in, keeps the invitation's language; signed in as themselves, the page's", async () => {
     const w = await world();
     const owner = await signIn(t, address("owner"));
     expect((await profile(owner, ["en"])).status).toBe(200);
@@ -314,10 +318,11 @@ describe("an author", () => {
       },
     });
     expect(confirmed.status, JSON.stringify(confirmed.json)).toBe(200);
-    expect(await remembered(email)).toBe("es");
+    // By the link, with nobody signed in: the invitation's own language stays.
+    expect(await remembered(email)).toBe("pt");
     await submit(id, owner);
     expect((await mail(email, "submission_received"))[0]?.subject).toBe(
-      "Convocatoria de prueba: propuesta recibida",
+      "Chamada de teste: proposta recebida",
     );
     // Declining remembers nothing: only accepting or confirming is using the site.
     const other = address("declina");
@@ -333,6 +338,124 @@ describe("an author", () => {
     });
     expect(declined.status, JSON.stringify(declined.json)).toBe(200);
     expect(await remembered(other)).toBe("en");
+  });
+});
+
+/*
+ * Whose request may change what is remembered (review of pull request 68,
+ * RC-github---amsucf-elochair-68-005). An invitation's link shows that its address was reached,
+ * not who pressed it: anyone who holds the link, signed in as someone else or as nobody, could
+ * set the language of the invitee's mail. One rule: the language of a page is written to a
+ * person's row only by that person's own request, signed in as them. An answer by the link from
+ * anyone else changes nothing that is remembered, and may only fill an empty value, from the
+ * invitation's own language.
+ */
+describe("whose request may change the language that is remembered", () => {
+  const invite = (w: World, email: string, lang: string) =>
+    call(t.public, "POST", `/api/conferences/${w.slug}/people/invitations`, {
+      cookie: w.chair,
+      body: { email, role: "reviewer", pools: [POOL], lang },
+    });
+  const acceptRole = (token: string, opts: { cookie?: string; siteLanguage?: string }) =>
+    call(t.public, "POST", "/api/role-invitations/answer", {
+      ...opts,
+      body: { token, answer: "accept", displayName: "Named Here", languages: ["en"] },
+    });
+  /** A draft talk of a new owner, with one person invited to it in `lang`. */
+  async function invited(w: World, email: string, lang: string) {
+    const owner = await signIn(t, address("owner"));
+    expect((await profile(owner, ["en"])).status).toBe(200);
+    const id = await talk(w, owner);
+    const now = await call(t.public, "GET", `/api/submissions/${id}`, { cookie: owner });
+    const sent = await call(t.public, "POST", `/api/submissions/${id}/contributors`, {
+      cookie: owner,
+      body: { version: now.json.version, email, role: "coauthor", lang, name: "Co Author" },
+    });
+    expect(sent.status, JSON.stringify(sent.json)).toBe(201);
+    return id;
+  }
+  const confirmByLink = (token: string, opts: { cookie?: string; siteLanguage?: string }) =>
+    call(t.public, "POST", "/api/invitations/answer", {
+      ...opts,
+      body: { token, answer: "confirm", displayName: "Co Author", acceptedAgreements: AGREEMENTS },
+    });
+
+  it("someone else who opens a role invitation's link cannot change the invitee's language", async () => {
+    const w = await world();
+    const email = address("invitee");
+    await signIn(t, email, "es");
+    expect((await invite(w, email, "en")).status).toBe(201);
+    expect(await remembered(email)).toBe("es");
+    // The reviewer's case: another account, signed in, posts the invitee's token from a
+    // Portuguese page. The answer counts (the role is bound to the address); the language of
+    // the invitee's mail is not theirs to set.
+    const other = await signIn(t, address("someone-else"), "en");
+    const answered = await acceptRole(await linkToken(email), {
+      cookie: other,
+      siteLanguage: "pt",
+    });
+    expect(answered.status, JSON.stringify(answered.json)).toBe(200);
+    expect(await remembered(email)).toBe("es");
+
+    // Nobody signed in: the same. And an empty value is filled from the invitation's own
+    // language, never from the page whoever pressed happened to be on.
+    const second = address("invitee");
+    expect((await invite(w, second, "es")).status).toBe(201);
+    await t.db.update(people).set({ siteLanguage: null }).where(eq(people.email, second));
+    expect((await acceptRole(await linkToken(second), { siteLanguage: "pt" })).status).toBe(200);
+    expect(await remembered(second)).toBe("es");
+  });
+
+  it("nor can they by the link of an invitation to a proposal", async () => {
+    const w = await world();
+    const email = address("coauthor");
+    await signIn(t, email, "es");
+    await invited(w, email, "en");
+    expect(await remembered(email)).toBe("es");
+    const other = await signIn(t, address("someone-else"), "en");
+    const confirmed = await confirmByLink(await linkToken(email), {
+      cookie: other,
+      siteLanguage: "pt",
+    });
+    expect(confirmed.status, JSON.stringify(confirmed.json)).toBe(200);
+    expect(await remembered(email)).toBe("es");
+    // Nobody signed in, and nothing remembered: the invitation's language, not the page's.
+    const second = address("coauthor");
+    await invited(w, second, "es");
+    await t.db.update(people).set({ siteLanguage: null }).where(eq(people.email, second));
+    expect((await confirmByLink(await linkToken(second), { siteLanguage: "pt" })).status).toBe(200);
+    expect(await remembered(second)).toBe("es");
+  });
+
+  it("the addressee's own answer, signed in as themselves, does update it", async () => {
+    const w = await world();
+    // A role, by its link, on a Portuguese page.
+    const reviewer = address("signed-in-reviewer");
+    const theirs = await signIn(t, reviewer, "en");
+    expect((await invite(w, reviewer, "en")).status).toBe(201);
+    expect(
+      (await acceptRole(await linkToken(reviewer), { cookie: theirs, siteLanguage: "pt" })).status,
+    ).toBe(200);
+    expect(await remembered(reviewer)).toBe("pt");
+    // A proposal, by its link, on a Spanish page.
+    const co = address("signed-in-coauthor");
+    const cookie = await signIn(t, co, "en");
+    await invited(w, co, "en");
+    expect((await confirmByLink(await linkToken(co), { cookie, siteLanguage: "es" })).status).toBe(
+      200,
+    );
+    expect(await remembered(co)).toBe("es");
+    // And a proposal in the app, where only the signed-in person can answer.
+    const inApp = address("in-app-coauthor");
+    const own = await signIn(t, inApp, "en");
+    const id = await invited(w, inApp, "en");
+    const answered = await call(t.public, "POST", `/api/me/invitations/${id}/answer`, {
+      cookie: own,
+      siteLanguage: "pt",
+      body: { answer: "confirm", displayName: "Co Author", acceptedAgreements: AGREEMENTS },
+    });
+    expect(answered.status, JSON.stringify(answered.json)).toBe(200);
+    expect(await remembered(inApp)).toBe("pt");
   });
 });
 

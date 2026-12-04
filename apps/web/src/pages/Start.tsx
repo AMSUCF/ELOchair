@@ -22,8 +22,11 @@ import { menuChanged } from "../session";
 import { nobodySignedIn, SignInForm, useHere } from "../signIn";
 import { Localized, PageHeading } from "../ui";
 import { useApi } from "../useApi";
+import { useUnsaved } from "../useUnsaved";
 
 const MODES = ["in_person", "online", "undecided"] as const;
+/** Where the browser keeps a name typed on the start form and not saved yet (unsaved.ts). */
+const START_NAME = "start-name";
 
 export function StartPage() {
   const { slug } = useParams();
@@ -145,9 +148,18 @@ function StartForm({
   // its owner starts from the account, and a proposal whose owner has no name cannot be
   // submitted. It is saved to the account first, as "Your account" saves it, and the proposal
   // that is then started takes it (the user tests of 2026-12-04, problem 4).
-  const [name, setName] = useState("");
-  const [named, setNamed] = useState(Boolean(account?.displayName?.trim()));
   const asksName = account !== null && !account.displayName?.trim();
+  // What is typed into it is real writing: kept in this browser under the signed-in person,
+  // like every other form's (unsaved.ts), so that a reload or a tab the phone closed does
+  // not lose it. It goes once the name is saved, and with a sign-out; nobody else is shown it.
+  const { found, keep } = useUnsaved(asksName ? account.id : null, START_NAME);
+  const [name, setName] = useState(() =>
+    typeof found?.values.name === "string" ? found.values.name.slice(0, LIMITS.name) : "",
+  );
+  const [named, setNamed] = useState(Boolean(account?.displayName?.trim()));
+  useEffect(() => {
+    if (asksName) keep(!named && name ? { name } : {}, null);
+  }, [keep, asksName, named, name]);
   const hybrid = c.modality === "hybrid";
   const type = types.find((x) => x.key === typeKey);
   const choosing = !type || changing;
@@ -199,18 +211,11 @@ function StartForm({
     setError("");
     setIssues([]);
     if (asksName && !named && account) {
-      // The whole profile as it is, with the name: the profile's own save, and its own rules.
-      const saved = await api<Profile>("/api/me/profile", {
+      // The name, and nothing else: whatever else the account says stays as it is saved, also
+      // what was saved in another tab since this page was shown the account.
+      const saved = await api<Profile>("/api/me/profile/name", {
         method: "PUT",
-        body: {
-          displayName: cleanName(name),
-          affiliation: account.affiliation,
-          country: account.country,
-          languages: account.languages,
-          pronouns: account.pronouns,
-          orcid: account.orcid,
-          bios: account.bios,
-        },
+        body: { displayName: cleanName(name) },
       });
       if (!saved.ok) {
         setBusy(false);

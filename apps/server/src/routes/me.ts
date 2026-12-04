@@ -4,6 +4,7 @@ import {
   isCallOpen,
   NotificationChoicesInput,
   ProfileInput,
+  ProfileNameInput,
 } from "@elochair/schema";
 import { and, eq, exists, inArray, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
@@ -236,9 +237,32 @@ export const meRoutes = new Hono<AppEnv>()
       personId: viewer.personId,
       input,
       acting: viewer.acting,
-      siteLanguage: siteLanguage(c),
+      // Answered in the app, by the person themself (or as the test person a chair views as,
+      // whose row it then is).
+      language: { own: true, page: siteLanguage(c), invitation: null },
     });
     return c.json({ answer });
+  })
+  // The name alone (review of pull request 68, RC-github---amsucf-elochair-68-007). The start
+  // form asks someone whose account has no name for it. It used to send the whole profile
+  // back as the page had been shown it, and so put back whatever was saved since in another
+  // tab. One field is written here; the rest of the row is not read from the request at all.
+  .put("/profile/name", async (c) => {
+    const viewer = writer(c);
+    const { displayName } = ProfileNameInput.parse(await c.req.json());
+    const { db } = c.get("deps");
+    const before = await getPerson(db, viewer.personId);
+    await db.update(people).set({ displayName }).where(eq(people.id, viewer.personId));
+    // Their own request, signed in as them: the language of the page is remembered.
+    await rememberSiteLanguage(db, viewer.personId, siteLanguage(c));
+    const after = await getPerson(db, viewer.personId);
+    await audit(db, viewer, {
+      action: "person.profile_updated",
+      targetType: "person",
+      targetId: viewer.personId,
+      details: { changed: before?.displayName === after?.displayName ? [] : ["displayName"] },
+    });
+    return c.json(after && projectSelf(viewer, after));
   })
   .put("/profile", async (c) => {
     const viewer = writer(c);

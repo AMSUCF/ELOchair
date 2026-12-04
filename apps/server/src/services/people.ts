@@ -43,10 +43,10 @@ import {
   findOrCreatePerson,
   getConferenceById,
   grantRole,
+  languageOfAnswer,
   loadSentReviews,
   loadSubmissionRecords,
   normalizeEmail,
-  rememberSiteLanguage,
   seedSiteLanguage,
   shareConference,
   toPerson,
@@ -1158,9 +1158,14 @@ export async function answerRoleInvitation(
         });
       }
     }
-    // Whoever accepts is written to, from now on, in the language of the page they accepted
-    // on (else the invitation's own), where their profile names no language of the site.
-    await rememberSiteLanguage(tx, row.personId, pageLanguage ?? inv.lang);
+    // The language remembered for the invitee (languageOfAnswer in repo.ts): the page's only
+    // where the request is their own, signed in as them; from anyone else who opened the
+    // link, the invitation's own language, and only where nothing is remembered yet.
+    await languageOfAnswer(tx, row.personId, {
+      own: viewer.kind === "person" && viewer.personId === row.personId,
+      page: pageLanguage,
+      invitation: inv.lang,
+    });
     await answered("accepted");
     await audit(tx, invitee, {
       action: "role_invitation.accepted",

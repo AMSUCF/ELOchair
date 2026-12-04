@@ -1411,8 +1411,20 @@ test("a workshop says how many people it is for, within the call's 15 to 30", as
   // Their name, typed here: it is saved to their account and is on the proposal's card for
   // them from the first moment, and the header names them by it.
   await page.getByLabel(account).fill("Wanda Workshop");
+  // What is typed there is kept in this browser like any other form's writing (review of pull
+  // request 68, RC-github---amsucf-elochair-68-006: it was lost on a reload). The page is loaded again, the format
+  // chosen again, and the name is in its field; it is kept under this person and no other.
+  await expect
+    .poll(async () => (await unsavedKeys(page)).filter((k) => k.endsWith(":start-name")))
+    .toHaveLength(1);
+  await page.reload();
+  await list.getByRole("button", { name: /^Workshop · / }).click();
+  await expect(page.getByLabel(account)).toHaveValue("Wanda Workshop");
+  await page.getByRole("radio", { name: "In person" }).check();
   await page.getByRole("button", { name: "Start: Workshop" }).click();
   await expect(page).toHaveURL(/\/en\/s\/[0-9a-f-]+$/);
+  // Saved to the account and on the proposal: nothing of it is kept in the browser any more.
+  expect((await unsavedKeys(page)).filter((k) => k.endsWith(":start-name"))).toEqual([]);
   const own = page.getByRole("region", { name: "People" }).locator(".people > li");
   await expect(own).toHaveCount(1);
   await expect(own.locator("strong", { hasText: "Wanda Workshop" })).toBeVisible();
@@ -2201,6 +2213,52 @@ test("the owner keeps each person's name, bio and link on the proposal, and a co
   await expect(page.getByText("Submitted. A receipt is on its way")).toBeVisible();
   // Submitted work is still its people's to keep: the form is still offered.
   await expect(edit("Leo Longbio")).toBeVisible();
+
+  // A bio that is longer than the conference allows now (the chairs lowered the limit after
+  // it was saved) says so on its own card, with the way to shorten it right under the note:
+  // to whoever can correct that card (review of pull request 68, RC-github---amsucf-elochair-68-001: the settings
+  // screen promised each person a note on their card, and a co-author's page had none). The
+  // lower limit is told to these two pages only, in the page: the call's stored limit is the
+  // other tests' too.
+  // (A proposal's page is told its conference with the proposal: that answer is the one changed.)
+  const ITS_CONFERENCE = "**/api/submissions/*/conference";
+  const lowered = (p: Page) =>
+    p.route(ITS_CONFERENCE, async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { config: { rules: { bio?: object } } };
+      body.config.rules.bio = { ...body.config.rules.bio, maxWords: 3 };
+      await route.fulfill({ response, json: body });
+    });
+  const NOTE =
+    /^This bio has \d+ words: \d+ more than the 3 the conference now allows\. Shorten it with “Edit name, bio and link”, here\.$/;
+  // The owner's page: every card whose bio is over it, since the owner can correct each.
+  await lowered(page);
+  await page.reload();
+  await expect(card("Bianca Bio Owner").getByText(NOTE)).toBeVisible();
+  await expect(card("Leo Longbio").getByText(NOTE)).toHaveText(
+    "This bio has 8 words: 5 more than the 3 the conference now allows. Shorten it with “Edit name, bio and link”, here.",
+  );
+  await expect(edit("Leo Longbio")).toHaveAttribute("aria-describedby", /bio-over$/);
+  await expectAccessible(page);
+  await expectNoHorizontalScroll(page);
+  await page.unroute(ITS_CONFERENCE);
+  // The co-author's page: on their own card, and on nobody else's (the owner's bio is over
+  // the limit too, and is not theirs to correct).
+  const leo = await newPhone(browser);
+  await leo.context().addCookies(coSession);
+  await lowered(leo);
+  await leo.goto(path);
+  const leosCard = leo
+    .locator(".people > li")
+    .filter({ has: leo.locator("strong", { hasText: "Leo Longbio" }) });
+  await expect(leosCard.getByText(NOTE)).toBeVisible();
+  await expect(leo.getByText(NOTE)).toHaveCount(1);
+  await expectTouchTarget(
+    leosCard.getByRole("button", { name: "Edit name, bio and link: Leo Longbio" }),
+  );
+  await expectAccessible(leo);
+  await expectNoHorizontalScroll(leo);
+  await leo.close();
   // The two of them stay signed in for the test below: sign-in links are rationed.
   bioSessions = { owner: await page.context().cookies(), co: coSession };
 });

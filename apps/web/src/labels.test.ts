@@ -173,3 +173,28 @@ describe("what a test proposal's page says of the test reviewer's email", () => 
     ).toContain("It appears there when a reviewer would get it");
   });
 });
+
+/*
+ * A card whose bio is over the conference's limit says so itself (review of pull request 68,
+ * RC-github---amsucf-elochair-68-001), and the settings screen's warning says who is shown it.
+ */
+describe("what is said of a bio over the limit", () => {
+  it("names the three numbers on the card, and who is shown the note on the settings screen", () => {
+    for (const lang of LANGS) {
+      const note = translate(lang, "entryBioOver", { count: 8, max: 3, over: 5 });
+      expect(note, lang).not.toMatch(/[{}]/);
+      for (const n of ["8", "5", "3"]) expect(note, lang).toContain(n);
+      expect(translate(lang, "settingsWarnLongBios", { n: 2 })).not.toMatch(/[{}]/);
+    }
+    expect(translate("en", "entryBioOver", { count: 8, max: 3, over: 5 })).toBe(
+      "This bio has 8 words: 5 more than the 3 the conference now allows. Shorten it with “Edit name, bio and link”, here.",
+    );
+    // No longer a promise the pages did not keep: not "each of those people will see a note".
+    expect(translate("en", "settingsWarnLongBios", { n: 2 })).toContain(
+      "to the proposal's owner, and on their own card to the person, once they have confirmed",
+    );
+    // One form of address in Portuguese (RC-github---amsucf-elochair-68-002).
+    expect(translate("pt", "entryUseAccountHelp")).toContain("Leia o texto antes de o guardar.");
+    expect(translate("pt", "entryUseAccountHelp")).not.toContain("Lê-o");
+  });
+});

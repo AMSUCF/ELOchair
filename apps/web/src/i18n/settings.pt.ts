@@ -290,7 +290,7 @@ export const settingsPt: Record<keyof typeof settingsEn, string> = {
   settingsWarnDrafts:
     "Rascunhos que teriam um problema novo a resolver antes de poderem ser submetidos: {n}.",
   settingsWarnLongBios:
-    "Biografias de propostas submetidas que ultrapassariam o novo limite: {n}. Nada fica bloqueado: essas propostas continuam válidas e submetidas. Cada uma dessas pessoas verá na sua ficha uma nota a pedir que encurte a biografia.",
+    "Biografias de propostas submetidas que ultrapassariam o novo limite: {n}. Nada fica bloqueado: essas propostas continuam válidas e submetidas. Cada uma dessas fichas mostra uma nota a pedir que se encurte a biografia: a quem criou a proposta e, na sua própria ficha, à pessoa, depois de ter confirmado.",
   settingsWarnCloses:
     "Isto fecha a chamada assim que guardar: ninguém poderá iniciar, editar ou submeter uma proposta, nem confirmar um convite para uma.",
   settingsWarnOpens: "Isto abre a chamada assim que guardar.",

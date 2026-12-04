@@ -90,6 +90,8 @@ export const submissionEn = {
   entryBioHelpMax: "One bio, in whichever language you write it, of at most {max} words.",
   entryLink: "Link to a portfolio or website (optional)",
   entryLinkHelp: "One web address that starts with https://",
+  entryBioOver:
+    "This bio has {count} words: {over} more than the {max} the conference now allows. Shorten it with “Edit name, bio and link”, here.",
   entryUseAccount: "Use what my account says",
   entryUseAccountHelp:
     "Something is missing here. “Use what my account says” fills in what is empty (your name, your affiliation, your bio) from your account, and replaces nothing that is written here. You read it before it is saved.",

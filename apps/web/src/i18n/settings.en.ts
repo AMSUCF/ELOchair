@@ -284,7 +284,7 @@ export const settingsEn = {
   settingsWarnDrafts:
     "Drafts that would have a new problem to fix before they can be submitted: {n}.",
   settingsWarnLongBios:
-    "Bios on submitted proposals that would be longer than the new limit: {n}. Nothing is blocked: those proposals stay valid and submitted. Each of those people will see a note on their card that asks them to shorten the bio.",
+    "Bios on submitted proposals that would be longer than the new limit: {n}. Nothing is blocked: those proposals stay valid and submitted. Each such card shows a note that asks to shorten the bio: to the proposal's owner, and on their own card to the person, once they have confirmed.",
   settingsWarnCloses:
     "This closes the call as soon as you save: nobody will be able to start, edit or submit a proposal, or confirm an invitation to one.",
   settingsWarnOpens: "This opens the call as soon as you save.",

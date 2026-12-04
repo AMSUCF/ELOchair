@@ -68,8 +68,12 @@ export type AliasConflict = {
   /** The position of the alias in the configuration's list. */
   index: number;
   alias: string;
-  /** Another conference's short address, or a conference's slug (its own among them). */
-  code: "alias_taken" | "alias_is_slug";
+  /**
+   * Another conference's short address, or a conference's slug (its own among them); and, at
+   * position -1, the conference's own slug where another conference holds it as a short
+   * address (`slug_is_alias`: a conference cannot be made under such a slug).
+   */
+  code: "alias_taken" | "alias_is_slug" | "slug_is_alias";
 };
 
 /**
@@ -82,6 +86,9 @@ export type AliasConflict = {
 export function aliasConflicts(config: Addressed, others: readonly Addressed[]): AliasConflict[] {
   const rest = others.filter((o) => o.slug !== config.slug);
   const out: AliasConflict[] = [];
+  if (rest.some((o) => (o.aliases ?? []).includes(config.slug))) {
+    out.push({ index: -1, alias: config.slug, code: "slug_is_alias" });
+  }
   (config.aliases ?? []).forEach((alias, index) => {
     if (alias === config.slug || rest.some((o) => o.slug === alias)) {
       out.push({ index, alias, code: "alias_is_slug" });

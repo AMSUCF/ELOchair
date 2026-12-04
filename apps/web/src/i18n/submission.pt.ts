@@ -94,9 +94,11 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   entryBioHelpMax: "Uma só biografia, no idioma em que a escrever, com {max} palavras no máximo.",
   entryLink: "Ligação para um portefólio ou sítio web (opcional)",
   entryLinkHelp: "Um só endereço web que comece por https://",
+  entryBioOver:
+    "Esta biografia tem {count} palavras: mais {over} do que as {max} que o congresso permite agora. Encurte-a com «Editar nome, biografia e ligação», aqui.",
   entryUseAccount: "Usar o que diz a minha conta",
   entryUseAccountHelp:
-    "Falta aqui alguma coisa. «Usar o que diz a minha conta» preenche o que está vazio (o seu nome, a sua instituição, a sua biografia) com o que diz a sua conta, e não substitui nada do que já está escrito aqui. Lê-o antes de ser guardado.",
+    "Falta aqui alguma coisa. «Usar o que diz a minha conta» preenche o que está vazio (o seu nome, a sua instituição, a sua biografia) com o que diz a sua conta, e não substitui nada do que já está escrito aqui. Leia o texto antes de o guardar.",
   entryAccountFilled:
     "O que estava vazio aqui foi preenchido com o que diz a sua conta. Leia-o e prima Guardar.",
   entryAccountNothing:

@@ -167,15 +167,43 @@ export async function conferenceAddresses(db: Db): Promise<Addressed[]> {
  * and the settings save through its review (reviewConfig), which names the value.
  */
 async function aliasesFree(db: Db, config: ConferenceConfig): Promise<void> {
-  if (config.aliases.length === 0) return;
   const conflicts = aliasConflicts(config, await conferenceAddresses(db));
   if (conflicts.length > 0) throw new AliasTaken(conflicts);
 }
 
-/** The conference a short address leads to, if it is one that everyone can see. */
+/**
+ * The one lock for every change of what a conference is addressed by (its slug, when it is
+ * made, and its short addresses): held until the transaction ends, so that of two conferences
+ * that claim one address at the same moment the second reads the first's as stored, and is
+ * refused (review of pull request 68, RC-github---amsucf-elochair-68-003). Everything that
+ * stores a configuration which may claim an address takes it first and checks under it:
+ * saveConference and createConferenceIfMissing below (a seed, an import), and a chair's save
+ * of a configuration that lists short addresses (routes/conferences.ts).
+ *
+ * Its place in the one lock order (services/roles.ts): after the roles lock, BEFORE the
+ * conference's row. Every holder asks for it before it takes any conference's row, and none
+ * asks for a roles lock or a proposal's row while holding it, so it closes no ring with them:
+ * a transaction that holds a conference's row never waits for this lock. (`import-config`
+ * and `seed --force` take it at the start of their transaction for that reason, before they
+ * lock the conference's row.) It is one key for the whole site, not one for each conference:
+ * such saves are rare and short, and wait for one another.
+ */
+export async function lockAddresses(tx: Db): Promise<void> {
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended('conference-addresses'::text, 0)) as addresses_lock`,
+  );
+}
+
+/**
+ * The conference a short address leads to, if it is one that everyone can see. Where two
+ * conferences hold it all the same (data from before the check), it leads nowhere: the
+ * server does not choose between them.
+ */
 export async function conferenceByAlias(db: Db, alias: string): Promise<ConferenceRow | null> {
-  const holder = (await conferenceAddresses(db)).find((k) => k.aliases?.includes(alias));
-  const found = holder ? await getConference(db, holder.slug) : null;
+  const holders = (await conferenceAddresses(db)).filter((k) => k.aliases?.includes(alias));
+  const [holder] = holders;
+  if (!holder || holders.length !== 1) return null;
+  const found = await getConference(db, holder.slug);
   return found && found.phase !== "draft" ? found : null;
 }
 
@@ -185,19 +213,25 @@ export async function createConferenceIfMissing(
   phase: string,
 ): Promise<ConferenceRow | null> {
   const config = ConferenceConfig.parse(input);
-  await aliasesFree(db, config);
-  const [row] = await db
-    .insert(conferences)
-    .values({
-      slug: config.slug,
-      config,
-      phase,
-      // Created in review, or past it: it has been in review from its first moment.
-      ...(reviewersCanRead(phase) ? { reviewBeganAt: new Date() } : {}),
-    })
-    .onConflictDoNothing({ target: conferences.slug })
-    .returning();
-  return row ? toConference(row, config) : null;
+  // Under the addresses lock, in a transaction of its own (inside the caller's, where there
+  // is one): the check and the write are one step for every other claimant.
+  return db.transaction(async (txRaw) => {
+    const tx = txRaw as unknown as Db;
+    await lockAddresses(tx);
+    await aliasesFree(tx, config);
+    const [row] = await tx
+      .insert(conferences)
+      .values({
+        slug: config.slug,
+        config,
+        phase,
+        // Created in review, or past it: it has been in review from its first moment.
+        ...(reviewersCanRead(phase) ? { reviewBeganAt: new Date() } : {}),
+      })
+      .onConflictDoNothing({ target: conferences.slug })
+      .returning();
+    return row ? toConference(row, config) : null;
+  });
 }
 
 /**
@@ -215,9 +249,25 @@ export async function saveConference(
   phase?: string,
 ): Promise<ConferenceRow> {
   const config = ConferenceConfig.parse(input);
-  await aliasesFree(db, config);
   const now = new Date();
   const into = phase !== undefined && reviewersCanRead(phase);
+  // Under the addresses lock, in a transaction of its own (inside the caller's, where there
+  // is one): the check and the write are one step for every other claimant.
+  return db.transaction(async (txRaw) => {
+    const tx = txRaw as unknown as Db;
+    await lockAddresses(tx);
+    await aliasesFree(tx, config);
+    return upsertConference(tx, config, phase, now, into);
+  });
+}
+
+async function upsertConference(
+  db: Db,
+  config: ConferenceConfig,
+  phase: string | undefined,
+  now: Date,
+  into: boolean,
+): Promise<ConferenceRow> {
   const [row] = await db
     .insert(conferences)
     .values({
@@ -373,9 +423,10 @@ export function toPerson(r: PersonRow): Person {
 }
 
 /**
- * Remember the language a person uses the site in (the page they just signed in on, accepted
- * or confirmed an invitation on, or saved their profile on). What is no language of the site
- * changes nothing.
+ * Remember the language a person uses the site in. Only ever called for that person's own
+ * request: the sign-in that proves their address (auth.ts), their own save of their profile
+ * or of their name (routes/me.ts), and their own answer to an invitation while signed in as
+ * themselves (languageOfAnswer). What is no language of the site changes nothing.
  */
 export async function rememberSiteLanguage(
   db: Db,
@@ -385,6 +436,26 @@ export async function rememberSiteLanguage(
   const siteLanguage = asMailLanguage(lang);
   if (!siteLanguage) return;
   await db.update(people).set({ siteLanguage }).where(eq(people.id, personId));
+}
+
+/**
+ * What an answer to an invitation does to the language remembered for the person it is
+ * addressed to. One rule, for an invitation to a role and one to a proposal alike (review of
+ * pull request 68, RC-github---amsucf-elochair-68-005):
+ * - the language of the page is written only by that person's own request: a session signed
+ *   in as them, in person (`own`). A link shows that an address was reached, not who pressed
+ *   it: whoever else holds it, signed in as someone else or as nobody, changes nothing that
+ *   is remembered;
+ * - otherwise, and where the person's own request names no language, the invitation's own
+ *   language fills an empty value, and never replaces one.
+ */
+export async function languageOfAnswer(
+  db: Db,
+  personId: string,
+  v: { own: boolean; page: string | null | undefined; invitation: string | null | undefined },
+): Promise<void> {
+  if (v.own && asMailLanguage(v.page)) await rememberSiteLanguage(db, personId, v.page);
+  else await seedSiteLanguage(db, personId, v.invitation);
 }
 
 /**
@@ -412,27 +483,41 @@ export async function seedSiteLanguage(
  * invitation to them, to a role or to a proposal. It never replaces a language that is there.
  */
 export async function fillSiteLanguages(db: Db): Promise<void> {
+  // A start with nothing to fill does next to no work: one look for a row to fill, and no
+  // more where there is none.
+  const [empty] = await db
+    .select({ id: people.id })
+    .from(people)
+    .where(isNull(people.siteLanguage))
+    .limit(1);
+  if (!empty) return;
   const known = sql`('en', 'es', 'pt')`;
-  // Only the rows it has a language for are written: on a database this version has always
-  // run on, that is none.
+  // One statement over sets (review of pull request 68, RC-github---amsucf-elochair-68-004:
+  // a question for each person scanned every sign-in email once for each of them). The
+  // people with nothing remembered are joined once with each of the three places a language
+  // can come from; of what is found for a person, the first by rank is theirs (a sign-in they
+  // used, then an invitation to a role, then one to a proposal), the latest within a rank.
+  // Only the rows it has a language for are written.
   await db.execute(sql`
     update people p set site_language = found.lang
     from (
-      select q.id, coalesce(
-        (select t.lang from login_tokens t
-          where t.email = q.email and t.used_at is not null and t.lang in ${known}
-          order by t.used_at desc limit 1),
-        (select r.lang from role_invitations r
-          where r.person_id = q.id and r.lang in ${known}
-          order by r.created_at desc limit 1),
-        (select i.lang from invitation_tokens i
-          where i.person_id = q.id and i.lang in ${known}
-          order by i.created_at desc limit 1)
-      ) as lang
-      from people q
-      where q.site_language is null
+      select distinct on (c.id) c.id, c.lang
+      from (
+        select q.id, t.lang, 1 as rank, t.used_at as at
+        from people q join login_tokens t on t.email = q.email
+        where q.site_language is null and t.used_at is not null and t.lang in ${known}
+        union all
+        select q.id, r.lang, 2, r.created_at
+        from people q join role_invitations r on r.person_id = q.id
+        where q.site_language is null and r.lang in ${known}
+        union all
+        select q.id, i.lang, 3, i.created_at
+        from people q join invitation_tokens i on i.person_id = q.id
+        where q.site_language is null and i.lang in ${known}
+      ) c
+      order by c.id, c.rank, c.at desc
     ) found
-    where found.id = p.id and found.lang is not null and p.site_language is null
+    where found.id = p.id and p.site_language is null
   `);
 }
 
