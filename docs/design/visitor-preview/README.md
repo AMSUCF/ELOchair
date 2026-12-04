@@ -29,7 +29,7 @@ The title restores the conference's cursor-following focus and blurred text trea
 
 ## Revised direction
 
-The [live preview](https://elo27.jtm.io/elochair-design-preview/) is the current visual reference.
+The [live preview](https://conference.jtm.io/elochair-design-preview/) is the current visual reference.
 
 The opening view explains the theme and the people and work the call welcomes. **Start a proposal** is the main action, with the official CFP beside it and the deadline immediately below. Three compact groups show research presentations, art and performance, and workshops. Requirements sit on a separate page, rather than turning the invitation into a process checklist.
 
