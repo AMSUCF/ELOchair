@@ -19,3 +19,21 @@ export function issueMessageKey(issue: Pick<Issue, "code" | "params">): string {
   if (aboutLead && issue.params?.role !== undefined) return `issue_${issue.code}_as`;
   return `issue_${issue.code}`;
 }
+
+/**
+ * The question an issue is about, where it is about a question of the format's own form (a
+ * path "fields.<key>"): that question's label, as the configuration gives it. A list of what
+ * keeps a proposal from being submitted says it before the issue's sentence ("The space the
+ * work needs: This is required."), because two questions that both lack an answer are
+ * otherwise two lines of the same words. Nothing for any other issue (the title, the
+ * abstract, the people, the way of taking part), which reads as it did, and nothing for a key
+ * the format has no question under.
+ */
+export function questionLabel(
+  path: string,
+  fields: readonly { key: string; label: Record<string, string> }[] | undefined,
+): Record<string, string> | undefined {
+  const [list, key] = path.split(".");
+  if (list !== "fields" || !key) return undefined;
+  return fields?.find((f) => f.key === key)?.label;
+}

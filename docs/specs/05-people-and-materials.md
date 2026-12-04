@@ -343,16 +343,59 @@ Decided in `packages/policy` and nowhere else (`shownIdentity` in `derived.ts`, 
 
 **No way back past it.** A version from before this step cannot read a configuration that has a `files` field at all (a field's kind is one of a fixed list), and it reads every conference's configuration to list them: with one such configuration stored, the list of conferences fails for everyone (§2, "Step 3"). So a conference is given its first files field only when nobody means to roll back past this step.
 
-### 1.6 The exhibition's form (step 4)
+### 1.6 The exhibition's form (step 4, built as configuration)
 
-For ELO 2027, as configuration once steps 2 and 3 exist, imported on the owner's word:
+For ELO 2027, from the owner's notes of 2026-12-01. **It is configuration**: the format `exhibition` in `packages/schema/src/conferences/elo2027.ts`. The form, the checks and the pages are those of §1.5 and of spec 02, with one change to the proposal's page that two required answers made necessary ("The list of what is missing names the question", below). **A site gets the form by an import, on the owner's word.**
 
-- **Technical requirements**, as four short answers: the space the work needs; the computers and equipment it runs on; what the artist brings; what the conference has to provide.
-- **A diagram of the space**: a file. As step 3 is built, a picture (question 7).
-- **Images of the work**: files, optional.
-- **"What does this exhibition mean to you, and how could it help you?"**
-- Beside what is there: the abstract, and the link to the work or to documentation of it (optional).
-- The artists, their bios and the links to their portfolios are the people of the proposal (§1.4), under the exhibition's own roles (§1.1).
+**What the form asks**, after the title and the abstract, in this order:
+
+| Key | What is asked | Kind | Limit | Required | Identifying |
+| --- | --- | --- | --- | --- | --- |
+| `work_url` | Link to the work or to documentation of it (optional) | `url` | | no | yes |
+| `tech_space` | The space the work needs | `longtext` | 100 words | **yes** | no |
+| `tech_equipment` | The computers and equipment the work runs on | `longtext` | 100 words | **yes** | no |
+| `tech_artist_brings` | What you will bring (optional) | `longtext` | 100 words | no | no |
+| `tech_conference_provides` | What you need the conference to provide (optional) | `longtext` | 100 words | no | no |
+| `space_diagram` | A diagram of the space (optional) | `files` | 1 picture of up to 10 MB | no | yes |
+| `work_images` | Images of the work (optional) | `files` | 5 pictures of up to 10 MB each | no | yes |
+| `exhibition_meaning` | What does this exhibition mean to you, and how could it help you? (optional) | `longtext` | 200 words | no | yes |
+
+- **The link is as it was**: its key, its words, optional, identifying, and the one answer shown on the public program.
+- **Technical requirements are four short answers.** Under each, one sentence says what to write, and that "none" is a fine answer. The space and the equipment are required, because a work cannot be placed without them; what the artist brings and what the conference has to provide are optional. *Defaults, the owner's to change: question 8.*
+- **The diagram of the space is one picture**, and its help says that a phone photo of a sketch on paper is fine. **The images of the work are up to five.** Both take JPEG, PNG and WebP, named one by one in `accept`, so that a kind the app learns later (a PDF) is not taken here before someone decides it should be. *Questions 6 and 7.*
+- **"What does this exhibition mean to you, and how could it help you?"** is read by the reviewers of the artistic committee and by the chairs, and its help says so. *A default, the owner's to change: question 9.*
+- **The artists, their bios and the links to their portfolios are the people of the proposal** (§1.4), under the exhibition's own roles (§1.1): the form asks nothing more about them.
+- **Every label and every help text is in English, Spanish and Portuguese.** The Spanish and the Portuguese were drafted by a machine and wait for a native reader, like the rest of the configuration's (question 2).
+- **What the chairs change afterwards on the settings screen**: each label and help text, "must be filled in", the word limits, and the two numbers of a files field. Adding or removing a field, what a files field accepts and whether a field is identifying are done by an import (§1.5).
+
+**The list of what is missing names the question.** This is a change to the page, for every format of every conference, and not configuration.
+
+- On a proposal's page, the list of what keeps it from being submitted says, before the sentence of an issue about a question of the format's own form, **that question's label**: "The space the work needs: This is required." Two answers that are both missing were two lines of the same words, which told nobody which two, least of all someone who goes through the list with a screen reader.
+- **The label is the one the form shows**: in the reader's language, or else in the conference's main language and then marked as that language (`Localized`). The sentence after it is the catalog's, unchanged.
+- **For every kind of issue such a question can have**: an answer that is required and missing, too many words, a link that is not one, a number that is not whole or out of its range, a choice that is not offered, a picture that is required and missing, too many pictures, a picture of a kind or a size the field no longer takes. An issue that is not about such a question (the title, the abstract, the people, the way of taking part) reads as before.
+- **Each line still leads to its control**, which takes the focus. Under the control itself the sentence stands alone, as before: there the label is right above it.
+- One function says which question an issue is about (`questionLabel` in `apps/web/src/issues.ts`), and the list (`ErrorSummary`) is the one the settings screen already used to name a value.
+- **Whose lists change**: every format that has questions of its own. For ELO 2027 the panel (the abstracts of its papers), the workshop (how many people, what it needs), the reading or performance (technical requirements, the link) and the exhibition. A paper, a lightning talk and an artist talk have no such question, and their lists read as before.
+- **The chairs' page of a proposal and their list of proposals are as they were.** They say what kinds of problem a proposal has, each kind once, from the codes alone (`issueCodes`, `issueLabelKey` in `apps/web/src/labels.ts`): the chairs' view of a proposal carries no path, so there is no question to name there, and it is other code.
+
+**Whether an answer is identifying says what is true of the answer, whatever the committee's mode.** ELO 2027's artistic committee reads with the names shown (`blindMode: "single"`), so today it changes nothing: its reviewers are given every answer and every picture. It decides what they would be given if the exhibition were ever reviewed anonymized.
+
+- **The four technical answers are not identifying.** They are about a room and its equipment, not about a person, and the committee judges "Feasibility in the conference modality" by them. Where anonymized reviewers are shown an answer, the app looks through it for the authors' details, as it does through an abstract. The workshop's and the performance's technical answers are the same.
+- **The two files fields say nothing, and so are identifying**, which is the rule for pictures (§1.5): a picture of a work or of a room can show who made it, and nobody can search a picture for a name.
+- **The last answer is identifying.** The question is about the person, and an honest answer says who they are in ways no search for a name finds. Under anonymized review it would be read by the chairs only.
+- **It starts on the careful side because only that side stays open**: once a proposal has had a reviewer under anonymized review, a field is never marked as no longer identifying (§1.5), while marking one identifying is always allowed.
+
+**Within what the app takes of files** (`FILES`): each field is within 10 files and 10 MB a file, and the two together take six pictures of the twenty a proposal holds. Six pictures at 10 MB each as they arrive would be 60 MB, and a proposal holds 50 MB as stored. A stored picture is written again no larger than 2560 pixels on a side, a few hundred kilobytes as a rule, so the six come nowhere near it; where they ever did, the proposal's own ceiling refuses the picture that would pass it (`proposal_full`).
+
+**What an import of it does where exhibition proposals exist** (tried on 2026-12-03, with `import-config` over a database that held the configuration as it was before this step):
+
+- **No exhibition proposal that is submitted** (none at all, drafts only, or what was submitted is withdrawn): **the import is accepted.** A draft keeps what it holds. Its check names the two required answers as missing, and it is not submitted until both are given (422, `required` at `fields.tech_space` and `fields.tech_equipment`). `import-config` does not say how many drafts that is.
+- **One exhibition proposal that is submitted, or more: the import is refused, and nothing is changed** (`submittedWorkGains`, §1.5; spec 02, §1.9). The proposal would lack two answers it was never asked for. The command says so, with the format and the number: "elo2027 was not imported: 1 submitted proposal would get a problem it does not have now, and submitted work stays valid. Nothing was changed. format exhibition (Work for the exhibition): 1 submitted proposal (required: 1)". No flag overrides it.
+  - The way through is a configuration in which the two answers are not required (`required` left out of `tech_space` and `tech_equipment`): nothing about submitted work refuses that. The same check keeps the chairs from switching "must be filled in" on afterwards while a submitted proposal lacks the answer.
+- **A server that keeps no files** (`FILES_DIR` not set): refused before anything else, with the two files fields by name.
+- **So the time to import it is before the first exhibition work is submitted**, and after the server has its volume and its proxy lets a picture through (`deploy/README.md`, "The upgrade that brings in files"). There is no way back past it (§1.5, "No way back past it").
+
+**A database that is new gets it without an import.** `seed`, and a server started with `SEED_ON_START`, install the repository's configuration where the conference does not exist yet, and neither asks whether the server keeps files. A conference that exists is left as it is. On such a server without `FILES_DIR` the format asks for pictures and every upload is refused in plain words (503 `files_unavailable`, §1.5). (Read in `apps/server/src/cli.ts` and `main.ts`; not tried.)
 
 ### 1.7 Reviewers brought in as a list (step 5)
 
@@ -454,8 +497,8 @@ A configuration's files fields are public, like the rest of a configuration. The
 
 1. **Built:** roles that match the format (§1.1), how many people a proposal takes and "Add a person" (§1.2), the email check (§1.3). ELO 2027's configuration in the repository has its roles; the live site gets them by an import the owner approves.
 2. **Built:** the people of a proposal and their bios, kept by the submitter (§1.4). Two migrations: the entries, and moving over.
-3. **Built:** files on a form (§1.5), which in this step are pictures. One migration, a volume, the proxy's limit, the backups; and a second migration for the SHA-256 of each stored file, which the backups hold their copies to. No conference's configuration has a files field: ELO 2027's gets its own in step 4, by an import the owner approves, after the server has its volume and its proxy lets a picture through (`deploy/README.md`, "The upgrade that brings in files").
-4. The exhibition's form (§1.6): configuration only.
+3. **Built:** files on a form (§1.5), which in this step are pictures. One migration, a volume, the proxy's limit, the backups; and a second migration for the SHA-256 of each stored file, which the backups hold their copies to. No conference's configuration had a files field until step 4.
+4. **Built, as configuration** and one change to the proposal's page (the list of what is missing names the question): the exhibition's form (§1.6). ELO 2027's configuration in the repository has it, with the first two files fields of any conference; the live site gets it by an import the owner approves, before the first exhibition work is submitted and after the server has its volume and its proxy lets a picture through (`deploy/README.md`, "The upgrade that brings in files").
 5. **Built:** reviewers brought in as a list (§1.7, and [spec 05b](05b-reviewer-list.md) for the detail). One migration: what the chairs typed, on the invitation, and the record of each list that was sent.
 
 ## 4. Open questions for the owner
@@ -474,11 +517,20 @@ A configuration's files fields are public, like the rest of a configuration. The
 6. **The numbers for files** (§1.5): how many images, how large each. Proposed for the exhibition's form: 5 images of at most 10 MB, one diagram of at most 10 MB.
    - **Built as: the app's own ceilings are 10 files in one field and 10 MB for one file**, and a conference's configuration sets `maxFiles` and `maxMegabytes` for each field within them. One proposal holds 20 files and 50 MB at most, as stored. A default, taken so that step 3 could be built, and the owner's to change.
    - To change it: the numbers are in one place, `FILES` in `packages/schema/src/files.ts`, which the configuration's schema, the server and the pages all read. A larger file also needs the proxy's limit raised with it (`deploy/Caddyfile`, and nginx's `client_max_body_size` on the server): the three are changed together.
+   - **The exhibition's form is built with the numbers proposed** (§1.6): 5 images and one diagram, each of at most 10 MB. A default, and the owner's to change.
+   - To change them: `maxFiles` and `maxMegabytes` of `work_images` and `space_diagram`, in `packages/schema/src/conferences/elo2027.ts` before the import, or on the chairs' settings screen after it.
 7. **PDFs** (§1.5): is a PDF needed for the diagram, or are images enough? Images can be cleaned and shown; a PDF can only be offered to be saved, unchecked for what it holds.
    - **Built as: pictures only**: JPEG, PNG and WebP. No PDF, no SVG, no GIF, and no HEIC (the image library's build cannot decode it; a phone's picker hands the form a JPEG). A default, and the owner's to change.
    - To add PDF later, without a redesign: a field's `accept` already names its kinds one by one, and the row already records the kind that was found. Adding it takes: `pdf` in the list of kinds (`FILE_KINDS`, with its media type and its ending) and in the table's two checks, by a migration; a way to tell a PDF by its content and to hold it to a number of pages and a size; a decision on what is done to one on arrival (its document properties removed, and whether it is written again at all, which no library the app has does); and on the pages a link that saves it, since a PDF is never shown inside a page. The route that hands a file out already sends every file as something to save, under the kind that was found, with headers that keep it from being a page. A conference that needs a diagram before then asks for it as a picture.
+   - **The exhibition's diagram is built as a picture** (§1.6), and its help says that a phone photo of a sketch is fine. A default, and the owner's to change.
+   - To change it once the app takes PDFs: `accept` of `space_diagram` in `packages/schema/src/conferences/elo2027.ts`, by an import.
 8. **Technical requirements** (§1.6): four short answers, as written here, or one text? Which of them are required?
+   - **Built as: four short answers**, each of up to 100 words. The space the work needs and the computers and equipment it runs on are required; what the artist brings and what the conference has to provide are optional. Each says that "none" is a fine answer. A default, taken so that step 4 could be built, and the owner's to change.
+   - To change it: the fields `tech_space`, `tech_equipment`, `tech_artist_brings` and `tech_conference_provides` of the format `exhibition` in `packages/schema/src/conferences/elo2027.ts`, before the import. After it, "must be filled in" and the word limit of each are on the chairs' settings screen; one text in place of the four is fields taken away and one added, which is an import.
 9. **"What does this exhibition mean to you"** (§1.6): who reads the answer, the reviewers or the chairs only? A field for the chairs only does not exist yet. Is it required?
+   - **Built as: read by the reviewers of the artistic committee and by the chairs, and optional**, in up to 200 words. Its help text says who reads it. A default, and the owner's to change.
+   - To change whether it is required, or what its help says: the field `exhibition_meaning` in `packages/schema/src/conferences/elo2027.ts` before the import, or the chairs' settings screen after it.
+   - To have the chairs alone read it: the app has no such field. What a reviewer is given of a proposal's answers is decided in one place, the reviewer's view in `packages/policy/src/projections.ts`, and a field kept from reviewers whatever the mode would be one more setting of a field, heeded there. Until then the answer is marked identifying (§1.6), which keeps it from reviewers only where they review anonymized.
 10. **Beyond the daily limit** (§1.7): given back as text to paste the next day, as written here, or sent by the app the next day without anyone pressing anything?
     - **Built as: given back as text**, not sent and not queued. A default, and the owner's to change ([spec 05b](05b-reviewer-list.md), §1.4).
     - To change it: sending the next day needs a queue of invitations that nobody is watching, and an email that leaves a day after a chair confirmed it.
