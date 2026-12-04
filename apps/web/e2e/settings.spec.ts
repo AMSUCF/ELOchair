@@ -6750,6 +6750,9 @@ test.describe("conference settings", () => {
     await chair.getByRole("button", { name: "Publish these changes" }).click();
     await expect(status).toHaveText("Published. The public page is now this draft.");
     expect((await shown()).page?.sections).toEqual([]);
+    // Nothing that was typed and then saved, dropped or carried over to another form is
+    // still kept in this browser.
+    await expect.poll(() => unsavedKeys(chair)).toEqual([]);
     await chair.goto(`/en/c/${ROOM}`);
     await expect(chair.getByRole("heading", { level: 1 })).toBeVisible();
     await expect(chair.locator(".own-page")).toHaveCount(0);

@@ -96,8 +96,11 @@ export function PageEditorPage() {
    * section, and with what was typed in it.
    */
   const [open, setOpen] = useState<Open>(null);
-  /** What is typed and not saved in the form that is open; null where nothing is. */
-  const typedIn = useRef<SectionForm | null>(null);
+  /**
+   * What is typed and not saved in the form that is open, and how to stop keeping it under
+   * that form's own name in this browser; null where nothing is typed.
+   */
+  const typedIn = useRef<{ form: SectionForm; forget: () => void } | null>(null);
   const [adding, setAdding] = useState<PageSectionKind>("text");
   const [asking, setAsking] = useState<Asking>(null);
   const [busy, setBusy] = useState(false);
@@ -237,7 +240,11 @@ export function PageEditorPage() {
       // The section whose form is open is no longer on the page. What was typed in it is
       // not lost: it is the beginning of a new section, which saving puts back.
       const left = typedIn.current;
-      setOpen(left ? { kind: left.kind, again: left } : null);
+      // It is kept from now on as the new section's text, and no longer under the name of
+      // the section that is gone: there it would wait for a section of that name.
+      left?.forget();
+      typedIn.current = null;
+      setOpen(left ? { kind: left.form.kind, again: left.form } : null);
       say(t(left ? "pageSectionGone" : "pageSectionGoneEmpty", { name: nameOf(was) }));
       return;
     }
@@ -278,8 +285,8 @@ export function PageEditorPage() {
         anchors={others(section?.anchor ?? null)}
         busy={busy}
         initial={"again" in target ? target.again : undefined}
-        onTyped={(typed) => {
-          typedIn.current = typed;
+        onTyped={(form, forget) => {
+          typedIn.current = form ? { form, forget } : null;
         }}
         onPictureAdded={(image) => setAdded((was) => [...was, image])}
         onCancel={() => {
@@ -782,8 +789,11 @@ function SectionEditor({
   onPictureAdded: (image: PageImageView) => void;
   /** What was typed in a section that is no longer on the page: this new one begins with it. */
   initial?: SectionForm;
-  /** What is typed here and not saved, each time it changes; null where nothing is. */
-  onTyped: (typed: SectionForm | null) => void;
+  /**
+   * What is typed here and not saved, each time it changes (null where nothing is), and how
+   * to stop keeping it in this browser.
+   */
+  onTyped: (typed: SectionForm | null, forget: () => void) => void;
 }) {
   const { t } = useT();
   const scope = `page:${slug}:${section ? section.anchor : `new:${kind}`}`;
@@ -820,7 +830,7 @@ function SectionEditor({
       ?.focus();
   }, []);
   useEffect(() => {
-    onTyped(kept.typed ? form : null);
+    onTyped(kept.typed ? form : null, drop);
   });
 
   async function save() {
