@@ -9,6 +9,8 @@ export const settingsEs: Record<keyof typeof settingsEn, string> = {
     "Cambia aquí los datos, las fechas, los límites y los textos del congreso, cómo se revisan las propuestas, la redacción de los correos que envía la aplicación y los acuerdos que aceptan las personas. Revisas cada cambio antes de guardarlo, y cada guardado queda registrado.",
   settingsScopeNote:
     "Los formatos, los campos, los idiomas, los grupos de revisión, los criterios y los acuerdos se añaden o se quitan importando una configuración en el servidor, no aquí.",
+  settingsLanguagesNote:
+    "Cada texto tiene una casilla para cada idioma en que se muestra el sitio: English, Español y Português. Solo es obligatorio escribirlo en el idioma principal del congreso, {language}. Un texto que se deja vacío en otro idioma se muestra a quienes lo leen en {language}.",
   settingsSectionConference: "El congreso",
   settingsSectionDeadlines: "Plazos",
   settingsSectionRules: "Reglas",

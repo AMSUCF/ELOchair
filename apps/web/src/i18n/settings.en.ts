@@ -7,6 +7,8 @@ export const settingsEn = {
     "Change the conference's details, dates, limits and texts here, how proposals are reviewed, the wording of the emails the app sends, and the agreements people accept. You review every change before it is saved, and each save is recorded.",
   settingsScopeNote:
     "Formats, fields, languages, review pools, criteria and agreements are added or removed by importing a configuration on the server, not here.",
+  settingsLanguagesNote:
+    "Every text has a box for each language the site is shown in: English, Español and Português. Only the conference's main language, {language}, must be written. A text left empty in another language is shown to its readers in {language}.",
   settingsSectionConference: "The conference",
   settingsSectionDeadlines: "Deadlines",
   settingsSectionRules: "Rules",

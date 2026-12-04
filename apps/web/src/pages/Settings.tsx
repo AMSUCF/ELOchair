@@ -735,6 +735,12 @@ function SettingsForm({
       {menu}
       <p>{t("settingsIntro")}</p>
       <p className="meta">{t("settingsScopeNote")}</p>
+      <p className="meta">
+        {t("settingsLanguagesNote", {
+          language:
+            LANG_NAMES[config.defaultLanguage as keyof typeof LANG_NAMES] ?? config.defaultLanguage,
+        })}
+      </p>
 
       <RestoredNotice shown={restored && dirty} disabled={busy} onDiscard={discardRestored} />
       <form className="settings" onSubmit={reviewChanges} noValidate>

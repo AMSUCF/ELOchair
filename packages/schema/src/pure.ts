@@ -117,6 +117,7 @@ export {
   type SettingKind,
   settingAt,
   stageOneSettings,
+  textLanguagesFor,
   withSetting,
 } from "./settings";
 export {

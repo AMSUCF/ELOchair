@@ -10,8 +10,18 @@ import {
   type Setting,
   settingAt,
   stageOneSettings,
+  textLanguagesFor,
   withSetting,
 } from "./settings";
+
+/**
+ * The made-up conference below has English and Spanish. The screen has a box for Portuguese
+ * too, the third language the site is offered in ("offers a text in every language it can be
+ * shown in" says so). The lists further down are about everything else, and are written for
+ * the conference's own two languages: this leaves the Portuguese boxes out of them.
+ */
+const ownOnly = (list: Setting[]) =>
+  list.filter((s) => s.lang !== "pt" || s.path.startsWith("messages."));
 
 /**
  * A small made-up conference: two languages, one format with a field of each relevant kind, and
@@ -145,21 +155,43 @@ describe("what the settings screen offers", () => {
     }
   });
 
-  it("offers a text only in a language the conference has", () => {
+  it("offers a text in every language it can be shown in: the conference's and the site's", () => {
     // English and Spanish here. A text that is missing in one of them is offered, to be written.
     expect(config.theme.es).toBeUndefined();
     const offered = paths(stageOneSettings(config));
     expect(offered).toContain("theme.es");
+    // The site is offered in Portuguese too, and shows a conference's Portuguese text where
+    // there is one: so there is a box for it, for the title, every label and help, the role
+    // names and the agreements, although the conference takes no proposals in Portuguese.
+    expect(textLanguagesFor(config)).toEqual(["en", "es", "pt"]);
+    for (const path of [
+      "title.pt",
+      "theme.pt",
+      "location.pt",
+      "submissionTypes.talk.name.pt",
+      "submissionTypes.talk.description.pt",
+      "submissionTypes.talk.abstract.label.pt",
+      "submissionTypes.talk.fields.needs.label.pt",
+      "submissionTypes.talk.fields.needs.help.pt",
+      "otherFormats.pitch.name.pt",
+      "tracks.main.name.pt",
+      "topics.sound.label.pt",
+      "reviewPools.committee.name.pt",
+      "reviewPools.committee.criteria.fit.label.pt",
+    ]) {
+      expect(offered, path).toContain(path);
+    }
+    const withAgreements = paths(stageOneSettings(fuller));
+    expect(withAgreements).toContain("agreements.privacy.title.pt");
+    expect(withAgreements).toContain("agreements.privacy.text.pt");
+    // A language that is neither the conference's nor the site's has no box.
     for (const path of [
       "title.fr",
-      "title.pt",
       "theme.pt-BR",
       "location.de",
       "submissionTypes.talk.name.fr",
-      "submissionTypes.talk.description.pt",
       "submissionTypes.talk.abstract.label.fr",
       "submissionTypes.talk.fields.needs.label.fr",
-      "submissionTypes.talk.fields.needs.help.pt",
       "otherFormats.pitch.name.fr",
       "tracks.main.name.fr",
       "topics.sound.label.fr",
@@ -172,8 +204,37 @@ describe("what the settings screen offers", () => {
     );
     expect(wider).toContain("title.fr");
     expect(wider).toContain("theme.pt-BR");
-    // The list of languages itself has no control.
+    // The list of languages itself has no control, and a box for Portuguese adds no language
+    // to the conference: `languages` says which languages proposals are written in.
     expect(wider).not.toContain("languages");
+    expect(offered).not.toContain("languages");
+    const written = withSetting(config, "title.pt", "Encontro inventado");
+    expect(written.languages).toEqual(["en", "es"]);
+    expect(ConferenceConfig.safeParse(written).success).toBe(true);
+    // The conference's languages come first, in their order; a regional Portuguese stands for
+    // Portuguese, whose readers are shown it, so no second box is made.
+    expect(textLanguagesFor({ languages: ["es", "en"] })).toEqual(["es", "en", "pt"]);
+    expect(textLanguagesFor({ languages: ["en", "fr", "pt-BR"] })).toEqual([
+      "en",
+      "fr",
+      "pt-BR",
+      "es",
+    ]);
+    expect(textLanguagesFor({ languages: ["pt", "es", "en"] })).toEqual(["pt", "es", "en"]);
+  });
+
+  it("requires a text in the conference's main language only", () => {
+    // Emptying a box of another language takes that language out of the text, and the
+    // configuration stays valid; emptying the main language's is refused by the configuration.
+    const type = "submissionTypes.talk.name";
+    const withPt = withSetting(config, `${type}.pt`, "Comunicação");
+    expect(ConferenceConfig.safeParse(withPt).success).toBe(true);
+    expect(ConferenceConfig.safeParse(withSetting(withPt, `${type}.pt`, undefined)).success).toBe(
+      true,
+    );
+    expect(ConferenceConfig.safeParse(withSetting(withPt, `${type}.en`, undefined)).success).toBe(
+      false,
+    );
   });
 
   it("names a text in a language the conference lacks as a change, though no control makes it", () => {
@@ -230,7 +291,7 @@ describe("what the settings screen offers", () => {
       "agreements.privacy.key",
       "agreements.privacy.title",
       "agreements.privacy.text",
-      "agreements.privacy.title.pt",
+      "agreements.privacy.title.fr",
       "agreements.terms.version",
       "reviewPools",
       "reviewPools.committee.key",
@@ -253,12 +314,12 @@ describe("what the settings screen offers", () => {
       "tracks",
       "title",
       "title.en.extra",
-      // Of the invitation, its texts in the conference's languages; no group where there is none.
+      // Of the invitation, its texts in each language; no group where there is none.
       "distinction",
       "invitation",
-      "invitation.pt",
+      "invitation.fr",
       "formatsIntro",
-      "formatsIntro.pt",
+      "formatsIntro.fr",
       "contributionGroups",
       "contributionGroups.talks.name.en",
       // Of an email, its texts only, and only in a language the app writes mail in.
@@ -281,7 +342,7 @@ describe("what the settings screen offers", () => {
 });
 
 describe("the settings of a configuration", () => {
-  const settings = stageOneSettings(config);
+  const settings = ownOnly(stageOneSettings(config));
 
   it("lists each text once per language of the conference, written or not", () => {
     expect(settings.filter((s) => s.id === "theme")).toEqual([
@@ -377,13 +438,13 @@ describe("the settings of a configuration", () => {
       for (const s of found) {
         expect(settingAt(c, s.path), s.path).toEqual(s.value);
       }
-      // Every text is offered in each language of the conference, and in no other. The
-      // wording of an email is the exception: it is offered in the three languages the app
-      // writes mail in, whichever of them the conference has.
+      // Every text is offered in each language of the conference and each language of the
+      // site, and in no other. The wording of an email is offered in the three languages the
+      // app writes mail in, whichever of them the conference has.
       const langs = (which: (s: Setting) => boolean) =>
         [...new Set(found.filter(which).flatMap((s) => (s.lang ? [s.lang] : [])))].sort();
       const email = (s: Setting) => s.path.startsWith("messages.");
-      expect(langs((s) => !email(s))).toEqual([...c.languages].sort());
+      expect(langs((s) => !email(s))).toEqual([...textLanguagesFor(c)].sort());
       expect(langs(email)).toEqual(["en", "es", "pt"]);
     }
   });
@@ -432,7 +493,7 @@ describe("the settings of a configuration", () => {
  * reviews a proposal gets and the guidelines; of each existing criterion its label and scale.
  */
 describe("the review settings", () => {
-  const settings = stageOneSettings(config);
+  const settings = ownOnly(stageOneSettings(config));
   const under = (prefix: string) => settings.filter((s) => s.path.startsWith(prefix));
 
   it("lists every pool's name, blind mode, reviews per proposal and guidelines", () => {
@@ -786,7 +847,8 @@ describe("the wording of the emails", () => {
     // app writes mail in: they add nothing here, and their readers are sent en or pt mail.
     expect(langs(["en", "fr", "pt-BR"])).toEqual(["en", "es", "pt"]);
     expect(langs(["pt-BR", "fr"], "pt-BR")).toEqual(["pt", "en", "es"]);
-    // Every other text of that conference is still offered in its own languages only.
+    // Every other text of that conference is offered in its own languages, and in Spanish,
+    // the one language of the site that none of them stands for.
     const others = stageOneSettings({ ...config, languages: ["en", "fr", "pt-BR"] }).filter(
       (s) => !s.path.startsWith("messages."),
     );
@@ -794,6 +856,7 @@ describe("the wording of the emails", () => {
       "en",
       "fr",
       "pt-BR",
+      "es",
     ]);
   });
 
@@ -870,7 +933,7 @@ describe("the agreements", () => {
     ],
   });
   const at = (c: ConferenceConfig, prefix: string) =>
-    stageOneSettings(c).filter((s) => s.path.startsWith(prefix));
+    ownOnly(stageOneSettings(c)).filter((s) => s.path.startsWith(prefix));
 
   it("lists every agreement's title and text in each language, its link and its version", () => {
     expect(
@@ -1013,7 +1076,7 @@ describe("the invitation and the ways to contribute", () => {
     ],
   });
   const at = (c: ConferenceConfig, pattern: RegExp) =>
-    stageOneSettings(c)
+    ownOnly(stageOneSettings(c))
       .filter((s) => pattern.test(s.path))
       .map((s) => [s.path, s.id, s.kind, s.optional, s.value]);
   const refusals = (candidate: unknown) => {
