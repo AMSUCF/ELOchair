@@ -162,8 +162,17 @@ export const ContributorChangeInput = z
  *   over a newer entry unless they have seen it and chosen to, which is when the page names
  *   the newer one here.
  */
+/**
+ * A save of what ELMS records of an entity (spec 08, §2): of one person on a proposal of a
+ * format that asks. By itself, beside the save of the entry's four values: whoever may save
+ * the one may save the other. The whole of it is sent every time; a value sent as null or
+ * empty is a value taken away. `base` says which saved values it was made on
+ * (entityRevision), as an entry's save does.
+ */
 export const EntityInput = z
   .object({
+    version: Version,
+    base: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
     type: z.enum(["person", "group"]).nullable(),
     country: z
       .string()
@@ -192,12 +201,6 @@ export const EntryInput = z
       .min(1)
       .refine((v) => entryLinkProblem(v) === null, "one https:// address")
       .nullable(),
-    /**
-     * What ELMS records of an entity (spec 08, §2), for a format that asks. Left out: what is
-     * saved of it stays as it is (a page from before these questions sends none). Sent: it
-     * is the whole of it, and a value sent as null or empty is a value taken away.
-     */
-    entity: EntityInput.optional(),
   })
   .strict();
 export type EntryInput = z.infer<typeof EntryInput>;

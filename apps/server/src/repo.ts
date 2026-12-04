@@ -827,6 +827,22 @@ export async function loadSubmissionRecords(
                 affiliation: entry.affiliation,
                 bio: entry.bio,
                 link: entry.link,
+                // What ELMS records of an entity (spec 08, §2), where the entry says any.
+                ...(entry.entityType ||
+                entry.countryOfOrigin ||
+                entry.creditedAs ||
+                entry.relators.length > 0 ||
+                entry.workPrimary
+                  ? {
+                      entity: {
+                        type: entry.entityType as "person" | "group" | null,
+                        country: entry.countryOfOrigin,
+                        creditedAs: entry.creditedAs,
+                        relators: [...entry.relators],
+                        primary: entry.workPrimary,
+                      },
+                    }
+                  : {}),
                 savedByPersonId: entry.savedByPersonId,
                 savedAt: isoOrNull(entry.savedAt),
               },

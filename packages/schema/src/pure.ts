@@ -24,7 +24,13 @@ export {
   workTerms,
 } from "./elms/block";
 export { isRelator, MARC_RELATORS, MOST_RELATORS, relatorTerm } from "./elms/relators";
-export { bioOverLimit, type EntryLinkProblem, entryLinkProblem, entryRevision } from "./entry";
+export {
+  bioOverLimit,
+  type EntryLinkProblem,
+  entityRevision,
+  entryLinkProblem,
+  entryRevision,
+} from "./entry";
 export {
   acceptAttribute,
   FILE_EXTENSIONS,

@@ -159,6 +159,8 @@ type Built = {
     entryAffiliations: string[];
     entryBios: string[];
     entryLinks: string[];
+    /** What ELMS records of an entity (spec 08, §2): the names people are credited under. */
+    entryAliases: string[];
     /** The whole entries (name, affiliation, bio, link) of people who confirmed. */
     confirmedEntries: string[];
     /** The names and affiliations alone of people who confirmed. */
@@ -285,6 +287,7 @@ function build({
     entryAffiliations: [],
     entryBios: [],
     entryLinks: [],
+    entryAliases: [],
     confirmedEntries: [],
     confirmedNamed: [],
     invitedEntries: [],
@@ -352,9 +355,19 @@ function build({
       affiliation: `HOUSE${i}x${tag}`,
       bio: `VITA${i}x${tag}`,
       link: `https://folio${i}x${tag}.example/work`,
+      // What ELMS records of an entity (spec 08, §2): a credited name that is nobody else's
+      // text, a country, roles, and the first person as the work's lead entity.
+      entity: {
+        type: i % 2 === 0 ? ("person" as const) : ("group" as const),
+        country: "CO",
+        creditedAs: `ALIAS${i}x${tag}`,
+        relators: ["aut", "prg"],
+        primary: i === 0,
+      },
       savedByPersonId: SAVER,
       savedAt: `2027-01-1${i}T09:00:00Z`,
     };
+    m.entryAliases.push(entry.entity.creditedAs);
     m.savers.push(entry.savedAt);
     if (cstatus === "declined") m.declinedSaved.push(entry.savedAt);
     const whole = [entry.name, entry.affiliation, entry.bio, `folio${i}x${tag}`];
@@ -517,6 +530,13 @@ const entries = (b: Built) => [
   ...b.m.entryBios,
   ...b.m.entryLinks,
 ];
+/** Every key of a value, at any depth: for saying that a view holds no such thing at all. */
+const keysIn = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value.flatMap(keysIn)
+    : value && typeof value === "object"
+      ? Object.entries(value).flatMap(([key, inner]) => [key, ...keysIn(inner)])
+      : [];
 /** The text of the entries that only some may read: the bios and the links. */
 const entryTexts = (b: Built) => [...b.m.entryBios, ...b.m.entryLinks];
 /**
@@ -605,6 +625,39 @@ describe("reviewers", () => {
         expect(findLeaks(out, shownToReviewer(b))).toEqual(shownToReviewer(b));
       }),
       RUNS,
+    );
+  });
+
+  it("are never given what ELMS records of the people who made a work: not under anonymized review, and not under any other", () => {
+    // Who made a work, under which name and in what role (spec 08, §2) is for the
+    // proposal's people and the conference's chairs. A reviewer's view has none of it, in
+    // any phase and under every kind of review; the same proposal shows it to its owner and
+    // to a chair.
+    fc.assert(
+      fc.property(reading, (s) => {
+        const b = build(s);
+        const out = projectSubmission(reviewer(b), b.rec);
+        expect(out?.view).toBe("reviewer");
+        expect(findLeaks(out, b.m.entryAliases)).toEqual([]);
+        expect(keysIn(out)).not.toContain("entity");
+        expect(keysIn(out)).not.toContain("relators");
+        const live = b.rec.contributions.filter((c) => c.status !== "declined");
+        const owner: PersonViewer = {
+          kind: "person",
+          personId: b.rec.submission.ownerPersonId,
+          siteAdmin: false,
+          grants: [],
+        };
+        for (const viewer of [owner, chair(b)]) {
+          const theirs = projectSubmission(viewer, b.rec);
+          if (!theirs || !("contributors" in theirs)) continue;
+          const shown = (theirs.contributors as { personId: string; entity?: unknown }[]).filter(
+            (c) => c.entity,
+          );
+          // Each person who is on the proposal, and nobody who declined.
+          expect(shown.map((c) => c.personId).sort()).toEqual(live.map((c) => c.personId).sort());
+        }
+      }),
     );
   });
 

@@ -13,7 +13,9 @@ import {
   AddressCheckInput,
   bioOverLimit,
   ContributorChangeInput,
+  EntityInput,
   EntryInput,
+  entityRevision,
   entryRevision,
   findType,
   formatDeadline,
@@ -27,7 +29,7 @@ import {
   UpdateSubmissionInput,
   VersionInput,
 } from "@elochair/schema";
-import { and, count, eq, gt, max, sql } from "drizzle-orm";
+import { and, count, eq, gt, max, ne, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { audit } from "../audit";
 import type { AppEnv } from "../context";
@@ -927,6 +929,96 @@ export const submissionRoutes = new Hono<AppEnv>()
         // Which values changed, and whose entry it is: never a word of them.
         await audit(tx, viewer, {
           action: "contributor.entry_saved",
+          conferenceId: conference.id,
+          targetType: "submission",
+          targetId: id,
+          details: { personId: target, changed: [...changed].sort() },
+        });
+      },
+    );
+    return c.json(await projected(c, id));
+  })
+
+  // What ELMS records of an entity (spec 08, §2): a person or a group, where they are from,
+  // the name they are credited under, what they did in making the work, and whether they
+  // are its lead entity. For a format that asks (its `entityRoles`), and for whoever may
+  // save the person's entry: the same rule, and the same refusal of a save that was made on
+  // values someone has changed since.
+  .put("/:id/contributors/:personId/entity", async (c) => {
+    const viewer = writer(c);
+    const input = EntityInput.parse(await json(c));
+    const id = idParam(c.req.param("id"));
+    const target = idParam(c.req.param("personId"));
+    await mutateSubmission(
+      c.get("deps"),
+      viewer,
+      id,
+      "edit_entry",
+      async ({ tx, rec, conference, now }) => {
+        requireVersion(rec, input.version);
+        const theirs = rec.contributions.find(
+          (x) => x.personId === target && x.status !== "declined",
+        );
+        if (!canEditEntry(viewer, rec, target)) {
+          throw theirs ? new Refusal(403, "forbidden") : new Refusal(404, "not_found");
+        }
+        if (!theirs) throw new Refusal(404, "not_found");
+        const asks = findType(conference.config, rec.submission.typeKey)?.entityRoles ?? [];
+        if (asks.length === 0) throw new Refusal(422, "entity_not_asked");
+        const before = theirs.entry?.entity;
+        if (input.base !== entityRevision(before)) throw new Refusal(409, "entity_stale");
+        const next = {
+          type: input.type,
+          country: input.country,
+          creditedAs: input.creditedAs,
+          relators: [...input.relators],
+          primary: input.primary,
+        };
+        const was = before ?? {
+          type: null,
+          country: null,
+          creditedAs: null,
+          relators: [],
+          primary: false,
+        };
+        const changed = (["type", "country", "creditedAs", "relators", "primary"] as const).filter(
+          (k) => JSON.stringify(was[k]) !== JSON.stringify(next[k]),
+        );
+        // Nothing to save: what is said of them stands as it is.
+        if (changed.length === 0) return;
+        // One lead entity at most: whoever is saved as it takes it from whoever was.
+        if (next.primary && !was.primary) {
+          await tx
+            .update(contributionEntries)
+            .set({ workPrimary: false })
+            .where(
+              and(
+                eq(contributionEntries.submissionId, id),
+                ne(contributionEntries.personId, target),
+              ),
+            );
+        }
+        const saved = {
+          entityType: next.type,
+          countryOfOrigin: next.country,
+          creditedAs: next.creditedAs,
+          relators: next.relators,
+          workPrimary: next.primary,
+        };
+        await tx
+          .insert(contributionEntries)
+          .values({ submissionId: id, personId: target, ...saved })
+          .onConflictDoUpdate({
+            target: [contributionEntries.submissionId, contributionEntries.personId],
+            set: saved,
+          });
+        await tx
+          .update(submissions)
+          .set({ version: rec.submission.version + 1, updatedAt: now })
+          .where(eq(submissions.id, id));
+        // Which of the values changed, and whose they are: never a word of them.
+        await audit(tx, viewer, {
+          action: "contributor.entity_saved",
           conferenceId: conference.id,
           targetType: "submission",
           targetId: id,

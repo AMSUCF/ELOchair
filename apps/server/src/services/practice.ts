@@ -83,7 +83,7 @@ export type Copied = {
  * a site admin is who has none of their own. Nothing is written in this name: the audit log
  * says "system", and who ran the command.
  */
-const NOBODY: PersonViewer = {
+export const NOBODY: PersonViewer = {
   kind: "person",
   personId: "00000000-0000-0000-0000-000000000000",
   siteAdmin: true,

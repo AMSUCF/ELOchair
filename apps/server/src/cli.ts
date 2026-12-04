@@ -42,6 +42,7 @@ import { loadPageSeed, PageNotLoaded } from "./services/pageSeed";
 import { copyConference, NotCopied } from "./services/practice";
 import { fieldsRevealed, submittedWorkGains } from "./services/settings";
 import { resetTestData } from "./services/testPeople";
+import { addWorkMetadata, NotAdded } from "./services/works";
 
 const HELP = `ELOchair command line. Usage: npm run cli -- <command> [options]
 
@@ -84,6 +85,13 @@ const HELP = `ELOchair command line. Usage: npm run cli -- <command> [options]
                                             are brought up to date and nothing else is
                                             changed. --alias gives it a short address, --title
                                             a title (else <from>'s, with "(practice)")
+  add-work-metadata <slug> [--formats a,b]  add to some of a conference's formats (exhibition
+                                            and performance unless told otherwise) the
+                                            questions "About the work", after The NEXT's
+                                            schema, and the roles for what each person did:
+                                            every question the format does not have yet, and
+                                            the roles where it lists none; nothing else of
+                                            the conference is touched
   check-files                               read every file people added to proposals, and
                                             every picture of a conference's page, back from the
                                             disk and hold it to the SHA-256 in its row; says
@@ -213,6 +221,7 @@ function parseCli(argv: string[]) {
       scope: { type: "string" },
       page: { type: "string" },
       alias: { type: "string" },
+      formats: { type: "string" },
       title: { type: "string" },
       publish: { type: "boolean" },
       overwrite: { type: "boolean" },
@@ -598,6 +607,35 @@ async function runCommand(
           out.log(
             `${to} does not wear what ${from} wears: a practice copy named ${from}-practice does`,
           );
+        }
+        break;
+      }
+      case "add-work-metadata": {
+        // "About the work" and the roles (spec 08, §4), on a conference that is stored.
+        const slug = arg(0, "slug");
+        const formats = (values.formats ?? "exhibition,performance")
+          .split(",")
+          .map((key) => key.trim())
+          .filter(Boolean);
+        const added = await addWorkMetadata(db, slug, formats, { now: now(), by }).catch(
+          (err: unknown) => {
+            if (err instanceof NotAdded) fail(err.message);
+            throw err;
+          },
+        );
+        if (added.every((a) => a.fields.length === 0 && !a.roles)) {
+          out.log(
+            `${slug}: ${formats.join(" and ")} have every question about the work and their roles already; nothing was changed`,
+          );
+        } else {
+          for (const a of added) {
+            out.log(
+              a.fields.length === 0 && !a.roles
+                ? `${slug}, ${a.format}: nothing to add`
+                : `${slug}, ${a.format}: added ${a.fields.length} ${a.fields.length === 1 ? "question" : "questions"} about the work${a.roles ? " and the roles for what each person did" : ""}`,
+            );
+          }
+          out.log("Nothing else of the conference was touched. Every question added is optional.");
         }
         break;
       }
