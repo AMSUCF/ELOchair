@@ -23,6 +23,7 @@ import { audit } from "../audit";
 import type { AppEnv } from "../context";
 import { submissionFiles, submissions } from "../db/schema";
 import { loadSubmission } from "../repo";
+import { sha256Of } from "../services/fileStore";
 import {
   letGoFiles,
   logNoRoom,
@@ -191,6 +192,10 @@ export const fileRoutes = new Hono<AppEnv>()
         throw new Refusal(413, "too_large", { maxMegabytes: rules.maxMegabytes });
       }
 
+      // What is stored is known afterwards by its SHA-256: of the picture and of its small
+      // copy as they are written here, never of the file as it came. Taken from the bytes
+      // that are in memory already: nothing is read a second time.
+      const sums = { sha256: sha256Of(clean.data), smallSha256: sha256Of(clean.small) };
       // The file first, complete and on the disk; then its row, with the proposal's version.
       const name = await store.put(clean.kind, clean.data, clean.small, deps.now());
       try {
@@ -225,6 +230,7 @@ export const fileRoutes = new Hono<AppEnv>()
             storageName: name,
             addedByPersonId: viewer.personId,
             addedAt: now,
+            ...sums,
           });
           await tx
             .update(submissions)

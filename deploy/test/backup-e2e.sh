@@ -3,7 +3,11 @@
 # a scheduled dump, a manual dump, the retention policy, a restore, and a failure that shows;
 # and, with the real table of files and a volume standing in for the app's, that a backup is a
 # dump together with the files its rows name: which files are copied, how long a copy is kept,
-# what a failed copy leaves behind, setting a backup aside, and putting files back.
+# what a failed copy leaves behind, setting a backup aside, and putting files back; and that
+# each copy is held to the SHA-256 its row has (kept beside the list, in its .sha256): when it
+# is made, by `verify`, by the service's check of every copy once a day, and before anything
+# is put back; that a copy that is there is never replaced; and that what a check finds wrong
+# is on record until it is settled.
 #
 #   deploy/test/backup-e2e.sh      needs Docker; takes about five minutes
 #
@@ -64,12 +68,19 @@ copies() { find "$work/backups/files" -maxdepth 1 -type f 2>/dev/null | sed 's|.
 # Whether a scheduled backup that is still kept names a file.
 listed_somewhere() { cat "$work"/backups/elochair-*.files 2>/dev/null | grep -q "^$1 "; }
 small() { printf '%s-small.webp' "${1%%.*}"; }
-# A row of the real table of files, as the app writes one: the file's name and its size. What
+# The SHA-256 of some text, as the app records it of a file that holds that text.
+sum() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
+# A row of the real table of files, as the app writes one: the file's name, its size, and the
+# SHA-256 of the picture and of its small copy (given as what the two files hold; without
+# them the row has none, as a row written by a version of the app from before them). What
 # the picture is said to show holds a file's name, a tab, a line end and "\.", which a dump
 # writes in its own way and the backup must not take for anything.
-row() { # name bytes
-  sql "INSERT INTO submission_files (submission_id, field_key, kind, bytes, width, height, description, storage_name)
-       SELECT id, 'images', 'png', $2, 3, 2, E'Shows 0000000000000000000000000000dddd.png 9\tand\nmore \\\\.', '$1' FROM submissions" >/dev/null
+row() { # name bytes [what the picture holds [what its small copy holds]]
+  local sha=NULL small=NULL
+  if [ $# -ge 3 ]; then sha="'$(sum "$3")'"; fi
+  if [ $# -ge 4 ]; then small="'$(sum "$4")'"; fi
+  sql "INSERT INTO submission_files (submission_id, field_key, kind, bytes, width, height, description, storage_name, sha256, small_sha256)
+       SELECT id, 'images', 'png', $2, 3, 2, E'Shows 0000000000000000000000000000dddd.png 9\tand\nmore \\\\.', '$1', $sha, $small FROM submissions" >/dev/null
 }
 backup_now() { sleep 1 && compose run --rm -T backup now; }
 files_tool() { # image, then the arguments of backup-files.sh; the directory is /b
@@ -99,6 +110,7 @@ retention_in() { # image hourly daily weekly monthly mode, names on standard inp
 cleanup() {
   if [ "$?" -ne 0 ]; then compose logs --tail=40 db backup >&2 || true; fi
   compose down -v --remove-orphans >/dev/null 2>&1 || true
+  chmod -R u+w "$work" 2>/dev/null || true
   rm -rf "$work" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -148,25 +160,104 @@ p4=00000000000000000000000000000004.png
 for name in "$p1" "$(small "$p1")" "$p2" "$p3" "$p4" notes.txt "two words.png"; do printf '%s' "$name" >"$work/portable/files/$name"; done
 ln -s "$p1" "$work/portable/files/00000000000000000000000000000009.png"
 for hour in 08 09 10 11 12; do : >"$work/portable/elochair-20270310T${hour}0000Z.dump"; done
-printf '%s 36\n%s 43\n' "$p1" "$(small "$p1")" >"$work/portable/elochair-20270310T100000Z.files"   # whole
-printf '%s 36\n%s 99\n' "$p1" "$p2" >"$work/portable/elochair-20270310T110000Z.files"                # a copy cut short
-printf '%s 37\n' "$p3" >"$work/portable/before-the-deadline.files"                                   # set aside
-for arguments in "unused /b" "complete /b" "missing /b /b/elochair-20270310T110000Z.files" "prune /b"; do
+# Every copy holds its own name. The lists, each a name and a size on a line: one with a
+# companion that has the SHA-256 of each of its copies; one whose companion has it for one of
+# two, the other copy cut short; and one, set aside, whose copy is the size the list says and
+# is not the file its companion names.
+sums_line() { printf '%s  files/%s\n' "$(sum "$1")" "$1"; }
+printf '%s 36\n%s 43\n' "$p1" "$(small "$p1")" >"$work/portable/elochair-20270310T100000Z.files"
+{ sums_line "$p1"; sums_line "$(small "$p1")"; } >"$work/portable/elochair-20270310T100000Z.sha256"
+printf '%s 36\n%s 99\n' "$p1" "$p2" >"$work/portable/elochair-20270310T110000Z.files"
+sums_line "$p1" >"$work/portable/elochair-20270310T110000Z.sha256"
+printf '%s 37\n' "$p3" >"$work/portable/before-the-deadline.files"
+other=$(printf '%037d' 0) # thirty-seven bytes, as the list says, and another file
+printf '%s  files/%s\n' "$(sum "$other")" "$p3" >"$work/portable/before-the-deadline.sha256"
+# Nothing may be written there for now, here or in the images: what `verify` finds is
+# written down where it can be, and that is tried below.
+chmod a-w "$work/portable"
+for arguments in "unused /b" "complete /b" "missing /b /b/elochair-20270310T110000Z.files" "prune /b" "damaged /b" \
+  "verify /b" "verify /b /b/elochair-20270310T100000Z.files" "verify /b /b/no-such.files" "sha256 /b/files/$p1" "sha256 /b/files/none"; do
+  # What it prints and how it ends: `verify` fails where anything is wrong.
   # shellcheck disable=SC2086 # the arguments are words
-  expected=$(BACKUP_KEEP_HOURLY=1 BACKUP_KEEP_DAILY=0 BACKUP_KEEP_WEEKLY=0 BACKUP_KEEP_MONTHLY=0 \
-    sh "$work/backup-files.sh" ${arguments//\/b/$work/portable})
+  expected=$(
+    BACKUP_KEEP_HOURLY=1 BACKUP_KEEP_DAILY=0 BACKUP_KEEP_WEEKLY=0 BACKUP_KEEP_MONTHLY=0 \
+      sh "$work/backup-files.sh" ${arguments//\/b/$work/portable} 2>/dev/null
+    echo "status $?"
+  )
   for image in postgres:16 rclone/rclone; do
     # shellcheck disable=SC2086
-    actual=$(files_tool "$image" $arguments)
+    actual=$(
+      files_tool "$image" $arguments 2>/dev/null
+      echo "status $?"
+    )
     [ "$actual" = "$expected" ] || fail "$image disagrees on '$arguments': '$actual', not '$expected'"
   done
   echo "ok   $arguments: $(printf '%s' "$expected" | tr '\n' ' ')"
 done
+verified=$(sh "$work/backup-files.sh" verify "$work/portable" 2>"$work/unrecorded.log" || true)
+for line in \
+  "elochair-20270310T100000Z.files: whole: 2 copies, 2 checked by SHA-256, 0 by size only, 0 wrong" \
+  "elochair-20270310T110000Z.files: $p2 is 36 bytes, and the list says 99" \
+  "elochair-20270310T110000Z.files: NOT WHOLE: 2 copies, 1 checked by SHA-256, 0 by size only, 1 wrong" \
+  "before-the-deadline.files: $p3 is not the file the list names: its SHA-256 differs" \
+  "before-the-deadline.files: NOT WHOLE: 1 copies, 0 checked by SHA-256, 0 by size only, 1 wrong"; do
+  printf '%s\n' "$verified" | grep -qxF "$line" || fail "verify does not say '$line': $verified"
+done
+[ "$(printf '%s\n' "$verified" | wc -l)" -eq 5 ] || fail "verify says more than those five lines: $verified"
+grep -q "was NOT recorded" "$work/unrecorded.log" || fail "verify does not say that it could not write down what it found: $(cat "$work/unrecorded.log")"
+if sh "$work/backup-files.sh" verify "$work/portable" >/dev/null 2>&1; then fail "verify passed a directory with a copy that is cut short and one that is not the file its list names"; fi
+sh "$work/backup-files.sh" verify "$work/portable" "$work/portable/elochair-20270310T100000Z.files" >/dev/null || fail "verify failed a list whose copies are all as it says"
+[ "$(sh "$work/backup-files.sh" sha256 "$work/portable/files/$p1")" = "$(sum "$p1")" ] || fail "the SHA-256 of a copy is not the one sha256sum gives"
+[ "$(sh "$work/backup-files.sh" complete "$work/portable" | tr '\n' ' ')" = "before-the-deadline.files by-size sha256:1/1 elochair-20270310T100000Z.files by-size sha256:2/2 " ] ||
+  fail "the lists that are whole by names and sizes are not the two expected, each said to be judged by size and to have a SHA-256 on record for every file"
+# A companion is what every checksum tool reads: the stock one of each image, and the one
+# here, say of each backup what verify says, from inside the directory.
+stock() { # image, companion
+  docker run --rm --entrypoint sh -v "$work/portable:/b:ro" "$1" -c "cd /b && sha256sum -c $2" >/dev/null 2>&1
+}
+for image in postgres:16 rclone/rclone; do
+  stock "$image" elochair-20270310T100000Z.sha256 || fail "sha256sum -c in $image fails a backup whose copies are the files it names"
+  if stock "$image" before-the-deadline.sha256; then fail "sha256sum -c in $image passes a copy that is not the file its backup names"; fi
+done
+(cd "$work/portable" && sha256sum -c elochair-20270310T100000Z.sha256 >/dev/null) || fail "sha256sum -c here fails a backup whose copies are the files it names"
+echo "ok   sha256sum -c reads a companion in both images and here: one backup passes, the one with the wrong copy fails"
 [ "$(sh "$work/backup-files.sh" unused "$work/portable")" = "$p4" ] || fail "the copy no list names is not the one printed"
 [ "$(sh "$work/backup-files.sh" missing "$work/portable" "$work/portable/elochair-20270310T110000Z.files")" = "$p2" ] || fail "the copy that is cut short is not the one printed"
 expected_prune=$(printf 'elochair-20270310T%s0000Z.dump\n' 11 09 08)
 [ "$(BACKUP_KEEP_HOURLY=1 BACKUP_KEEP_DAILY=0 BACKUP_KEEP_WEEKLY=0 BACKUP_KEEP_MONTHLY=0 sh "$work/backup-files.sh" prune "$work/portable")" = "$expected_prune" ] ||
   fail "the newest whole backup (10 o'clock) and the newest dump (12) should stay"
+# What verify finds wrong with a copy that is there is written down where the directory can
+# be written to, and nothing may be pruned while it stands: in both images and here alike.
+chmod u+w "$work/portable"
+sh "$work/backup-files.sh" verify "$work/portable" >/dev/null 2>&1 || true
+record="$p2 size: is 36 bytes, and elochair-20270310T110000Z.files says 99
+$p3 sha256: is not the file before-the-deadline.files names"
+[ "$(sort "$work/portable/damaged")" = "$record" ] || fail "what verify found wrong is not on record as expected: $(cat "$work/portable/damaged")"
+for arguments in "damaged /b" "prune /b" "unused /b"; do
+  # shellcheck disable=SC2086
+  expected=$(
+    BACKUP_KEEP_HOURLY=1 BACKUP_KEEP_DAILY=0 BACKUP_KEEP_WEEKLY=0 BACKUP_KEEP_MONTHLY=0 \
+      sh "$work/backup-files.sh" ${arguments//\/b/$work/portable} 2>/dev/null | sort
+    echo "status ${PIPESTATUS[0]}"
+  )
+  for image in postgres:16 rclone/rclone; do
+    # shellcheck disable=SC2086
+    actual=$(
+      files_tool "$image" $arguments 2>/dev/null | sort
+      echo "status ${PIPESTATUS[0]}"
+    )
+    [ "$actual" = "$expected" ] || fail "$image disagrees on '$arguments' with a copy on record: '$actual', not '$expected'"
+  done
+  echo "ok   with two copies on record, $arguments: $(printf '%s' "$expected" | tr '\n' ' ')"
+done
+[ "$(BACKUP_KEEP_HOURLY=1 BACKUP_KEEP_DAILY=0 BACKUP_KEEP_WEEKLY=0 BACKUP_KEEP_MONTHLY=0 sh "$work/backup-files.sh" prune "$work/portable" 2>/dev/null || echo "status $?")" = "status 75" ] ||
+  fail "prune printed something, or did not fail with status 75, while a copy is on record as wrong"
+# The copy that was cut short is taken away, and the other is made the file its backup names:
+# a check of every list reads it, and nothing stands on record.
+rm "$work/portable/files/$p2"
+printf '%s' "$other" >"$work/portable/files/$p3"
+sh "$work/backup-files.sh" verify "$work/portable" >/dev/null 2>&1 || true
+[ ! -e "$work/portable/damaged" ] || fail "a record stands although one copy was taken away and the other is right: $(cat "$work/portable/damaged")"
 
 step "Starting db and backup: the first dump is taken without being asked for"
 compose up -d --wait db backup
@@ -207,18 +298,23 @@ in_files "chown 1000:1000 /files && cd /files && printf 'picture a' > $a && prin
   printf 'not ours' > notes.txt && printf 'half' > tmp-00000000000000000000000000000c33 &&
   ln -s /etc/passwd 00000000000000000000000000000d44.png && mkdir 00000000000000000000000000000e55.webp &&
   chown -h 1000:1000 ./* && chmod 644 $a $b $c $d *-small.webp"
-row "$a" 9
-row "$b" 9
-backup_now >/dev/null
+row "$a" 9 "picture a" "small a"
+row "$b" 9 "picture b" "small b"
+backup_now >"$work/first-files.log"
+grep -q "with its files (2 files, 4 newly copied, 4 read and held to their SHA-256)" "$work/first-files.log" || fail "the backup does not say that it held each new copy to its SHA-256: $(cat "$work/first-files.log")"
 newest=$(dumps | tail -n 1)
 [ "$(copies)" = "$(small "$a") $a $(small "$b") $b " ] || fail "expected copies of the two pictures and their small copies and nothing else, found: $(copies)"
 [ "$(sort "${newest%.dump}.files" | tr '\n' ' ')" = "$(small "$a") 7 $a 9 $(small "$b") 7 $b 9 " ] ||
-  fail "the list does not name the two pictures and their small copies, each with its size: $(cat "${newest%.dump}.files")"
+  fail "the list does not name the two pictures and their small copies, each with its size and nothing else: $(cat "${newest%.dump}.files")"
+[ "$(LC_ALL=C sort -k2 "${newest%.dump}.sha256" | tr '\n' ' ')" = "$(sum "small a")  files/$(small "$a") $(sum "picture a")  files/$a $(sum "small b")  files/$(small "$b") $(sum "picture b")  files/$b " ] ||
+  fail "the companion does not have, for each of the four, the SHA-256 its row has: $(cat "${newest%.dump}.sha256")"
+(cd "$work/backups" && sha256sum -c "$(basename "${newest%.dump}.sha256")" >/dev/null) || fail "a stock sha256sum -c does not pass the new backup from inside the directory"
+[ -n "$(find "${newest%.dump}.sha256" -perm 600 -user "$(id -u)")" ] || fail "the companion is not private to the directory's owner"
 [ "$(cat "$work/backups/files/$a")" = "picture a" ] || fail "the copy is not the file"
 [ -n "$(find "$work/backups/files/$a" -perm 600 -user "$(id -u)")" ] || fail "the copy is not private to the directory's owner"
 [ -n "$(find "$work/backups/files" -maxdepth 0 -perm 700)" ] || fail "the directory of copies is not private"
 compose run --rm -T backup healthy | grep -q "with the 2 files it names" || fail "the health check does not count the files"
-compose run --rm -T backup list | head -n 1 | grep -q "  2 files$" || fail "the list of dumps does not say how many files the newest names"
+compose run --rm -T backup list | head -n 1 | grep -q "  2 files, each with its SHA-256$" || fail "the list of dumps does not say how many files the newest names, and that it has a SHA-256 for each"
 if compose exec -T backup sh -c 'touch /files/written-by-the-backup' 2>/dev/null; then
   fail "the backup service can write to the app's files"
 fi
@@ -251,7 +347,7 @@ before=$(dumps)
 # A new picture that the backup cannot read.
 in_files "cd /files && printf 'picture e' > 00000000000000000000000000000e77.png && chown 1000:1000 00000000000000000000000000000e77.png && chmod 000 00000000000000000000000000000e77.png"
 e=00000000000000000000000000000e77.png
-row "$e" 9
+row "$e" 9 "picture e"
 if backup_now >"$work/failed.log" 2>&1; then fail "a backup succeeded although a picture could not be read"; fi
 grep -q "FAILED: could not copy $e" "$work/failed.log" || fail "the picture that could not be copied was not named: $(cat "$work/failed.log")"
 [ "$(dumps)" = "$before" ] || fail "the set of dumps changed although the backup failed"
@@ -285,7 +381,8 @@ mv "$work/backups/files/$b" "$work/backups/files/$b.away"
 if compose run --rm -T restore-files latest >"$work/restore-files.log" 2>&1; then
   fail "restore-files succeeded although a copy is missing"
 fi
-grep -q "the copy of $b is missing" "$work/restore-files.log" || fail "the missing copy was not named"
+grep -q "$b is missing" "$work/restore-files.log" || fail "the missing copy was not named: $(cat "$work/restore-files.log")"
+grep -q "NOTHING was put back" "$work/restore-files.log" || fail "restore-files does not say that it put nothing back"
 if compose run --rm -T backup healthy >/dev/null 2>&1; then fail "healthy although a copy the newest backup names is missing"; fi
 mv "$work/backups/files/$b.away" "$work/backups/files/$b"
 compose run --rm -T restore-files latest >/dev/null
@@ -293,6 +390,146 @@ compose run --rm -T restore-files latest >/dev/null
 backup_now >/dev/null
 compose run --rm -T backup healthy >/dev/null || fail "unhealthy with every picture and every copy in place"
 echo "ok   a picture put back as the app's own; a missing copy is named; backups carry on"
+
+step "Each copy is held to the SHA-256 its row has; one that is there is never replaced; what a check finds wrong is on record until it is settled"
+newest_list() { local newest; newest=$(dumps | tail -n 1); printf '%s' "${newest%.dump}.files"; }
+newest_sums() { local newest; newest=$(dumps | tail -n 1); printf '%s' "${newest%.dump}.sha256"; }
+on_record() { [ -f "$work/backups/damaged" ] && grep -q "^$1 $2: " "$work/backups/damaged"; }
+# The service's own rounds are kept out of this step, and it starts afresh after it. Every
+# backup here is taken by hand, and what a backup reads is counted: a round of the service's
+# in between would take that backup instead. And a round that met one of the failures made
+# here (or in the steps above) waits five minutes before its next, which the step after this
+# one cannot wait for.
+compose stop backup >/dev/null 2>&1
+compose run --rm -T backup verify >"$work/verify.log"
+cat "$work/verify.log"
+grep -q "$(basename "$(newest_list)"): whole: 3 copies, 3 checked by SHA-256, 0 by size only, 0 wrong" "$work/verify.log" || fail "verify does not say that the newest backup's three copies are the files its list names"
+grep -q "verified: every copy named above is there" "$work/verify.log" || fail "verify does not end by saying so"
+# A picture whose bytes in the volume are not the ones the app recorded, at the same size: it
+# was damaged, or another file was put in its place.
+g=00000000000000000000000000000a88.png
+before=$(dumps)
+in_files "printf 'PICTURE g' > /files/$g"
+row "$g" 9 "picture g"
+if backup_now >"$work/failed.log" 2>&1; then fail "a backup succeeded although a picture is not the file that was stored"; fi
+grep -q "FAILED: the copy just made of $g is not the file that was stored" "$work/failed.log" || fail "the picture that is not the one that was stored was not named: $(cat "$work/failed.log")"
+[ "$(dumps)" = "$before" ] || fail "the set of dumps changed although the backup failed"
+[ ! -e "$work/backups/files/$g" ] || fail "a copy that is not the file that was stored was kept"
+[ -z "$(find "$work/backups" -name '*.partial')" ] || fail "the failed backup left something half-written"
+if compose run --rm -T backup healthy >"$work/health.log" 2>&1; then fail "healthy right after a backup failed on a SHA-256"; fi
+grep -q "the last backup failed.*$g" "$work/health.log" || fail "the health check does not name the picture: $(cat "$work/health.log")"
+in_files "printf 'picture g' > /files/$g"
+backup_now >/dev/null
+[ "$(cat "$work/backups/files/$g")" = "picture g" ] || fail "the picture was not copied once it was the file that was stored"
+# A row with no SHA-256, as a version of the app from before writes one: it is on the list
+# and not in the companion. When the app has recorded it (at its next start), the copy that
+# is there is read, once.
+h=00000000000000000000000000000b99.png
+in_files "printf 'picture h' > /files/$h"
+row "$h" 9
+backup_now >/dev/null
+grep -qx "$h 9" "$(newest_list)" || fail "a row with no SHA-256 is not on the list: $(cat "$(newest_list)")"
+if grep -q "files/$h" "$(newest_sums)"; then fail "the companion names a file whose row has no SHA-256: $(cat "$(newest_sums)")"; fi
+compose run --rm -T backup healthy | grep -q "1 of its 5 copies known by size only" || fail "the health check does not say that one copy is known by its size only"
+compose run --rm -T backup verify >"$work/verify.log"
+grep -q "whole: 5 copies, 4 checked by SHA-256, 1 by size only, 0 wrong" "$work/verify.log" || fail "verify does not say that one copy could be checked by size only: $(cat "$work/verify.log")"
+sql "UPDATE submission_files SET sha256 = '$(sum "picture h")' WHERE storage_name = '$h'" >/dev/null
+backup_now >"$work/backup.log"
+grep -q "0 newly copied, 1 read and held to their SHA-256)" "$work/backup.log" || fail "the copy that was there was not read the first time a dump had its SHA-256: $(cat "$work/backup.log")"
+grep -qx "$h 9" "$(newest_list)" || fail "the list's line is no longer a name and a size"
+grep -qx "$(sum "picture h")  files/$h" "$(newest_sums)" || fail "the companion does not have the SHA-256 the row now holds"
+backup_now >"$work/backup.log"
+grep -q "0 newly copied, 0 read and held to their SHA-256)" "$work/backup.log" || fail "a copy that a companion already holds the SHA-256 of was read again by a backup: $(cat "$work/backup.log")"
+compose run --rm -T backup healthy | grep -q "each with its SHA-256" || fail "the health check does not say that every file has its SHA-256"
+# A copy that is there is never replaced. One made before went bad meanwhile, at its size:
+# the first backup that can tell fails, writes it down, and leaves it for a person to judge.
+i=00000000000000000000000000000caa.png
+in_files "printf 'picture i' > /files/$i"
+row "$i" 9
+backup_now >/dev/null
+printf 'PICTURE i' >"$work/backups/files/$i"
+sql "UPDATE submission_files SET sha256 = '$(sum "picture i")' WHERE storage_name = '$i'" >/dev/null
+before=$(dumps)
+if backup_now >"$work/failed.log" 2>&1; then fail "a backup succeeded although a copy from before is not the file its row names"; fi
+grep -q "FAILED: the copy of $i that is in /backups/files already is not the file its row names" "$work/failed.log" || fail "the copy that is not the file its row names was not named: $(cat "$work/failed.log")"
+[ "$(cat "$work/backups/files/$i")" = "PICTURE i" ] || fail "the copy was replaced, which is for a person to decide"
+[ "$(dumps)" = "$before" ] || fail "the set of dumps changed although the backup failed"
+on_record "$i" sha256 || fail "the copy is not on record as wrong: $(cat "$work/backups/damaged" 2>&1)"
+if compose run --rm -T backup healthy >/dev/null 2>&1; then fail "healthy right after a backup failed on a copy from before"; fi
+# And one that is cut short is not copied over either.
+printf 'pic' >"$work/backups/files/$i"
+if backup_now >"$work/failed.log" 2>&1; then fail "a backup succeeded although a copy is cut short"; fi
+grep -q "the copy of $i that is in /backups/files already is 3 bytes, and its row says 9" "$work/failed.log" || fail "the copy that is cut short was not named: $(cat "$work/failed.log")"
+[ "$(cat "$work/backups/files/$i")" = "pic" ] || fail "a copy that is there was replaced"
+[ "$(dumps)" = "$before" ] || fail "the set of dumps changed although the backup failed"
+# Taken away by the operator, it is made afresh and checked, and nothing stands on record.
+rm "$work/backups/files/$i"
+backup_now >/dev/null
+[ "$(cat "$work/backups/files/$i")" = "picture i" ] || fail "no new copy was made once the damaged one was taken away"
+[ ! -e "$work/backups/damaged" ] || fail "the record stands although the copy was made afresh: $(cat "$work/backups/damaged")"
+compose run --rm -T backup healthy >/dev/null || fail "unhealthy after the copy was made again"
+# A copy that changes where it lies after it was checked, at its size. Going by names and
+# sizes nothing sees it: the health check passes, and the hourly backup passes and opens no
+# file.
+printf 'PICTURE b' >"$work/backups/files/$b"
+compose run --rm -T backup healthy >/dev/null || fail "the health check read a file: it goes by names and sizes"
+backup_now >"$work/backup.log"
+grep -q "0 newly copied, 0 read and held to their SHA-256)" "$work/backup.log" || fail "the hourly backup read a copy it did not make: $(cat "$work/backup.log")"
+# The service's round whose day's check is due reads every copy: it names the copy and
+# writes it down. (The day is brought on by forgetting when the last check was.)
+rm -f "$work/backups/last-verify"
+compose run --rm -T backup tick >"$work/tick.log" 2>&1 || fail "the round that makes the day's check failed: $(cat "$work/tick.log")"
+grep -q "the day's check" "$work/tick.log" || fail "the round did not make the day's check: $(cat "$work/tick.log")"
+grep -q "$(basename "$(newest_list)"): $b is not the file the list names: its SHA-256 differs" "$work/tick.log" || fail "the day's check does not name the copy that was changed: $(cat "$work/tick.log")"
+grep -q "NOT VERIFIED" "$work/tick.log" || fail "the day's check does not say that it failed"
+on_record "$b" sha256 || fail "the copy the day's check found is not on record"
+[ -s "$work/backups/last-verify" ] || fail "the day's check left no word of when it was made"
+# From then on the health check fails and names it, a backup whose dump names it reads it
+# again and fails, and nothing is pruned.
+if compose run --rm -T backup healthy >"$work/health.log" 2>&1; then fail "healthy although a copy is on record as wrong"; fi
+grep -q "on record as wrong: $b sha256:" "$work/health.log" || fail "the health check does not name the copy on record: $(cat "$work/health.log")"
+before=$(dumps)
+if backup_now >"$work/failed.log" 2>&1; then fail "a backup succeeded although a copy it names is on record as wrong"; fi
+grep -q "the copy of $b that is in /backups/files already is not the file its row names.*is on record as wrong" "$work/failed.log" || fail "the backup does not say that the copy is on record: $(cat "$work/failed.log")"
+[ "$(dumps)" = "$before" ] || fail "the set of dumps changed although the backup failed"
+if compose run --rm -T backup prune >"$work/prune.log" 2>&1; then fail "a prune went through although a copy is on record as wrong"; fi
+grep -q "nothing was pruned" "$work/prune.log" || fail "the prune does not say why it did nothing: $(cat "$work/prune.log")"
+[ "$(dumps)" = "$before" ] || fail "a dump was pruned although a copy is on record as wrong"
+# A copy that is gone and one that is cut short are said by verify in their own words (and
+# the backup is not put back while they are so: see below).
+mv "$work/backups/files/$(small "$b")" "$work/backups/files/$(small "$b").away"
+printf 'pic' >"$work/backups/files/$e"
+if compose run --rm -T backup verify latest >"$work/verify.log" 2>&1; then fail "verify passed although copies are missing and cut short"; fi
+grep -q "$(small "$b") is missing" "$work/verify.log" || fail "verify does not name the copy that is gone: $(cat "$work/verify.log")"
+grep -q "$e is 3 bytes, and the list says 9" "$work/verify.log" || fail "verify does not name the copy that is cut short: $(cat "$work/verify.log")"
+grep -q "NOT WHOLE: 6 copies, 3 checked by SHA-256, 0 by size only, 3 wrong" "$work/verify.log" || fail "verify does not count what is wrong: $(cat "$work/verify.log")"
+# Nothing is put back from a backup that is not right from end to end: not the copy that is
+# wrong, and not the one beside it that is right.
+in_files "rm /files/$b /files/$g"
+if compose run --rm -T restore-files latest >"$work/restore-files.log" 2>&1; then fail "restore-files succeeded although a copy is not the file the backup names"; fi
+grep -q "$b is not the file the list names: its SHA-256 differs" "$work/restore-files.log" || fail "the copy that is wrong was not named: $(cat "$work/restore-files.log")"
+grep -q "NOTHING was put back" "$work/restore-files.log" || fail "restore-files does not say that it put nothing back: $(cat "$work/restore-files.log")"
+[ -z "$(in_files "ls /files | grep -e '^$b\$' -e '^$g\$' -e '^tmp-${b%%.*}' -e '^tmp-${g%%.*}' || true")" ] || fail "something was put back from a backup that is not right: $(in_files "ls /files")"
+# The copies are put right where they lie. A check of every copy reads them, and takes them
+# off the record; then the backup is put back whole, and backups and pruning go on.
+mv "$work/backups/files/$(small "$b").away" "$work/backups/files/$(small "$b")"
+printf 'picture e' >"$work/backups/files/$e"
+printf 'picture b' >"$work/backups/files/$b"
+compose run --rm -T backup verify >/dev/null || fail "verify fails with every copy as its list says"
+[ ! -e "$work/backups/damaged" ] || fail "the record stands although every copy was read and is right: $(cat "$work/backups/damaged")"
+compose run --rm -T restore-files latest >"$work/restore-files.log" 2>&1 || fail "restore-files failed on a backup that is right: $(cat "$work/restore-files.log")"
+grep -q "put back 2 files into /files (2 held to their SHA-256, 0 known by size only)" "$work/restore-files.log" || fail "the two pictures were not put back: $(cat "$work/restore-files.log")"
+[ "$(in_files "cat /files/$g")" = "picture g" ] || fail "the picture was not put back"
+backup_now >/dev/null
+compose run --rm -T backup healthy >/dev/null || fail "unhealthy although nothing stands on record and a backup was taken"
+compose run --rm -T backup prune >/dev/null || fail "a prune fails with nothing on record"
+# The three pictures of this step go as the app takes one off its form.
+sql "DELETE FROM submission_files WHERE storage_name IN ('$g', '$h', '$i')" >/dev/null
+backup_now >/dev/null
+compose run --rm -T backup healthy >/dev/null || fail "unhealthy at the end of the step"
+compose start backup >/dev/null 2>&1
+[ "$(docker inspect -f '{{.State.Status}}' "$(compose ps -q backup)")" = running ] || fail "the backup service did not start again"
+echo "ok   a copy is checked when it is made, the first time a dump has its SHA-256 and by the day's check; one that is there is never replaced; what is found wrong is on record, fails the health check and stops pruning until a check finds it right; nothing is put back from a backup that is not right"
 
 step "A backup that is cut off is a failed backup, and the service takes a new one by itself"
 # A table is held so that the dump has to wait, and the run is killed while it waits: no
@@ -326,12 +563,13 @@ if [ ! -f "$work/backups/before-the-deadline.dump" ] || [ ! -f "$work/backups/be
   fail "the dump and its list are not both there"
 fi
 grep -q "^$e 9$" "$work/backups/before-the-deadline.files" || fail "the list that was set aside does not name the picture"
+grep -qx "$(sum "picture e")  files/$e" "$work/backups/before-the-deadline.sha256" || fail "the companion was not set aside with the list"
 # The picture is taken off its form, and the scheduled backups move on.
 sql "DELETE FROM submission_files WHERE storage_name = '$e'" >/dev/null
 backup_now >/dev/null
 backup_now >/dev/null
 [ -e "$work/backups/files/$e" ] || fail "the copy of a picture that only the backup set aside names was removed"
-compose run --rm -T backup list | grep -q "^before-the-deadline.dump  .*  2 files  (set aside)$" || fail "the backup set aside is not listed with its files: $(compose run --rm -T backup list)"
+compose run --rm -T backup list | grep -q "^before-the-deadline.dump  .*  2 files, each with its SHA-256  (set aside)$" || fail "the backup set aside is not listed with its files: $(compose run --rm -T backup list)"
 # The app's own sweep takes the bytes a day later; the backup set aside still puts them back.
 in_files "rm /files/$e"
 compose run --rm -T restore-files before-the-deadline.dump | grep -q "put back 1 files" || fail "the backup set aside did not put its picture back"
@@ -343,7 +581,7 @@ compose run --rm -T backup healthy | grep -q "note: by-hand.dump is a database-o
 if compose run --rm -T restore-files by-hand.dump >"$work/restore-files.log" 2>&1; then fail "restore-files worked from a dump with no list"; fi
 grep -q "is a database-only backup" "$work/restore-files.log" || fail "restore-files does not say the dump is database-only"
 # Deleted together, the pair lets its files go at the next prune.
-rm "$work/backups/before-the-deadline.dump" "$work/backups/before-the-deadline.files" "$work/backups/by-hand.dump"
+rm "$work/backups/before-the-deadline.dump" "$work/backups/before-the-deadline.files" "$work/backups/before-the-deadline.sha256" "$work/backups/by-hand.dump"
 compose run --rm -T backup prune >/dev/null
 if ! listed_somewhere "$e"; then
   [ ! -e "$work/backups/files/$e" ] || fail "a copy that no list names any more was kept"

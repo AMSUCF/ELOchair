@@ -229,6 +229,12 @@ export const contributionEntries = pgTable(
  *   the ending of its kind, made by the app. Nothing of the name the file had on its owner's
  *   device is kept anywhere. The name is told to nobody: a file is asked for by the row's id.
  * - `description` is what the picture shows, in the words of whoever added it.
+ * - `sha256` and `small_sha256` are the SHA-256 of the picture and of its small copy, taken
+ *   from the bytes the app wrote when it stored them (sixty-four hexadecimal digits each).
+ *   They are the app's own record of what it stored: a backup carries them in its list, and a
+ *   copy of a file is held to them (deploy/backup.sh). Told to nobody, like the name. Null
+ *   on a row written before they were recorded, or by a version of the app from before them:
+ *   `recordMissingHashes` fills them in from the files on the disk when the server starts.
  *
  * What survives what:
  * - A row goes with its proposal (`submission_id`, cascade), and is deleted when its file is
@@ -262,6 +268,8 @@ export const submissionFiles = pgTable(
     addedAt: ts("added_at").notNull().defaultNow(),
     /** The order files were added in, which two files added in the same instant still have. */
     seq: bigserial("seq", { mode: "number" }).notNull(),
+    sha256: text("sha256"),
+    smallSha256: text("small_sha256"),
   },
   (t) => [
     index("submission_files_submission_idx").on(t.submissionId, t.fieldKey),
@@ -271,6 +279,9 @@ export const submissionFiles = pgTable(
       "submission_files_storage_name_check",
       sql`${t.storageName} ~ '^[0-9a-f]{32}[.](jpg|png|webp)$'`,
     ),
+    // A SHA-256 or nothing (a check passes on null): whatever wrote the row.
+    check("submission_files_sha256_check", sql`${t.sha256} ~ '^[0-9a-f]{64}$'`),
+    check("submission_files_small_sha256_check", sql`${t.smallSha256} ~ '^[0-9a-f]{64}$'`),
   ],
 );
 

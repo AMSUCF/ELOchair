@@ -1,5 +1,5 @@
 {
-  "id": "7432a439-17d0-440e-9f2e-2e28175572a9",
+  "id": "646675b5-79c3-4043-bf41-b4b1fde2ee5d",
   "prevId": "193aa509-0e32-4bfc-955f-21dec073f1b4",
   "version": "7",
   "dialect": "postgresql",
@@ -2073,12 +2073,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "site_language": {
-          "name": "site_language",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "site_admin": {
           "name": "site_admin",
           "type": "boolean",
@@ -3078,6 +3072,18 @@
           "type": "bigserial",
           "primaryKey": false,
           "notNull": true
+        },
+        "sha256": {
+          "name": "sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "small_sha256": {
+          "name": "small_sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -3150,6 +3156,14 @@
         "submission_files_storage_name_check": {
           "name": "submission_files_storage_name_check",
           "value": "\"submission_files\".\"storage_name\" ~ '^[0-9a-f]{32}[.](jpg|png|webp)$'"
+        },
+        "submission_files_sha256_check": {
+          "name": "submission_files_sha256_check",
+          "value": "\"submission_files\".\"sha256\" ~ '^[0-9a-f]{64}$'"
+        },
+        "submission_files_small_sha256_check": {
+          "name": "submission_files_small_sha256_check",
+          "value": "\"submission_files\".\"small_sha256\" ~ '^[0-9a-f]{64}$'"
         }
       },
       "isRLSEnabled": false
