@@ -18,6 +18,7 @@ import { authRoutes } from "./routes/auth";
 import { Refusal } from "./routes/common";
 import { conferenceRoutes } from "./routes/conferences";
 import { authorDecisionRoutes, decisionRoutes } from "./routes/decisions";
+import { FILE_PATH, fileRoutes, UPLOAD_PATH } from "./routes/files";
 import { invitationRoutes } from "./routes/invitations";
 import { meRoutes } from "./routes/me";
 import { peopleRoutes, roleInvitationRoutes } from "./routes/people";
@@ -87,13 +88,28 @@ function resolveViewer(deps: Deps, exposure: Exposure): MiddlewareHandler<AppEnv
   };
 }
 
-/** Cookie-authenticated writes must come from the app's own origin and be JSON. */
+/** An upload (spec 05, §1.5): the one request whose body is a file, and not JSON. */
+const isUpload = (c: { req: { method: string; path: string } }) =>
+  c.req.method === "POST" && UPLOAD_PATH.test(c.req.path);
+
+/**
+ * Cookie-authenticated writes must come from the app's own origin and be JSON. An upload's
+ * body is the file itself, sent as `application/octet-stream` and as nothing else: a kind of
+ * body that no form on another site can send, and that a page elsewhere cannot send without
+ * asking first, which this server never grants. What kind of file it is, is found by reading
+ * it (services/images.ts); the header says nothing about that.
+ */
 function csrf(deps: Deps): MiddlewareHandler<AppEnv> {
   const allowed = new URL(deps.env.APP_ORIGIN).origin;
   return async (c, next) => {
     if (MUTATING.has(c.req.method) && c.get("viewer").kind !== "agent") {
       if (c.req.header("origin") !== allowed) return c.json({ error: "bad_origin" }, 403);
-      if (!c.req.header("content-type")?.startsWith("application/json")) {
+      const type = c.req.header("content-type");
+      if (isUpload(c)) {
+        if (type !== "application/octet-stream") {
+          return c.json({ error: "octet_stream_required" }, 415);
+        }
+      } else if (!type?.startsWith("application/json")) {
         return c.json({ error: "json_required" }, 415);
       }
     }
@@ -136,6 +152,21 @@ export function createApp(deps: Deps, exposure: Exposure) {
     return c.json({ error: "internal" }, 500);
   });
 
+  // A proposal's file (spec 05, §1.5) is never a page. Every answer from the address a file is
+  // read from says so, a refusal too, and says it last, over the headers every other answer
+  // gets below: nothing in it may be run, loaded or framed, it is kept by nothing on the way
+  // and by no browser, no other site may embed it, and its kind is the one it is sent under.
+  app.use(FILE_PATH, async (c, next) => {
+    await next();
+    c.res.headers.set(
+      "Content-Security-Policy",
+      "default-src 'none'; sandbox; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
+    );
+    c.res.headers.set("X-Content-Type-Options", "nosniff");
+    c.res.headers.set("Cache-Control", "private, no-store");
+    c.res.headers.set("Cross-Origin-Resource-Policy", "same-origin");
+  });
+
   app.use(
     secureHeaders({
       contentSecurityPolicy: {
@@ -152,7 +183,12 @@ export function createApp(deps: Deps, exposure: Exposure) {
     }),
   );
 
-  app.get("/healthz", (c) => c.json({ ok: true, exposure }));
+  // Whether the server is up, and whether it is taking files: "ok", why not ("store_full",
+  // "disk_low", "disk_unknown": services/fileStore.ts), or "off" where it keeps none. The
+  // server is healthy either way; whoever watches it can tell that uploads are being refused.
+  app.get("/healthz", async (c) =>
+    c.json({ ok: true, exposure, files: deps.files ? await deps.files.room() : "off" }),
+  );
 
   // What the server says about whoever asks (/api/me) is never to be kept by anything on the
   // way: the frame of every page asks GET /api/me/menu, at the same address for everyone, and
@@ -164,7 +200,14 @@ export function createApp(deps: Deps, exposure: Exposure) {
   });
 
   // Request bodies: 64 KB, except whole conference configurations and a pasted list of
-  // reviewers, which carries up to 200 people with what was typed about each (256 KB).
+  // reviewers, which carries up to 200 people with what was typed about each (256 KB). An
+  // upload is the one request that neither limit is put on here, because this middleware would
+  // read a body without a stated length into memory before anyone is asked who they are. An
+  // upload's body is read by its route alone (readUpload in services/files.ts), and only once
+  // the route knows that the person may add a file to that proposal now and has a place for
+  // it: counted byte by byte against the field's own limit, never over the largest file the
+  // app takes (FILES.maxMegabytes), and given up on if it does not arrive in time. An upload
+  // that is refused before that has none of its body read.
   const small = bodyLimit({
     maxSize: 64 * 1024,
     onError: (c) => c.json({ error: "too_large" }, 413),
@@ -174,9 +217,13 @@ export function createApp(deps: Deps, exposure: Exposure) {
     onError: (c) => c.json({ error: "too_large" }, 413),
   });
   app.use("/api/*", (c, next) =>
-    /^\/api\/conferences\/[^/]+\/(config(\/preview)?|people\/invitations\/list)$/.test(c.req.path)
-      ? large(c, next)
-      : small(c, next),
+    isUpload(c)
+      ? next()
+      : /^\/api\/conferences\/[^/]+\/(config(\/preview)?|people\/invitations\/list)$/.test(
+            c.req.path,
+          )
+        ? large(c, next)
+        : small(c, next),
   );
 
   app.use("/api/*", resolveViewer(deps, exposure), csrf(deps), auditAgents());
@@ -188,6 +235,7 @@ export function createApp(deps: Deps, exposure: Exposure) {
   app.route("/api/conferences/:slug/assignments", assignmentRoutes);
   app.route("/api/conferences/:slug/decisions", decisionRoutes);
   app.route("/api/submissions", submissionRoutes);
+  app.route("/api/submissions", fileRoutes);
   app.route("/api/submissions", reviewRoutes);
   app.route("/api/submissions", authorDecisionRoutes);
   app.route("/api/invitations", invitationRoutes);

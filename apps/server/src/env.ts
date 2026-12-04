@@ -1,4 +1,6 @@
 import { randomBytes } from "node:crypto";
+import { relative, resolve } from "node:path";
+import { FILES } from "@elochair/schema";
 import { z } from "zod";
 
 const bool = z
@@ -24,6 +26,25 @@ export const Env = z.object({
   /** e.g. smtp://user:pass@smtp.example.org:587 */
   SMTP_URL: z.string().optional(),
   MAIL_FROM: z.string().default("ELOchair <no-reply@eliterature.org>"),
+  /**
+   * Where the files people add to proposals are kept (spec 05, §1.5): a directory on the
+   * server's disk, beside the database and never inside it. In production it is a volume of
+   * its own (deploy/docker-compose.yml). Set and not usable (it cannot be made, or the server
+   * cannot write to it), the server does not start, and says why. Unset: the server runs
+   * without files, and an upload is refused in plain words (503 `files_unavailable`).
+   */
+  FILES_DIR: z.string().min(1).optional(),
+  /**
+   * The most megabytes FILES_DIR may hold in all, everything in it counted (pictures, small
+   * copies, removed files that wait a day for the sweep). At it, no file is taken, and the
+   * log and /healthz say so. Raise it where the disk has the room.
+   */
+  FILES_MAX_TOTAL_MB: z.coerce.number().int().min(1).default(FILES.maxTotalMegabytes),
+  /**
+   * Megabytes that must stay free on the disk that holds FILES_DIR: below it, no file is
+   * taken. The disk is shared with the database and the backups.
+   */
+  FILES_MIN_FREE_MB: z.coerce.number().int().min(0).default(FILES.minFreeMegabytes),
   /** Directory of the built web app to serve; unset in development (Vite serves it). */
   WEB_DIST: z.string().optional(),
   /** Where the SQL migrations live; defaults to apps/server/drizzle next to the source. */
@@ -58,6 +79,20 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   }
   if (env.ENABLE_TEST_ENDPOINTS && env.NODE_ENV !== "test") {
     throw new Error("ENABLE_TEST_ENDPOINTS is only allowed when NODE_ENV=test");
+  }
+  // The files people add to proposals are sent by the app alone, to whoever may see them.
+  // Kept inside the directory the web app is served from, they would be sent to anyone who
+  // asked for them by name: the two are never the same place, nor one inside the other.
+  if (env.FILES_DIR && env.WEB_DIST) {
+    const within = (inner: string, outer: string) => {
+      const path = relative(resolve(outer), resolve(inner));
+      return path === "" || (!path.startsWith("..") && !path.startsWith("/"));
+    };
+    if (within(env.FILES_DIR, env.WEB_DIST) || within(env.WEB_DIST, env.FILES_DIR)) {
+      throw new Error(
+        `FILES_DIR (${env.FILES_DIR}) and WEB_DIST (${env.WEB_DIST}) must not be the same directory or one inside the other: the files people add to proposals would be served to anyone`,
+      );
+    }
   }
   return env;
 }

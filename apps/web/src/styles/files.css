@@ -1,0 +1,148 @@
+/* Pictures on a proposal (spec 05, section 1.5): the field they are added in, and the list. */
+
+/* The field on the form: what is asked, the limits, the pictures, and the way to add one. */
+.files-field {
+  min-width: 0;
+}
+
+.files-field .status-line:empty {
+  display: none;
+}
+
+.pictures {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 16px;
+}
+
+.pictures.own .card {
+  padding: 12px;
+}
+
+.picture {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* A picture never widens the page: it takes the width there is, and keeps its shape. A tall
+   one is held to the height of the screen, so that what it is said to show stays in view. */
+.picture img {
+  display: block;
+  max-width: 100%;
+  width: auto;
+  height: auto;
+  max-height: 80vh;
+  object-fit: contain;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--sunken);
+}
+
+/* Shown larger, in place: as wide as the page has room for and never wider than the picture
+   is, and as tall as it comes. */
+.picture.large img {
+  max-height: none;
+}
+
+/* On the form its owner reads up to ten of them: a small picture beside what it is said to
+   show, to check which is which, so that a card is as short as it can be. Where the two do
+   not fit side by side (a narrow screen, large text) the words go under the picture: both
+   widths are in the text's own measure, so the row gives way before the page scrolls. */
+.pictures.own {
+  gap: 10px;
+}
+
+.pictures.own .picture {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.pictures.own .picture img {
+  flex: 0 1 auto;
+  max-width: min(100%, 6.5rem);
+  max-height: 6.5rem;
+}
+
+.pictures.own .picture.large {
+  display: grid;
+}
+
+.pictures.own .picture.large img {
+  max-width: 100%;
+  max-height: none;
+}
+
+/* What can be done with a picture: side by side, and one under the other where they do not fit. */
+.picture-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  max-width: 100%;
+}
+
+.picture-actions > * {
+  max-width: 100%;
+}
+
+.files-field .field-error:empty {
+  display: none;
+}
+
+/* The sign-in form above the editor, for a session that ended while the form was open. */
+.sign-in-again {
+  max-width: none;
+}
+
+.picture-text {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.picture-text p {
+  margin: 0;
+}
+
+.picture-says {
+  font-weight: 600;
+}
+
+.pictures.own .picture-text {
+  flex: 1 1 11rem;
+}
+
+.add-picture {
+  max-width: none;
+}
+
+/* The browser's own chooser, as tall as every other control, and never wider than the form. */
+.add-picture input[type="file"] {
+  padding: 6px;
+  max-width: 100%;
+}
+
+.add-picture input[type="file"]::file-selector-button {
+  font: inherit;
+  min-height: calc(var(--touch) - 14px);
+  margin-right: 10px;
+  padding: 4px 14px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.add-picture progress {
+  width: 100%;
+  height: 12px;
+  accent-color: var(--accent);
+}

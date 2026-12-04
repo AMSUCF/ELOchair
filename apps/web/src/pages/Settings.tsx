@@ -136,6 +136,8 @@ const LABELS: Record<SettingId, MessageKey> = {
   "field.min": "settingsLabel_field_min",
   "field.max": "settingsLabel_field_max",
   "field.integer": "settingsLabel_field_integer",
+  "field.maxFiles": "settingsLabel_field_maxFiles",
+  "field.maxMegabytes": "settingsLabel_field_maxMegabytes",
   "pool.name": "settingsLabel_pool_name",
   "pool.blindMode": "settingsLabel_pool_blindMode",
   "pool.reviewsPerSubmission": "settingsLabel_pool_reviewsPerSubmission",

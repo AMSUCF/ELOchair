@@ -264,6 +264,99 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   issue_out_of_range_min: "Escreva um número igual ou superior a {min}.",
   issue_out_of_range_max: "Escreva um número igual ou inferior a {max}.",
   issue_not_integer: "Escreva um número inteiro.",
+  issue_too_many_files: "Aqui cabem no máximo {max} (agora há {count}). Retire um.",
+  issue_file_kind_not_taken:
+    "Algumas imagens daqui ({count}) são de um tipo que este campo já não aceita. Retire-as e junte-as de novo num tipo que aceite.",
+  issue_file_too_large:
+    "Algumas imagens daqui ({count}) são maiores do que este campo aceita agora ({max} MB no máximo). Retire-as e junte cópias mais pequenas.",
+
+  // Imagens no formulário de uma proposta (spec 05, §1.5).
+  filesLimitOne: "Uma imagem ({kinds}), até {megabytes} MB.",
+  filesLimitMany: "Até {max} imagens ({kinds}), cada uma até {megabytes} MB.",
+  filesKinds2: "{a} ou {b}",
+  filesKinds3: "{a}, {b} ou {c}",
+  filesGuideAll:
+    "Os dados ocultos numa imagem, como o local onde foi tirada, são removidos quando a adiciona; o que a imagem mostra cabe-lhe a si verificar, e será vista pelas pessoas que constam desta proposta, por quem preside ao congresso e por quem a revê.",
+  filesGuideNotReviewers:
+    "Os dados ocultos numa imagem, como o local onde foi tirada, são removidos quando a adiciona; o que a imagem mostra cabe-lhe a si verificar, e será vista pelas pessoas que constam desta proposta e por quem preside ao congresso, mas não por quem a revê, que não sabe quem a apresenta.",
+  filesGuideAnonymized:
+    "Os dados ocultos numa imagem, como o local onde foi tirada, são removidos quando a adiciona; o que a imagem mostra cabe-lhe a si verificar, e será vista pelas pessoas que constam desta proposta, por quem preside ao congresso e por quem a revê: quem revê não sabe quem a apresenta, por isso não mostre nada que o identifique.",
+  filesNone: "Ainda não há nenhuma imagem.",
+  filesCount: "{count} de {max} adicionadas.",
+  filesFull: "Este campo já tem todas as imagens que aceita. Retire uma para adicionar outra.",
+  filesFullOne: "Este campo aceita uma imagem. Retire-a para adicionar outra.",
+  filesChoose: "Escolha uma imagem",
+  filesDescribe: "O que a imagem mostra",
+  filesDescribeHelp: "Uma linha. É lida em voz alta em vez da imagem a quem não a pode ver.",
+  filesAdd: "Adicionar esta imagem",
+  filesSending: "A enviar a imagem…",
+  filesAdded: "Imagem adicionada.",
+  filesRemove: "Retirar",
+  filesRemoveConfirm:
+    "Retirar da proposta a imagem «{says}»? Não é possível recuperá-la: para a ter outra vez, teria de a juntar de novo.",
+  filesRemoved: "Imagem retirada.",
+  filesRequiredKept:
+    "Uma proposta submetida tem de manter uma imagem aqui. Para a mudar, devolva a proposta a rascunho, mude a imagem e submeta de novo.",
+  filesStale:
+    "Esta proposta foi alterada noutro lugar, por isso nada foi feito às suas imagens. Carregue a versão mais recente no cimo da página e tente de novo.",
+  filesDetails: "{kind}, {width} × {height} píxeis, {size}",
+  filesSizeMB: "{size} MB",
+  filesSizeKB: "{size} KB",
+  filesSave: "Guardar esta imagem",
+  filesNeedFile: "Escolha primeiro uma imagem.",
+  filesNeedDescription: "Diga o que a imagem mostra.",
+  filesTooLargeSize:
+    "Este ficheiro tem {size} MB. Aqui uma imagem pode ter no máximo {megabytes} MB.",
+  filesTooLarge:
+    "Este ficheiro é demasiado grande. Aqui uma imagem pode ter no máximo {megabytes} MB.",
+  filesNotPicture:
+    "Isto não é uma imagem que a aplicação consiga ler. Aceita imagens JPEG, PNG e WebP: uma noutro formato (HEIC, GIF, SVG, um PDF) tem de ser guardada antes num desses.",
+  filesKindNotTaken: "Este campo só aceita imagens {kinds}.",
+  filesTooManyPixels:
+    "Esta imagem tem demasiados píxeis: {megapixels} milhões no máximo. Guarde uma cópia mais pequena e adicione essa.",
+  filesAnimated: "Esta imagem é animada. Adicione uma imagem fixa.",
+  filesEmpty: "Este ficheiro está vazio.",
+  filesFieldFull: "Este campo já tem todas as imagens que aceita ({max}). Retire uma primeiro.",
+  filesProposalFull:
+    "Esta proposta já tem todas as imagens que uma proposta pode ter: {maxFiles} ficheiros, ou {maxMegabytes} MB no total. Retire uma primeiro.",
+  filesSlow: "A imagem não chegou a tempo. Tente de novo, com uma ligação mais estável se puder.",
+  filesRateLimited:
+    "Foram enviadas demasiadas imagens em pouco tempo. Aguarde {minutes} minutos e tente de novo.",
+  filesBusy: "O sítio está ocupado com outras imagens. Tente de novo dentro de momentos.",
+  filesUnavailable:
+    "Este sítio não pode receber imagens neste momento. Escreva para {email}, por favor.",
+  filesDescriptionRefused:
+    "Escreva o que a imagem mostra numa só linha com até {characters} caracteres.",
+  filesShowLarge: "Ver maior",
+  filesShowSmall: "Ver mais pequena",
+  filesLength: "{count} de {max} caracteres",
+  filesTooLong:
+    "Tem {over} a mais: são {count} caracteres e o máximo é {characters}. Encurte o texto e junte a imagem.",
+  filesDescriptionKept:
+    "O que escreveu aqui antes ficou guardado neste dispositivo. A imagem não: escolha-a outra vez.",
+  filesSignedOut:
+    "A sua sessão terminou, por isso nada foi feito. Inicie sessão de novo no cimo desta página, com o código do email: a imagem que escolheu e tudo o que escreveu ficam como estão. Depois tente de novo.",
+  filesSignInHere:
+    "A sua sessão terminou. Inicie sessão de novo aqui, com o código do email, e esta página fica como está, com a imagem que escolheu e tudo o que escreveu. Se usar a ligação do email, a página abre de novo com o que escreveu, e escolhe a imagem outra vez.",
+  filesSignedInAgain: "Iniciou sessão de novo e nada se perdeu. Continue onde estava.",
+  filesNotYours:
+    "Esta proposta já não pode ser alterada a partir desta página, por isso nada foi feito às suas imagens: pode ter sido retirada ou decidida desde que a abriu. Recarregue a página para ver como está.",
+  filesGone:
+    "Esta proposta, ou esta pergunta do seu formulário, já não existe, por isso nada foi feito. Recarregue a página para ver como está a proposta.",
+  filesPageOld:
+    "Esta página é mais antiga do que o sítio, e a imagem não foi enviada como o sítio a recebe agora. Recarregue a página e junte a imagem outra vez: o que escreveu fica guardado. Se voltar a acontecer, escreva para {email}.",
+  filesWouldBreak:
+    "Esta proposta já foi submetida e esta alteração deixá-la-ia incompleta, por isso nada foi alterado. O formulário diz o que ficaria em falta.",
+  filesNoConnection:
+    "Não foi possível chegar ao sítio, por isso nada foi feito: a ligação perdeu-se pelo caminho. Verifique a sua ligação e tente de novo.",
+  filesUnreachable:
+    "O sítio não está a responder neste momento, por isso nada foi feito. Tente de novo dentro de alguns minutos.",
+  filesDailyLimit:
+    "Juntou todas as imagens que uma pessoa pode juntar num dia ({dailyMegabytes} MB, contando as que retirou depois). Tente de novo amanhã; se precisar de mais antes disso, escreva para {email}.",
+  filesTooSlow:
+    "A imagem demorou demasiado a preparar, por isso não foi junta. Guarde uma cópia mais pequena e junte essa.",
+  filesFailed:
+    "Algo falhou no sítio, não na sua imagem, e nada foi feito. Tente de novo dentro de alguns minutos; se voltar a acontecer, escreva para {email}.",
   issue_generic: "Verifique este valor.",
   issue_choose_country: "Escolha um país da lista ou deixe o campo vazio.",
   issue_choose_language:
@@ -401,6 +494,9 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   issueLabel_required: "Falta uma resposta obrigatória",
   issueLabel_wrong_kind: "Uma resposta do tipo errado",
   issueLabel_unknown_option: "Opção desconhecida",
+  issueLabel_too_many_files: "Ficheiros a mais",
+  issueLabel_file_kind_not_taken: "Uma imagem de um tipo que já não se aceita",
+  issueLabel_file_too_large: "Uma imagem maior do que o campo aceita",
   issueLabel_team_size: "Número de pessoas errado",
   issueLabel_no_lead: "Ninguém no papel principal",
   issueLabel_multiple_leads: "Mais de uma pessoa no papel principal",

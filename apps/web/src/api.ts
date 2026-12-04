@@ -141,6 +141,85 @@ export type EntryValues = {
   link: string | null;
 };
 
+/**
+ * A picture of a proposal (spec 05, §1.5), as whoever may see it is given it: the file itself
+ * is fetched from `fileAddress`. `description` is what it shows, in its owner's words: its text
+ * alternative wherever it is shown.
+ */
+export type FileView = {
+  id: string;
+  /** The files field of the format that it answers. */
+  fieldKey: string;
+  kind: "jpeg" | "png" | "webp";
+  bytes: number;
+  width: number;
+  height: number;
+  description: string;
+};
+
+/**
+ * Where a picture is read from: the one route that asks who may see it. "small" is its small
+ * copy, for wherever a picture is shown small: the same route, asked the same question.
+ */
+export const fileAddress = (submissionId: string, fileId: string, size?: "small") =>
+  `/api/submissions/${submissionId}/files/${fileId}${size ? "?size=small" : ""}`;
+
+/**
+ * Send a picture for one files field of a proposal: the file as the body, the version in the
+ * address, and what the picture shows in a header (never in the address, which is logged on
+ * the way). `onProgress` is told how much has gone, from 0 to 1, where the browser knows.
+ * Like `api`, it never throws: a refusal comes back with its status and its code.
+ */
+export function uploadPicture(args: {
+  submissionId: string;
+  fieldKey: string;
+  version: number;
+  description: string;
+  file: Blob;
+  onProgress?: (sent: number) => void;
+}): Promise<ApiResult<MySubmission>> {
+  return new Promise((resolve) => {
+    const failed = (status: number, error: string, body: Record<string, unknown> | null = null) =>
+      resolve({
+        ok: false,
+        status,
+        error,
+        issues: Array.isArray(body?.issues) ? (body.issues as Issue[]) : [],
+        body,
+      });
+    const xhr = new XMLHttpRequest();
+    xhr.open(
+      "POST",
+      `/api/submissions/${args.submissionId}/fields/${args.fieldKey}/files?version=${args.version}`,
+    );
+    // The server takes this one kind of body for an upload, whatever the file is: it finds
+    // what the file is by reading it.
+    xhr.setRequestHeader("content-type", "application/octet-stream");
+    xhr.setRequestHeader("x-file-description", encodeURIComponent(args.description));
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && e.total > 0) args.onProgress?.(e.loaded / e.total);
+    };
+    xhr.onload = () => {
+      let data: unknown = null;
+      try {
+        data = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+      } catch {
+        // A proxy's own page (a body over its limit): the status says what happened.
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve({ ok: true, status: xhr.status, data: data as MySubmission });
+        return;
+      }
+      const body = (data as Record<string, unknown> | null) ?? null;
+      failed(xhr.status, (body?.error as string | undefined) ?? "error", body);
+    };
+    xhr.onerror = () => failed(0, "network");
+    xhr.onabort = () => failed(0, "network");
+    xhr.ontimeout = () => failed(0, "network");
+    xhr.send(args.file);
+  });
+}
+
 /** The submitter or invitee view of a submission (see packages/policy projections). */
 export type MySubmission = {
   view: "submitter" | "invitee";
@@ -163,6 +242,8 @@ export type MySubmission = {
   updatedAt: string;
   submittedAt: string | null;
   contributors: Contributor[];
+  /** The proposal's pictures, where its format asks for any: in the order they were added. */
+  files?: FileView[];
 };
 
 /**
@@ -198,6 +279,11 @@ export type ReviewerSubmission = {
   abstract: string;
   /** Without the answers marked as identifying, in anonymized (double-blind) review. */
   fields: Record<string, string | string[] | boolean | number>;
+  /**
+   * The pictures of the files fields this reviewer is given: in anonymized review, of those
+   * that are not identifying, and nothing of the others.
+   */
+  files?: FileView[];
   /**
    * Confirmed contributors, by the proposal's entries; absent in anonymized review. The bio
    * and the link are there in open review alone.

@@ -209,6 +209,63 @@ export const contributionEntries = pgTable(
   ],
 );
 
+/**
+ * A proposal's files (spec 05, §1.5): one row for each picture someone added under a files
+ * field of its format. The file itself is on the server's disk, in the directory FILES_DIR,
+ * never in the database (services/fileStore.ts); the answer to a files field is the proposal's
+ * rows under that field's key.
+ * - `kind`, `bytes`, `width` and `height` are of the file as it is stored: decoded and written
+ *   again on arrival, without anything hidden inside it. `kind` is what the file was found to
+ *   be by reading it, never what its name or the upload said.
+ * - `storage_name` is the file's name on the disk: thirty-two random hexadecimal digits and
+ *   the ending of its kind, made by the app. Nothing of the name the file had on its owner's
+ *   device is kept anywhere. The name is told to nobody: a file is asked for by the row's id.
+ * - `description` is what the picture shows, in the words of whoever added it.
+ *
+ * What survives what:
+ * - A row goes with its proposal (`submission_id`, cascade), and is deleted when its file is
+ *   taken off the form. The file leaves the disk a day later (FILES.removalDelayHours), so
+ *   that a backup of the database never names a file that the copy of the files made right
+ *   after it lacks. A file on the disk that no row names is removed by the same sweep.
+ * - A person's deletion does not fail on it: `added_by_person_id` becomes null.
+ *
+ * A version of the app from before this table reads and writes none of it, and keeps working.
+ * It deletes a draft, and the rows go with it; the files they named are then removed by this
+ * version's sweep, a day after it starts again. What such a version cannot do is read a
+ * configuration that has a files field at all (spec 05, §1.5, "No way back past it").
+ */
+export const submissionFiles = pgTable(
+  "submission_files",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    submissionId: uuid("submission_id")
+      .notNull()
+      .references(() => submissions.id, { onDelete: "cascade" }),
+    fieldKey: text("field_key").notNull(),
+    kind: text("kind").notNull(),
+    bytes: integer("bytes").notNull(),
+    width: integer("width").notNull(),
+    height: integer("height").notNull(),
+    description: text("description").notNull(),
+    storageName: text("storage_name").notNull().unique(),
+    addedByPersonId: uuid("added_by_person_id").references(() => people.id, {
+      onDelete: "set null",
+    }),
+    addedAt: ts("added_at").notNull().defaultNow(),
+    /** The order files were added in, which two files added in the same instant still have. */
+    seq: bigserial("seq", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    index("submission_files_submission_idx").on(t.submissionId, t.fieldKey),
+    check("submission_files_kind_check", sql`${t.kind} in ('jpeg','png','webp')`),
+    // A name of the app's own making and nothing else: never a path, whatever wrote the row.
+    check(
+      "submission_files_storage_name_check",
+      sql`${t.storageName} ~ '^[0-9a-f]{32}[.](jpg|png|webp)$'`,
+    ),
+  ],
+);
+
 export const reviewerProfiles = pgTable(
   "reviewer_profiles",
   {

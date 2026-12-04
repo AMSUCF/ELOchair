@@ -264,6 +264,101 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   issue_out_of_range_min: "Escribe un número igual o mayor que {min}.",
   issue_out_of_range_max: "Escribe un número igual o menor que {max}.",
   issue_not_integer: "Escribe un número entero.",
+  issue_too_many_files: "Aquí caben como máximo {max} (ahora hay {count}). Quita uno.",
+  issue_file_kind_not_taken:
+    "Algunas imágenes de aquí ({count}) son de un tipo que este campo ya no admite. Quítalas y añádelas de nuevo en un tipo que admita.",
+  issue_file_too_large:
+    "Algunas imágenes de aquí ({count}) pesan más de lo que este campo admite ahora ({max} MB como máximo). Quítalas y añade copias más pequeñas.",
+
+  // Imágenes en el formulario de una propuesta (spec 05, §1.5).
+  filesLimitOne: "Una imagen ({kinds}), de hasta {megabytes} MB.",
+  filesLimitMany: "Hasta {max} imágenes ({kinds}), de hasta {megabytes} MB cada una.",
+  filesKinds2: "{a} o {b}",
+  filesKinds3: "{a}, {b} o {c}",
+  filesGuideAll:
+    "Los datos ocultos de una imagen, como el lugar donde se tomó, se eliminan al añadirla; lo que la imagen muestra te toca comprobarlo a ti, y la verán las personas que figuran en esta propuesta, quienes presiden el congreso y quienes la revisan.",
+  filesGuideNotReviewers:
+    "Los datos ocultos de una imagen, como el lugar donde se tomó, se eliminan al añadirla; lo que la imagen muestra te toca comprobarlo a ti, y la verán las personas que figuran en esta propuesta y quienes presiden el congreso, pero no quienes la revisan, que no saben quién la presenta.",
+  filesGuideAnonymized:
+    "Los datos ocultos de una imagen, como el lugar donde se tomó, se eliminan al añadirla; lo que la imagen muestra te toca comprobarlo a ti, y la verán las personas que figuran en esta propuesta, quienes presiden el congreso y quienes la revisan: quienes revisan no saben quién la presenta, así que no muestres nada que te nombre.",
+  filesNone: "Aún no hay ninguna imagen.",
+  filesCount: "{count} de {max} añadidas.",
+  filesFull: "Este campo ya tiene todas las imágenes que admite. Quita una para añadir otra.",
+  filesFullOne: "Este campo admite una imagen. Quítala para añadir otra.",
+  filesChoose: "Elige una imagen",
+  filesDescribe: "Qué muestra la imagen",
+  filesDescribeHelp:
+    "Una línea. Se lee en voz alta en lugar de la imagen a quienes no pueden verla.",
+  filesAdd: "Añadir esta imagen",
+  filesSending: "Enviando la imagen…",
+  filesAdded: "Imagen añadida.",
+  filesRemove: "Quitar",
+  filesRemoveConfirm:
+    "¿Quitar de la propuesta la imagen «{says}»? No se puede recuperar: para tenerla otra vez tendrías que añadirla de nuevo.",
+  filesRemoved: "Imagen quitada.",
+  filesRequiredKept:
+    "Una propuesta enviada tiene que conservar una imagen aquí. Para cambiarla, devuelve la propuesta a borrador, cambia la imagen y envíala de nuevo.",
+  filesStale:
+    "Esta propuesta se cambió en otro lugar, así que no se hizo nada con sus imágenes. Carga la última versión al principio de la página e inténtalo de nuevo.",
+  filesDetails: "{kind}, {width} × {height} píxeles, {size}",
+  filesSizeMB: "{size} MB",
+  filesSizeKB: "{size} KB",
+  filesSave: "Guardar esta imagen",
+  filesNeedFile: "Elige primero una imagen.",
+  filesNeedDescription: "Di qué muestra la imagen.",
+  filesTooLargeSize:
+    "Este archivo ocupa {size} MB. Aquí una imagen puede ocupar {megabytes} MB como máximo.",
+  filesTooLarge:
+    "Este archivo es demasiado grande. Aquí una imagen puede ocupar {megabytes} MB como máximo.",
+  filesNotPicture:
+    "Esto no es una imagen que la aplicación pueda leer. Admite imágenes JPEG, PNG y WebP: una en otro formato (HEIC, GIF, SVG, un PDF) hay que guardarla antes en uno de esos.",
+  filesKindNotTaken: "Este campo solo admite imágenes {kinds}.",
+  filesTooManyPixels:
+    "Esta imagen tiene demasiados píxeles: {megapixels} millones como máximo. Guarda una copia más pequeña y añade esa.",
+  filesAnimated: "Esta imagen está animada. Añade una imagen fija.",
+  filesEmpty: "Este archivo está vacío.",
+  filesFieldFull: "Este campo ya tiene todas las imágenes que admite ({max}). Quita una primero.",
+  filesProposalFull:
+    "Esta propuesta ya tiene todas las imágenes que una propuesta puede tener: {maxFiles} archivos, o {maxMegabytes} MB en total. Quita una primero.",
+  filesSlow:
+    "La imagen no llegó a tiempo. Inténtalo de nuevo, con una conexión más estable si puedes.",
+  filesRateLimited:
+    "Se enviaron demasiadas imágenes en poco tiempo. Espera {minutes} minutos e inténtalo de nuevo.",
+  filesBusy: "El sitio está ocupado con otras imágenes. Inténtalo de nuevo en un momento.",
+  filesUnavailable:
+    "Este sitio no puede recibir imágenes en este momento. Escribe a {email}, por favor.",
+  filesDescriptionRefused:
+    "Escribe qué muestra la imagen en una sola línea de hasta {characters} caracteres.",
+  filesShowLarge: "Ver más grande",
+  filesShowSmall: "Ver más pequeña",
+  filesLength: "{count} de {max} caracteres",
+  filesTooLong:
+    "Sobran {over}: tiene {count} caracteres y el máximo es {characters}. Acórtala y añade la imagen.",
+  filesDescriptionKept:
+    "Lo que escribiste aquí antes se guardó en este dispositivo. La imagen no: elígela otra vez.",
+  filesSignedOut:
+    "Tu sesión ha terminado, así que no se hizo nada. Vuelve a iniciar sesión al principio de esta página, con el código del correo: la imagen que elegiste y todo lo que escribiste siguen como están. Después inténtalo de nuevo.",
+  filesSignInHere:
+    "Tu sesión ha terminado. Vuelve a iniciar sesión aquí, con el código del correo, y esta página sigue como está, con la imagen que elegiste y todo lo que escribiste. Si usas el enlace del correo, la página se abre de nuevo con lo que escribiste, y eliges la imagen otra vez.",
+  filesSignedInAgain: "Has vuelto a iniciar sesión y no se perdió nada. Sigue donde estabas.",
+  filesNotYours:
+    "Esta propuesta ya no se puede cambiar desde esta página, así que no se hizo nada con sus imágenes: puede que se haya retirado o decidido desde que la abriste. Vuelve a cargar la página para ver cómo está.",
+  filesGone:
+    "Esta propuesta, o esta pregunta de su formulario, ya no existe, así que no se hizo nada. Vuelve a cargar la página para ver cómo está la propuesta.",
+  filesPageOld:
+    "Esta página es más antigua que el sitio, y la imagen no se envió como el sitio la recibe ahora. Vuelve a cargar la página y añade la imagen otra vez: lo que escribiste se conserva. Si vuelve a pasar, escribe a {email}.",
+  filesWouldBreak:
+    "Esta propuesta ya está enviada y este cambio la dejaría incompleta, así que no se cambió nada. El formulario dice qué faltaría.",
+  filesNoConnection:
+    "No se pudo llegar al sitio, así que no se hizo nada: la conexión se perdió por el camino. Revisa tu conexión e inténtalo de nuevo.",
+  filesUnreachable:
+    "El sitio no responde en este momento, así que no se hizo nada. Inténtalo de nuevo dentro de unos minutos.",
+  filesDailyLimit:
+    "Has añadido todas las imágenes que una persona puede añadir en un día ({dailyMegabytes} MB, contando las que quitaste después). Inténtalo de nuevo mañana; si necesitas más antes, escribe a {email}.",
+  filesTooSlow:
+    "La imagen tardó demasiado en prepararse, así que no se añadió. Guarda una copia más pequeña y añade esa.",
+  filesFailed:
+    "Algo falló en el sitio, no en tu imagen, y no se hizo nada. Inténtalo de nuevo dentro de unos minutos; si vuelve a pasar, escribe a {email}.",
   issue_generic: "Revisa este valor.",
   issue_choose_country: "Elige un país de la lista o deja el campo vacío.",
   issue_choose_language:
@@ -401,6 +496,9 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   issueLabel_required: "Falta una respuesta obligatoria",
   issueLabel_wrong_kind: "Una respuesta de tipo incorrecto",
   issueLabel_unknown_option: "Opción desconocida",
+  issueLabel_too_many_files: "Demasiados archivos",
+  issueLabel_file_kind_not_taken: "Una imagen de un tipo que ya no se admite",
+  issueLabel_file_too_large: "Una imagen más grande de lo que el campo admite",
   issueLabel_team_size: "Número de personas incorrecto",
   issueLabel_no_lead: "Nadie en el rol principal",
   issueLabel_multiple_leads: "Más de una persona en el rol principal",

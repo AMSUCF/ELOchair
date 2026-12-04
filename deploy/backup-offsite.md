@@ -4,6 +4,8 @@ A backup on the same disk as the database is lost with that disk. This copies ev
 
 It is optional and separate from the backups themselves. It does not take dumps, and it changes nothing in `deploy/backups/`.
 
+**It copies the database dumps and nothing else.** A backup is a dump together with the files its rows name ("What is kept" in [README.md](README.md)). The files people add to proposals (`deploy/backups/files/`) and the list of them beside each dump (`.files`) are not uploaded, and the pruner knows nothing of them: **in the bucket every backup is a database-only backup**, and the uploader's health says nothing about files. Where a conference's form asks for files, keep them off the server the other way, which takes dumps, lists and files and keeps them by the server's own rule: the pull by another machine under "Off the server" in [README.md](README.md). A database restored from the bucket alone has its proposals without their pictures.
+
 ## How it works
 
 Two small services share the work, on two machines, and each has its own bucket key:

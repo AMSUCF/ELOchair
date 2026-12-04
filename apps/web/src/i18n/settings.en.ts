@@ -74,6 +74,8 @@ export const settingsEn = {
   settingsLabel_field_min: "Smallest number",
   settingsLabel_field_max: "Largest number",
   settingsLabel_field_integer: "Whole numbers only",
+  settingsLabel_field_maxFiles: "Most files",
+  settingsLabel_field_maxMegabytes: "Largest file, in megabytes",
   settingsLabel_pool_name: "Name",
   settingsLabel_pool_blindMode: "How authors appear to reviewers",
   settingsLabel_pool_reviewsPerSubmission: "Reviews per proposal",
@@ -300,6 +302,8 @@ export const settingsEn = {
     "This format offers one role only, and nobody is invited to that one: a second person could never be added. Keep it to one person.",
   issue_settings_reviewers_assigned:
     "Reviewers have already been assigned to proposals that are reviewed anonymized here. They and the authors were told that the review is anonymized, so the authors cannot be shown now.",
+  issue_settings_reviewers_assigned_field:
+    "Reviewers have already been assigned to proposals of this format, which is reviewed anonymized. What authors answered here was kept from them, and cannot be shown to them now. To show reviewers something more, add a new field that is not identifying.",
   issue_settings_no_whole_number:
     "There is no whole number between this and the largest value beside it, so nobody could answer.",
   issue_settings_deadline_order: "This must not be before the deadline above it.",

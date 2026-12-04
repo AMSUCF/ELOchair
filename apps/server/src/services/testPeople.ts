@@ -23,6 +23,8 @@ import {
   submissions,
 } from "../db/schema";
 import { type ConferenceRow, normalizeEmail } from "../repo";
+import type { FileStore } from "./fileStore";
+import { letGoFilesOf } from "./files";
 import { stillChair } from "./roles";
 
 /*
@@ -290,7 +292,12 @@ export async function resetTestData(
   db: Db,
   conference: ConferenceRow,
   by: PersonViewer | "system",
-  opts: { people?: boolean } = {},
+  opts: {
+    people?: boolean;
+    /** Where proposals' files are kept: a test proposal's leave the disk a day later. */
+    files?: FileStore | null;
+    now?: Date;
+  } = {},
 ): Promise<{ proposals: number; mail: number; people: number }> {
   return db.transaction(async (txRaw) => {
     const tx = txRaw as unknown as Db;
@@ -300,6 +307,14 @@ export async function resetTestData(
       .where(and(eq(submissions.conferenceId, conference.id), eq(submissions.test, true)))
       .orderBy(asc(submissions.id))
       .for("update");
+    // The test proposals' files (spec 05, §1.5): their rows go with the proposals below, and
+    // the files themselves a day later, as for any proposal that is removed.
+    await letGoFilesOf(
+      tx,
+      opts.files ?? null,
+      rows.map((r) => r.id),
+      opts.now ?? new Date(),
+    );
     const gone = rows.length
       ? await tx
           .delete(submissions)

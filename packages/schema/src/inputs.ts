@@ -3,6 +3,7 @@ import { ContributionRole, Key } from "./config";
 import { DECISION_OUTCOMES } from "./decisions";
 import { FieldValue, Id, InvitableRole, ParticipationMode, SubmissionStatus } from "./domain";
 import { entryLinkProblem } from "./entry";
+import { FILES } from "./files";
 import { LanguageCode } from "./i18n";
 import { hasStrayInvisible } from "./invisible";
 import { LIMITS, REVIEW_EMAILS, ROLE_INVITATIONS } from "./limits";
@@ -176,6 +177,22 @@ export const EntryInput = z
   })
   .strict();
 export type EntryInput = z.infer<typeof EntryInput>;
+
+/**
+ * What a picture shows, in the words of whoever adds it (spec 05, §1.5): one line, never empty.
+ * It is the picture's text alternative wherever the app shows it, so every picture has one.
+ */
+export const FileDescription = OneLine(FILES.descriptionChars);
+
+/**
+ * What an upload says beside the file itself, which is the body of the request: the version of
+ * the proposal it was made on, and the description. The proposal and the field are named by
+ * the address, and whoever is signed in adds: nothing here can name another.
+ */
+export const FileUploadInput = z
+  .object({ version: z.coerce.number().int().min(1), description: FileDescription })
+  .strict();
+export type FileUploadInput = z.infer<typeof FileUploadInput>;
 
 export const AnswerInvitationInput = z
   .object({

@@ -17,6 +17,10 @@ type FieldValue = ProposalForm["fields"][string];
 export function fitField(field: CustomField, v: UnsavedValue): FieldValue | undefined {
   const options = (field.options ?? []).map((o) => o.key);
   switch (field.kind) {
+    // A files field's answer is the proposal's pictures, each saved when it is added (spec
+    // 05, §1.5): it has no value in the form, and nothing kept in a browser becomes one.
+    case "files":
+      return undefined;
     case "number":
       return typeof v === "number" && Number.isFinite(v) ? v : undefined;
     case "boolean":

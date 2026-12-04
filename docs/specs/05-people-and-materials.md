@@ -1,6 +1,6 @@
 # Spec 05: People and materials
 
-Status: steps 1, 2 and 5 are built (step 1: roles that match the format, people on a proposal, the email check; step 2: the people of a proposal and their bios, kept by the submitter; step 5: reviewers brought in as a list, whose detail is in [spec 05b](05b-reviewer-list.md)). Steps 3 and 4 are rules only: each is built in a pull request of its own.
+Status: steps 1, 2, 3 and 5 are built (step 1: roles that match the format, people on a proposal, the email check; step 2: the people of a proposal and their bios, kept by the submitter; step 3: files on a form, which in this step are pictures; step 5: reviewers brought in as a list, whose detail is in [spec 05b](05b-reviewer-list.md)). No conference's form asks for files yet: that is step 4, which is rules only and is built in a pull request of its own.
 
 **Builds on:** [spec 02](02-submission-mvp.md), [spec 03](03-review.md) and [spec 04](04-test-people.md). It follows the house rules in [AGENTS.md](../../AGENTS.md) throughout.
 
@@ -192,27 +192,151 @@ Decided in `packages/policy` and nowhere else (`shownIdentity` in `derived.ts`, 
 
 **The chairs' settings.** Both parts of `rules.bio` are on the settings screen, where the conference has the rule: "Ask for a bio of each person on a proposal", and "Most words in a bio". Giving a conference the rule, or taking it away, is done by importing a configuration.
 
-### 1.5 Files on a form: a new kind of field (step 3)
+### 1.5 Files on a form: a new kind of field (step 3, built)
 
-- **A format's form can ask for files**: a field of kind `files` (images of the work, a diagram of the space).
-- **Which kinds, how many and how large is the conference's configuration**: `accept` (images, PDF), `maxFiles`, `maxMegabytes` for each file, all within ceilings the app sets.
-- **Kept on the server's disk beside the database, never inside it.** The database holds a row for each file (the proposal, the field, its kind as found, its size, a name of the app's own making); the field's answer is the list of its files.
-- **Checked by content, not by name.** What a file says it is, and what it is called, decide nothing. An image is decoded and written again; whatever is not an image or a PDF of the kinds the field takes is refused. No SVG.
-- **What is hidden inside an image is removed on arrival**: who made it, where and with what (EXIF, XMP, IPTC, a thumbnail). A PDF's document properties are removed too. What a file shows on its face is not the app's to clean: the form says so.
-- **Given out only through the app, to whoever may read that field's answer.** A field marked identifying is not given to reviewers under anonymized review, and a files field that says nothing is identifying: the app cannot look for names in a picture. Agents get the number of files, never a file.
-- **Never run, and never shown as a page.** Sent under the kind that was found, with headers that keep a browser from treating it as a page; an image is shown inside the app's own pages, a PDF is offered to be saved.
-- **A file is saved when it arrives**, as a change to the proposal like any other: by its owner, in the call's window, with the proposal's version; submitted work stays valid.
-- **Removed with the proposal**, and with its field's answer: deleting a draft, taking a file off the form, the reset of test data. The file leaves the disk a day later, so that no backup names a file its copy lacks.
-- **Part of the backups and of the offsite copies**: the files are copied right after each database dump, kept as long, checked by the same health check, and restored together with it.
-- **What the deployment has to change:** a volume for the files, mounted in `app` and read-only in `backup`; the proxy's upload size (nginx `client_max_body_size` on jtm.io, and the in-stack Caddy's request body limit), set to the app's ceiling; the backup and offsite scripts and their restore instructions; an image library in the image; and watching the disk.
-- **No way back past it.** A version from before this step cannot read a configuration that has a `files` field at all (a field's kind is one of a fixed list). So a conference is given its first files field only when nobody means to roll back past this step.
+**In this step a file is a picture.** JPEG, PNG and WebP; no SVG, no GIF, no HEIC, no PDF. *A default, the owner's to change: question 7.*
+
+**The field**
+
+- **A format's form can ask for files**: a field of kind `files` (pictures of the work, a diagram of the space). It has a label and a help text in the conference's languages and may be required, like any field.
+- **Which kinds, how many and how large is the conference's configuration**, within ceilings the app sets:
+  - `accept`: the kinds taken, each named once, out of `jpeg`, `png` and `webp`. Left out: all three.
+  - `maxFiles`: 1 to 10. Left out: 10.
+  - `maxMegabytes`, for each file: 1 to 10, a whole number. Left out: 10.
+  - *The ceilings (10 files in a field, 10 MB a file) are defaults, the owner's to change: question 6.*
+- **A files field that says nothing about anonymity is identifying.** The app looks for the authors' names in text and cannot look for them in a picture, so pictures are kept from anonymized review unless the chairs say, for that field, that reviewers may see them (`identifying: false`). Every other kind of field is as it was: not identifying unless it says so.
+- **A files field cannot be public** (`public: true` is refused), and takes none of the settings of a typed answer (`options`, `maxWords`, a number's range); no other kind of field takes `accept`, `maxFiles` or `maxMegabytes`.
+- **Its answer is the proposal's files under its key**, never a value among the proposal's `fields`: a save of the form that sends one is refused (`wrong_kind`).
+- **What keeps a proposal from being submitted** (`validateSubmission`): a required files field with no file (`required`), more files under a field than it takes (`too_many_files`, with both numbers), and files under a key that is no files field of the format (`unknown_field`).
+
+**Every limit, with its number** (`FILES` in `packages/schema/src/files.ts`: the pages and the server read the same)
+
+| | |
+| --- | --- |
+| One file | 10 MB (1,048,576 bytes each) as it arrives, and as it is stored |
+| One field | 10 files |
+| One proposal | 20 files, and 50 MB on the disk as stored, over all its fields |
+| One picture | 40 million pixels; stored no larger than 2560 pixels on a side |
+| Its small copy, for lists | a WebP no larger than 480 pixels on a side and never more than 256 KB (one that comes out larger is written again more coarsely); counted toward none of the limits of a field or a proposal |
+| What a picture is said to show | one line, 500 characters |
+| One person, and one proposal | 40 uploads and 200 MB read in 15 minutes; a refused upload counts |
+| One person, in a day | 250 MB added to the disk, as stored (pictures and small copies), whether or not they were removed since |
+| The whole server | 10 uploads held at once, one of each person's; 2 pictures worked on at once |
+| One upload | has to keep arriving: 128 KB at least in every 5 seconds (about 205 kilobits a second). 120 seconds at most in all, and fewer for a field that takes less (46 for one megabyte); 30 seconds to be written again |
+| The whole directory | 5 GB, everything in it counted (pictures, small copies, removed files that wait a day for the sweep, unfinished files). The server's `FILES_MAX_TOTAL_MB` |
+| The disk | no file is taken while fewer than 5 GB are free (the server's `FILES_MIN_FREE_MB`), or where the free space cannot be read |
+| A removed file | leaves the disk 24 hours after its row |
+
+**How much the server keeps, and how fast** (the limits against a disk that fills and places that are held)
+
+- **The directory holds no more than it is told it may** (`FILES_MAX_TOTAL_MB`, 5 GB unless the server says otherwise), everything in it counted: a removed picture still counts for the day it stays. At the ceiling no file is taken (503 `files_unavailable`, before a byte is read), the log says so once a minute at most, and `/healthz` says `"files": "store_full"`. The count is a running total, measured from the directory when the server starts and set to what the directory holds again by every sweep (hourly).
+- **One person adds 250 MB to the disk in a day at most**, as stored, removed or not (429 `daily_limit`): five proposals filled to the brim, a twentieth of the ceiling. Kept in memory, like the other limits: a restart forgets it; the ceiling, which is measured, is not forgotten.
+- **The free-space guard fails closed**: where the disk does not say what it has free, no file is taken. The floor is `FILES_MIN_FREE_MB`, 5 GB unless the server says otherwise: the disk is shared with the database and the backups.
+- **A body has to keep arriving**: one that delivers fewer than 128 KB in any 5 seconds is given up on (408), and the time a whole upload may take is what that pace needs for the field's limit, 120 seconds at most. **Being told to try again (503 `busy`) counts against nobody.**
+- **None of the three is ever passed, by one upload or by ten at once: room is held before a picture is read.** When an upload is let in, before a byte of its body is read, the most it could come to store is held for it: its field's limit for the picture, and 256 KB for the small copy. It is let in only if what is stored, what is held for every upload on its way and this one stay within the directory's ceiling and within the person's day, and the disk keeps its floor with all of that taken off what it has free. Asked one at a time, so that of two that arrive together the second is asked with the first's share counted. When the picture is stored, what was held becomes what it came to; however else the upload ends (any refusal, an error, a connection that is lost, a body that trickles), what was held is given back in the same step that gives its place back. **The price: the last picture before a limit may be refused although it would have fitted.**
+- What remains: the copies in the backups are kept as long as a dump names them, so what was added and removed still takes room there for as long as retention keeps those dumps; the free-space floor is what ends it. Ten accounts that each send a body at the pace can still hold the ten places, at a cost in traffic that used to be none.
+
+**Where files are kept**
+
+- **On the server's disk beside the database, never inside it**: in one directory, named by the environment variable `FILES_DIR`.
+  - Set, and not a directory the server can write to: the server does not start, and says which variable, which directory and why.
+  - Not set: the server runs without files, says so once in its log, and refuses every upload in plain words (503 `files_unavailable`). `import-config` then refuses a configuration that asks for files.
+- **The database holds a row for each file** (`submission_files`): the proposal, the field, the kind as it was found, the size in bytes, the size in pixels, what the picture is said to show, the name of the file on the disk, who added it and when.
+- **The name on the disk is the app's own**: thirty-two random hexadecimal digits and the ending of the kind that was found. Nothing of the name a file had on its owner's device is ever used, stored or logged: an upload carries no name at all. The name on the disk is told to nobody: a file is asked for by its row's id.
+
+**What happens to a file on arrival**
+
+- **Nothing of it is read until the server knows the person may add a file there now**: who they are, that the proposal is theirs to change in the call's window, on its version, that the field takes files and has room, that their limits are not used up, and that the server has a place for one more upload. A refusal before that reads none of the body.
+- **Then it is read into memory, counted byte by byte against the field's limit**, and the reading stops at the first byte over. A length the request states is not believed: over the limit it is refused unread, and under it the bytes are counted all the same. A body that stops arriving is given up on.
+- **Checked by content, not by name.** The first bytes say whether the file is a JPEG, a PNG or a WebP. What the upload says it is decides nothing: every upload is sent as `application/octet-stream`, and anything else is refused (415).
+- **An image is decoded and written again**, by sharp (libvips), and what is stored is that new picture, never the file as it came. The library is pinned at one exact version in `apps/server/package.json` and by hash in `package-lock.json`; its own build of libvips comes with it from npm, so the image needs no system package, and no install script runs. It is told, once for the whole process, to load JPEG, PNG and WebP from memory and nothing else: every other loader it has (SVG, GIF, TIFF, HEIF, PDF) is switched off.
+- **What is hidden inside an image is gone from what is stored**: EXIF (who made it, where, when, with what, and an embedded thumbnail), XMP, IPTC, comments, text chunks and the colour profile. The EXIF orientation is applied to the pixels first, so the picture stays upright; colours are converted to sRGB, so they stay right without the profile. Whatever follows the end of the picture in the file is neither read nor written.
+- **A limit on pixels is checked from the file's header**, before any pixel is decoded: a file of a few bytes that claims an enormous size is refused there. A picture larger than 2560 pixels on a side is made smaller; a smaller one is never made larger.
+- **One still picture.** An animated WebP and an animated PNG are refused, in words: a frame chosen by the app would not be what its owner meant to show.
+- **Refused in plain words**, with nothing stored: what is no JPEG, PNG or WebP by its content (`not_an_image`: an SVG, a GIF, an HEIC, a PDF, a page, a file cut short, one that does not decode), a kind the field does not take (`kind_not_accepted`), too many pixels (`too_many_pixels`), an animation (`animated`), too large (`too_large`), nothing at all (`empty_file`).
+- **A PNG is whole or it is refused** (`not_an_image`): its chunks follow one another, each within the file, to a complete last chunk (no data, the letters `IEND`, its checksum). The image library takes a PNG that is cut off just before or inside that chunk without a word, so the app looks for it itself, in one pass over the chunks' headers that stops at the first length pointing past the end of the file. What follows a complete last chunk is not the picture's: it is not looked at, read or kept.
+- **HEIC is not taken.** The library's build cannot decode it. An iPhone's photo picker hands a web page a JPEG where the page asks for JPEG, PNG and WebP, which the form's chooser does.
+- **No smaller copy is made for lists.** One picture is stored, at most 2560 pixels on a side, and every page shows that one, scaled by the browser and loaded as it comes near the screen. It costs a download of each picture (a few hundred kilobytes as a rule) each time a page shows it, since a picture is never cached; it saves a second file for every picture in the store, in the sweep and in every backup.
+
+**Each picture says what it shows**
+
+- **Whoever adds a picture types one line that says what it shows.** It is the picture's text alternative wherever the app shows it (WCAG 2.1 AA, 1.1.1), so it is required: only the person adding a picture knows what is in it, and a picture without one would reach a chair or a reviewer who cannot see it as nothing at all.
+- It is the owner's text like any answer: under anonymized review it is given to reviewers only with its picture, and where it is, it is looked through for the authors' details like the other answers they read (`blindTexts`).
+- It is changed by removing the picture and adding it again.
+- **Nothing typed or pasted into it is cut.** The field takes the whole of it, shows its length against the limit ("520 of 500 characters"), and says in words under the field that it is too long and by how much; "Add this picture" adds nothing until it fits.
+- **It is unsaved writing until its picture is added**, and is kept like the rest of the form's (spec 02, §1.10): in the browser, under its owner's id, through a reload; cleared when the picture is added or the words are cleared; gone on sign-out; never shown to another person. The picture that was chosen cannot be kept by a browser, and the field says so where it has put the words back.
+
+**Adding and removing**
+
+- **A file is saved when it arrives, as a change to the proposal like any other**: by its owner, in person, in the call's window (which does not bind a test proposal: spec 04), on the proposal's version (409 `stale` on an older one), audited, and submitted work stays valid. The rule is the rule for the rest of the form (`canActOnSubmission`, `edit`): not a co-author, not someone invited, not a chair, not a reviewer. Agents never write.
+- **The file is on the disk, whole, before its row is written**, and the row is written with the proposal's new version in one transaction, under the proposal's row. Where that transaction does not go through (the proposal was withdrawn, deleted or changed meanwhile), the file is removed at once.
+- **The audit rows** are `file.added` (the file's id, the field, the kind, the bytes, the size in pixels), `file.removed` (the id and the field) and `file.upload_rate_limited` (the limit's name, for the first refusal in a window, as the address check does). Never the file, what it is said to show, or any name.
+- **Submitted work stays valid.** A required files field is not emptied on a submitted proposal (422, `required` at the field). A settings save or an import that would leave a submitted proposal without a picture it would need, over a field's number, or with pictures under a field that is gone is refused by the check they share (`submittedWorkGains`). **So is one that would leave a submitted proposal holding a picture its field no longer takes**: validation reads each stored file's kind and size, and narrowing `accept` around a kind that submitted work holds, or lowering `maxMegabytes` under a picture it holds, is refused with how many proposals (`file_kind_not_taken`, `file_too_large`). A draft that holds such a picture is told at the field, and is not submitted until the picture is replaced.
+- **Chairs change a files field's label, help, "must be filled in", `maxFiles` and `maxMegabytes` on the settings screen**, like other field wording. Adding a files field, removing one, and what it accepts and whether it is identifying are done by importing a configuration.
+
+**What was kept from anonymized reviewers stays kept from them**
+
+- A files field is identifying unless its chairs say otherwise, and nobody can read a picture for names. So **once a proposal of a format has, or has had, a reviewer** (the moment the guard on the review's mode uses: `namesRevealed`, spec 02, §1.9) and the format is reviewed anonymized, **a change that marks a field of that format as no longer identifying is refused**, at that value, by a settings save (409 `reviewers_assigned_field`) and by `import-config` alike (`fieldsRevealed`). It would hand the same reviewers, at once, every picture and every answer given under the field while it was kept from them.
+- **It holds for every kind of field**, text as much as pictures: the rule and its few lines are the same.
+- It is a guard against an accident, not against the chairs, and there is no flag for it. **The way to show reviewers something more is a new field that is not identifying.** Adding one is always allowed: it holds nothing yet, and whoever answers it is told on the form that reviewers will see the answer. A field cannot be taken away and put back under its key to carry answers across: taking away a field that submitted work has an answer or a picture under is refused as work that would stop being valid.
+- Marking a field identifying (keeping more from reviewers) is always allowed, and so is every change while no proposal of the format has had a reviewer.
+
+**Removed with the proposal, and with its field's answer**
+
+- Taking a file off the form, deleting a draft, a draft changing to a format that does not ask for those files, and the reset of test data: **the row goes at once**, and from that moment nobody is sent the file.
+- **The file leaves the disk a day later**, so that no backup names a file its copy lacks: a dump made just before the removal names the file, and the copy of the files made right after that dump still finds it.
+- A sweep does it, when the server starts and every hour: it removes a file once no row names it and it was let go, or written without ever getting a row, more than a day ago. It may run twice at once and beside uploads. It never removes a file a row names, never anything in the directory that is not named as the app names a file, and never follows a link.
+
+**Who is given a file** (decided in `packages/policy/src/files.ts`, and nowhere else)
+
+- **The proposal's people** (its owner, whoever confirmed, whoever is invited) **and its chairs**: every file, with what it is said to show.
+- **Its reviewers, as their committee's review allows**, and only while they read the proposal at all (spec 03, §1.3): under anonymized review, the files of fields that are not identifying, and of an identifying field nothing: no file, no description, and no number of files either. Where names are shown, every file.
+- **The public: nothing**, also once the proposal is published. §1.5 says "given out only through the app, to whoever may read that field's answer"; what a published program shows of a work's pictures is not decided, so a files field cannot be marked public in this step, and nothing here would heed it.
+- **An agent, whatever its tier and whoever it acts for: a number of files for each field its owner would be given**, by the configuration's keys (`fileCounts`). Never a file, a file's id or a description, of any field. An agent of tier M counts a files field as filled in once it holds a file.
+- **One route hands a file out**, and asks the same question a projection does (`mayReadFile`, which asks `shownFiles`): a file is sent only to someone whose own view of the proposal lists it. Never to an agent, and never to anyone who is not signed in.
+- **A picture's small copy is the same picture**: it comes from the same route (`?size=small`), after the same question, to the same people and nobody else. There is no second path to it. A picture whose small copy is missing is sent whole in its place.
+- **The proposals export** says how many files each files field holds, in the field's column.
+- **A view of a proposal whose format asks for no files is what it was**: no key is added to it.
+
+**Never run, and never shown as a page**
+
+- A file is sent under the kind that was found on arrival, whole, every time: a request for a part of it, or for it "if changed", gets the whole file after the same question.
+- A file is sent a piece at a time from the disk (64 KB), never read whole into memory; it is opened when the first piece is asked for, and closed when the last has gone or the reader goes away.
+- Every answer from the address a file is read from says, a refusal too: `X-Content-Type-Options: nosniff`; `Cache-Control: private, no-store`; `Content-Security-Policy: default-src 'none'; sandbox; frame-ancestors 'none'; form-action 'none'; base-uri 'none'`; `Cross-Origin-Resource-Policy: same-origin`. A file is sent with `Content-Disposition: attachment`, under a name the app makes from the row's id (`picture-1a2b3c4d.jpg`): a picture is shown inside the app's own pages, and opened by its own address it is saved, not shown.
+- Nothing in the directory is ever executed, and no static file server reads it.
+
+**The page**
+
+- **On the proposal's form the field shows** what is asked, the limits in words ("Up to 3 pictures (JPEG, PNG or WebP), of up to 10 MB each."), and one sentence that says what happens to a picture and who will see it: hidden details such as where it was taken are removed; what it shows is its owner's to check; and who sees it, which is said differently where reviewers under anonymized review are not shown the field, and where the chairs said they may be.
+- **Under that, the pictures already added**, each small beside what it is said to show, with its kind, its size in pixels and on the disk, and "Remove". **Remove asks first, by the picture's own description** (cut short where it is long), and says that there is no bringing it back: to have it again it is added again.
+- **Wherever a picture is shown small it is its small copy that is fetched** (for its owner, chairs and reviewers alike), and **one button on each picture shows it larger in place**, as wide as the page has room for, and small again: the same button, which keeps the focus and says which of the two it is; no dialog, no new tab. The picture itself is fetched only when that is asked for, or when it is saved.
+- **One way to add another**: the browser's own chooser (a phone offers its camera and its gallery), one line for what the picture shows, and "Add this picture". Enter in that line adds nothing and saves nothing. A field that has all the pictures it takes says so and offers no further one.
+- **Progress is shown while a picture is on its way**, and "Picture added." is said in the field's own status line, which takes the focus.
+- **A refusal is said in plain words under the control it is about**, which takes the focus and is described by it: no picture chosen, a file over the field's size (with both numbers, before anything is sent), no description, one that is too long, and whatever the server refuses. **Every refusal the upload can meet has a sentence of its own that says what happened and what to do** (`apps/web/src/pictures.ts`, in the order the route asks its questions): never "something went wrong" where the server said what did.
+- **A session that ended while the form was open** is one of them: the field says that nobody is signed in any more and that nothing was done, and the sign-in form appears at the top of the page (above the proposal's form, never inside it), with the focus. Signing in there with the emailed code does not start the page again where it is the proposal's owner who signs in: the picture that was chosen, what was written about it and everything else typed on the form stay, and the picture is added with one more press. By the emailed link the page opens again with everything typed put back, and the picture is chosen once more.
+- **Nothing else on the form is touched**: a picture is saved on its own, and what was typed elsewhere and not saved stays as it was, whether the upload goes through or not.
+- **Chairs and reviewers see the pictures inside the proposal's page**, under their fields, each with what it is said to show and a way to save it. A co-author's and an invitee's page shows no answer of the format's own fields, and so no pictures either, as before.
+- Phone first, as everywhere: nothing scrolls sideways at 360 pixels, nor at 320 with the text at twice its size (the words go under the picture where the two do not fit side by side), every control is at least 44 pixels tall, axe passes in the light and the dark theme. English, Spanish and Portuguese.
+
+**Part of the backups and of the copies kept elsewhere**
+
+- **A backup is a dump together with the files its rows name.** The dump is taken; the files it names are read out of the dump itself (its rows of `submission_files`, as `pg_restore` prints them), so the list cannot disagree with the dump; each of those files that the backup lacks is copied, with its small copy; the list is written beside the dump (a name and a size on each line) and checked against the copies; and only then do the list and the dump get their names, and only then is anything older pruned (`deploy/backup.sh`; `deploy/README.md`, "Backups").
+- **A backup that cannot be completed is no backup**: nothing of it is left, nothing older goes, and the health check fails at once, with the reason, until a backup works. A file that cannot be read, a full backup disk, a volume that is not mounted or is the wrong one, a picture that is not the size its row says: each is that. **So is a backup that is interrupted** (the process killed, the container stopped or restarted, the machine down): a run writes that it has started before any work and takes the word away only when the pair is complete, and holds a lock on the directory while it works, which the system releases however it ends. The word, or a half-written file, with nobody holding the lock is a run that did not finish: the health check says no at once, and the next round takes a new backup and clears the half-written files first. A half-written file is never counted, listed, restored from or set aside.
+- **Only what a dump names is copied.** A picture taken off its form is in no backup taken afterwards, though its bytes stay on the app's disk for a day; its copy goes with the last dump that names it.
+- **A backup that is not whole never counts as the newest good one.** Retention is applied to the whole backups among themselves; a dump that is not whole ages out among all the dumps, as dumps always did, and never pushes a whole backup out. A dump with no list beside it is a **database-only backup**, and `healthy`, `list`, `restore` and `restore-files` say so.
+- **Setting a backup aside keeps its files**: `backup set-aside NAME` copies the dump and its list together under a name retention never reaches, and every list in the directory keeps the files it names, whatever it is called, on the server and in a copy pulled elsewhere.
+- **A copy pulled by another machine takes the files too**, and is pruned by the same rule (three lines in `deploy/README.md`; `deploy/backup-files.sh` is the one place that says which backups are whole and what may go). **The uploader to a bucket takes the database dumps only**: where a conference asks for files, the pull is the way to keep them elsewhere. *Not built in this step.*
+
+**What the deployment has to change** (`deploy/README.md`, "The upgrade that brings in files"): a volume for the files, mounted in `app` and read-only in `backup`; the proxy's limit on a request's body (nginx, where it sits in front, has to allow a body of 10 MB: `client_max_body_size 10m` or more; the in-stack Caddy is set at the app's ceiling); the backup scripts and the copy kept elsewhere; and watching the disk. The image library needs nothing in the image but its npm package.
+
+**No way back past it.** A version from before this step cannot read a configuration that has a `files` field at all (a field's kind is one of a fixed list), and it reads every conference's configuration to list them: with one such configuration stored, the list of conferences fails for everyone (§2, "Step 3"). So a conference is given its first files field only when nobody means to roll back past this step.
 
 ### 1.6 The exhibition's form (step 4)
 
 For ELO 2027, as configuration once steps 2 and 3 exist, imported on the owner's word:
 
 - **Technical requirements**, as four short answers: the space the work needs; the computers and equipment it runs on; what the artist brings; what the conference has to provide.
-- **A diagram of the space**: a file (an image or a PDF).
+- **A diagram of the space**: a file. As step 3 is built, a picture (question 7).
 - **Images of the work**: files, optional.
 - **"What does this exhibition mean to you, and how could it help you?"**
 - Beside what is there: the abstract, and the link to the work or to documentation of it (optional).
@@ -279,11 +403,41 @@ No migration. A version of the app from before this step reads a stored configur
   - someone who declined or left under it still has an entry, which goes. Until then no view shows it.
 - Rolling back needs no step in the database. (`reset-test-data` before a roll-back past spec 04 is as it was; it removes the entries of test proposals with the proposals.)
 
+### Step 3
+
+| Route | Who | Notes |
+| --- | --- | --- |
+| `POST /api/submissions/:id/fields/:fieldKey/files?version=N` | the owner, in person, in the call's window | The body is the file and nothing else, sent as `application/octet-stream`; the header `X-File-Description` carries what the picture shows, as UTF-8, percent-encoded (never in the address, which proxies log). The address takes `version` and nothing else. → 201, the proposal as the caller is given it, with the new file in `files`. Refused, in this order, and with none of the body read until the last line: 403 `agents_read_only` for an agent; 403 `bad_origin`; 415 `octet_stream_required` for any other kind of body; 401 for the public; 429 over the person's writes; 404 for a field key that is no key; 400 `invalid` for a missing or malformed version or description, or anything else in the address; 404 for someone the proposal is not shown to; 403 `forbidden` for someone it is shown to who may not change it (a co-author, an invitee, a chair, a reviewer; anyone once it is withdrawn or decided); 409 `call_closed`; 409 `stale` with the version; 404 where the format has no files field of that key; 422 `field_full` with `max`; 422 `proposal_full` with `maxFiles` and `maxMegabytes`; 503 `files_unavailable` where the server keeps no files; 503 `busy`, with `Retry-After`, where no place is free (and it counts against nobody: whoever is told to try again has used up nothing); 429 `rate_limited` (uploads or megabytes, for the person or the proposal); 429 `daily_limit` with `megabytes` (what the person has added to the disk today); 503 `files_unavailable` where the directory holds all it may, the disk is nearly full, or its free space cannot be read. Then, reading: 413 `too_large` with `maxMegabytes`; 408 `upload_timeout` for a body that stops keeping the pace or does not arrive in time; 400 `empty_file`; 422 `not_an_image`, `kind_not_accepted`, `too_many_pixels` or `animated`, with `accept` and `maxPixels`; 422 `too_slow` for a picture that reads and is not written again in time; 500 `internal` where the machine fails (on record, with the picture's kind and size and nothing else of it). Then, under the proposal's row, the checks of who, when, which version and how much room again |
+| `DELETE /api/submissions/:id/files/:fileId` | the owner, in person, in the call's window | `{ version }`, strict → the proposal as the caller is given it. 401, 403, 404, 409 `call_closed` and 409 `stale` as for any change; 404 for a file that is not this proposal's; 422 `invalid` with `{ path: "fields.<key>", code: "required" }` where a submitted proposal would be left without a picture it needs |
+| `GET /api/submissions/:id/files/:fileId` | whoever is given that file (§1.5) | → 200, the file, as `image/jpeg`, `image/png` or `image/webp`, with `Content-Length`, `Content-Disposition: attachment; filename="picture-<8 hex>.<ext>"`, `Accept-Ranges: none`, and the four headers below. `Range`, `If-None-Match`, `If-Modified-Since` and `If-Range` change nothing. 403 `files_not_for_agents` for an agent, whatever its tier, and 401 for the public, both before anything is looked up; 404 for everything else: no such proposal, one this person is not shown, a file that is not this proposal's, a file of a field this person is not given, a file whose bytes are gone. Every answer from this address, a refusal too, carries `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store`, `Cross-Origin-Resource-Policy: same-origin` and `Content-Security-Policy: default-src 'none'; sandbox; frame-ancestors 'none'; form-action 'none'; base-uri 'none'` The file is sent a piece at a time from the disk, never read whole into memory, and is closed when the reader goes away. With `?size=small`: the picture's small copy for lists (`image/webp`, a name ending in `-small.webp`), after the same question and under the same headers; the picture itself where it has none; 404 for any other `size` |
+| `GET /api/submissions/:id`, the lists, `GET /api/me/submissions` | as before | where the format has files fields the viewer is given: `files`, in the order they were added, each `{ id, fieldKey, kind, bytes, width, height, description }`, for a person; `fileCounts`, a number by field key, for an agent, in place of it. Neither key where the viewer is given no files field, and neither for the public |
+| `PATCH /api/submissions/:id` | as before | 422 `wrong_kind` at `fields.<key>` for a value sent for a files field. A draft that changes format loses the files of fields its new format does not have (`files` among what the audit row says changed) |
+| `GET /api/submissions/:id/check` | as before | `issues` may hold `too_many_files` (`{ count, max }`), `file_kind_not_taken` (`{ count }`) and `file_too_large` (`{ count, max }`, in megabytes); `selfIdentification` also looks through what the pictures of a field that anonymized reviewers are shown are said to show |
+| `GET /api/conferences/:slug/submissions.csv` | as before | a files field's column holds the number of files |
+| MCP `list_submissions`, `get_submission` | as before | `fileCounts`, and never anything else of a file; no tool reads or writes a file |
+
+A configuration's files fields are public, like the rest of a configuration. The chairs' settings screen offers two more values of a files field: `maxFiles` and `maxMegabytes`.
+
+**The table.** `submission_files`: `id`; `submission_id` (a foreign key that takes the row with its proposal); `field_key`; `kind` (`jpeg`, `png` or `webp`, held to that by a check); `bytes`, `width`, `height`; `description`; `storage_name` (unique, and held by a check to thirty-two hexadecimal digits and `.jpg`, `.png` or `.webp`); `added_by_person_id` (null once that person's record is deleted); `added_at`; `seq`, the order files were added in. No existing table is changed.
+
+**One migration.** `0016_submission_files` makes the table, as drizzle-kit wrote it.
+
+**The environment.** `FILES_DIR`: the directory the files are kept in. `deploy/docker-compose.yml` sets it to `/data/files` and mounts the volume `files-data` there.
+
+**A version of the app from before this step, on a database that has the table.**
+
+- It reads and writes none of it. Nothing it reads has changed: no column was added to a table it knows.
+- It deletes a draft, removes test data or deletes a person, and the files' rows go or lose that person's id as the foreign keys say. The files those rows named stay on the disk, which that version never looks at, until this version starts again: its sweep removes them a day later.
+- It does not mount the volume and does not copy the files with its backups; the volume, the copies and their lists stay as they are.
+- **While no conference's stored configuration has a `files` field, that is all**, and rolling back needs no step in the database.
+- **Once one has, that version cannot read that configuration at all.** It starts, and its health check passes; the list of conferences (`GET /api/conferences`) and that conference's own page answer 400 for everyone (tried on 2026-12-03 with the version before this one). What the app says about whoever is signed in (`/api/me`), "My reviews", the list of conferences a person manages and the job that makes the emails of the review phase read every conference's configuration in the same way (read in its code, not tried). In effect the site is down.
+- **The rule for the operator:** give a conference its first files field only when nobody means to roll back past this step. To go back all the same: restore the dump taken before the import and start the older version on it; or, with this version still running, import the conference's configuration again without its files fields (refused while a submitted proposal holds a picture under one), and only then start the older version. `deploy/README.md` says the same, under "Going back to a version from before files".
+
 ## 3. Steps
 
 1. **Built:** roles that match the format (§1.1), how many people a proposal takes and "Add a person" (§1.2), the email check (§1.3). ELO 2027's configuration in the repository has its roles; the live site gets them by an import the owner approves.
 2. **Built:** the people of a proposal and their bios, kept by the submitter (§1.4). Two migrations: the entries, and moving over.
-3. Files on a form (§1.5). A migration, a volume, the proxy, the backups.
+3. **Built:** files on a form (§1.5), which in this step are pictures. One migration, a volume, the proxy's limit, the backups. No conference's configuration has a files field: ELO 2027's gets its own in step 4, by an import the owner approves, after the server has its volume and its proxy lets a picture through (`deploy/README.md`, "The upgrade that brings in files").
 4. The exhibition's form (§1.6): configuration only.
 5. **Built:** reviewers brought in as a list (§1.7, and [spec 05b](05b-reviewer-list.md) for the detail). One migration: what the chairs typed, on the invitation, and the record of each list that was sent.
 
@@ -300,8 +454,12 @@ No migration. A version of the app from before this step reads a stored configur
 5. **Is a missing bio a note, as today, or does it keep a proposal from being submitted** (§1.4)?
    - **Built as: a note.** A missing bio, and one that is over the limit, keep nothing from being submitted. A default, and the owner's to change.
    - To change it: `validateSubmission` in `packages/schema` is the one definition of what keeps a proposal from being submitted; a missing bio would be one more issue there, read from the entry as a missing name is. It would then also be part of what must stay valid, so a settings save or an import that began to ask for bios would be refused while a submitted proposal lacked one.
-6. **The numbers for files** (§1.5): how many images, how large each. Proposed: 5 images of at most 10 MB, one diagram of at most 10 MB.
+6. **The numbers for files** (§1.5): how many images, how large each. Proposed for the exhibition's form: 5 images of at most 10 MB, one diagram of at most 10 MB.
+   - **Built as: the app's own ceilings are 10 files in one field and 10 MB for one file**, and a conference's configuration sets `maxFiles` and `maxMegabytes` for each field within them. One proposal holds 20 files and 50 MB at most, as stored. A default, taken so that step 3 could be built, and the owner's to change.
+   - To change it: the numbers are in one place, `FILES` in `packages/schema/src/files.ts`, which the configuration's schema, the server and the pages all read. A larger file also needs the proxy's limit raised with it (`deploy/Caddyfile`, and nginx's `client_max_body_size` on the server): the three are changed together.
 7. **PDFs** (§1.5): is a PDF needed for the diagram, or are images enough? Images can be cleaned and shown; a PDF can only be offered to be saved, unchecked for what it holds.
+   - **Built as: pictures only**: JPEG, PNG and WebP. No PDF, no SVG, no GIF, and no HEIC (the image library's build cannot decode it; a phone's picker hands the form a JPEG). A default, and the owner's to change.
+   - To add PDF later, without a redesign: a field's `accept` already names its kinds one by one, and the row already records the kind that was found. Adding it takes: `pdf` in the list of kinds (`FILE_KINDS`, with its media type and its ending) and in the table's two checks, by a migration; a way to tell a PDF by its content and to hold it to a number of pages and a size; a decision on what is done to one on arrival (its document properties removed, and whether it is written again at all, which no library the app has does); and on the pages a link that saves it, since a PDF is never shown inside a page. The route that hands a file out already sends every file as something to save, under the kind that was found, with headers that keep it from being a page. A conference that needs a diagram before then asks for it as a picture.
 8. **Technical requirements** (§1.6): four short answers, as written here, or one text? Which of them are required?
 9. **"What does this exhibition mean to you"** (§1.6): who reads the answer, the reviewers or the chairs only? A field for the chairs only does not exist yet. Is it required?
 10. **Beyond the daily limit** (§1.7): given back as text to paste the next day, as written here, or sent by the app the next day without anyone pressing anything?

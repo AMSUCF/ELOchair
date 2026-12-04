@@ -28,11 +28,12 @@ import { LIVE_STATUSES } from "./submissions";
 /*
  * Changing a conference's configuration through the app (spec 02, §1.9): what a change would
  * do. Who may make one is the route's to say (any chair, in person: every chair may save any
- * valid configuration); it saves only what a review lets through. Three things a review does
+ * valid configuration); it saves only what a review lets through. Four things a review does
  * not let through although the configuration is valid: showing the authors of an anonymized
- * review that has begun (namesRevealed), changing what an agreement says under the version
- * people have accepted (agreementsReworded), and leaving a review that was sent outside its
- * form (reviewsOutsideForm).
+ * review that has begun (namesRevealed), showing its reviewers a field that was kept from them
+ * (fieldsRevealed), changing what an agreement says under the version people have accepted
+ * (agreementsReworded), and leaving a review that was sent outside its form
+ * (reviewsOutsideForm).
  *
  * Everything here answers in paths, codes, counts and opaque submission IDs: never a name, a
  * title, a score or a word of anyone's text. A problem with the wording of an email names the
@@ -66,9 +67,9 @@ export const configToken = (config: ConferenceConfig): string =>
 
 /**
  * A problem with a submitted configuration, by keyed path, with a code a screen can explain:
- * what the schema refuses, what the conference's proposals do not allow (namesRevealed), what
- * the consent already recorded does not allow (agreementsReworded), and what the reviews
- * already sent do not allow (reviewsOutsideForm).
+ * what the schema refuses, what the conference's proposals do not allow (namesRevealed,
+ * fieldsRevealed), what the consent already recorded does not allow (agreementsReworded), and
+ * what the reviews already sent do not allow (reviewsOutsideForm).
  */
 export type ConfigIssue = {
   path: string;
@@ -240,6 +241,55 @@ function namesRevealed(
     code: "reviewers_assigned",
     message: "reviewers have been assigned to proposals that are reviewed anonymized",
   }));
+}
+
+/**
+ * What was kept from anonymized reviewers stays kept from them. A field of a form is marked
+ * identifying when its answer may say who wrote the proposal: under anonymized review it is
+ * not given to reviewers (a files field is identifying unless its chairs say otherwise,
+ * because nobody can read a picture for names). Authors answered such a field knowing that.
+ * So from the same moment as above (a proposal of the format has, or has had, a reviewer; the
+ * format is reviewed anonymized before the change and after it), a change that marks a field
+ * no longer identifying is refused, at that value: it would hand the same reviewers, at once,
+ * every answer and every picture already given under it. This holds for every kind of field,
+ * text as much as pictures, and for both ways a configuration is changed: a save through the
+ * app, and an import (cli.ts).
+ *
+ * It is a guard against an accident, and there is no way round it once a reviewer has been
+ * assigned. What stays open is the deliberate way to show reviewers something more: add a new
+ * field that is not identifying. A new field holds nothing yet, and whoever answers it is
+ * told on the form that reviewers will see the answer, so adding one is never refused here.
+ * Nor can a field be taken away and put back under the same key to carry answers across:
+ * taking away a field that submitted work has an answer or a picture under is refused as
+ * work that would stop being valid (submittedWorkGains).
+ */
+export function fieldsRevealed(
+  before: ConferenceConfig,
+  after: ConferenceConfig,
+  records: SubmissionRecord[],
+  everAssigned: ReadonlySet<string>,
+): ConfigIssue[] {
+  const assigned = new Set(
+    records.filter((r) => everAssigned.has(r.submission.id)).map((r) => r.submission.typeKey),
+  );
+  const issues: ConfigIssue[] = [];
+  for (const type of after.submissionTypes) {
+    if (!assigned.has(type.key)) continue;
+    if (effectiveBlindMode(before, type.key) !== "double") continue;
+    if (effectiveBlindMode(after, type.key) !== "double") continue;
+    const was = findType(before, type.key);
+    for (const field of type.fields) {
+      const kept = was?.fields.find((f) => f.key === field.key)?.identifying === true;
+      if (!kept || field.identifying) continue;
+      issues.push({
+        path: `submissionTypes.${type.key}.fields.${field.key}.identifying`,
+        code: "reviewers_assigned_field",
+        message:
+          "reviewers have been assigned to proposals of this format, which is reviewed anonymized: what was answered under this field was kept from them and cannot be shown to them now. To show reviewers something more, add a new field that is not identifying",
+      });
+    }
+  }
+  return issues;
 }
 
 /**
@@ -522,6 +572,7 @@ export function reviewConfig(args: {
   review.changes = configChanges(before, next);
   review.issues = [
     ...namesRevealed(before, next, records, everAssigned),
+    ...fieldsRevealed(before, next, records, everAssigned),
     ...agreementsReworded(before, next),
     ...reviewsOutsideForm(viewer, conference, before, next, records, sentReviews),
   ];

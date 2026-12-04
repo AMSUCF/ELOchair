@@ -76,6 +76,35 @@ describe("fitField", () => {
     expect(fitField(by("people"), ["20"])).toBeUndefined();
   });
 
+  it("gives a files field nothing: its answer is the proposal's pictures, never a value of the form", () => {
+    const pictures = field("pictures", "files", { identifying: true, maxFiles: 3 });
+    for (const kept of ["plan.png", ["a", "b"], true, 3, null]) {
+      expect(fitField(pictures, kept)).toBeUndefined();
+    }
+    // What a browser kept under such a field's path is not put back into the form.
+    const type = {
+      key: "work",
+      fields: [pictures, field("needs", "longtext")],
+    } as unknown as SubmissionType;
+    const config = { modality: "online", tracks: [], topics: [], languages: ["en"] };
+    const base = {
+      title: "",
+      abstract: "",
+      trackKey: null,
+      topicKeys: [],
+      language: "en",
+      participationMode: null,
+      fields: {},
+    };
+    const back = withUnsaved(
+      base,
+      { "fields.pictures": "plan.png", "fields.needs": "Tables." },
+      config as unknown as ConferenceConfig,
+      type,
+    );
+    expect(back.fields).toEqual({ needs: "Tables." });
+  });
+
   it("gives text, links and ticks back only as what they are", () => {
     expect(fitField(by("needs"), "Pens.")).toBe("Pens.");
     expect(fitField(by("needs"), "")).toBe("");

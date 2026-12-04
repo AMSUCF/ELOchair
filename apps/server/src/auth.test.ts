@@ -122,7 +122,8 @@ describe("cross-site request protection", () => {
 describe("health and headers", () => {
   it("answers on both listeners and sends security headers", async () => {
     const pub = await call(t.public, "GET", "/healthz");
-    expect(pub.json).toEqual({ ok: true, exposure: "public" });
+    // And whether it is taking files: this server keeps none.
+    expect(pub.json).toEqual({ ok: true, exposure: "public", files: "off" });
     expect(pub.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
     expect((await call(t.internal, "GET", "/healthz")).json.exposure).toBe("internal");
   });

@@ -41,6 +41,7 @@ import {
   type Role,
 } from "../api";
 import { dropEntryText, PersonEntry, sweepEntryTexts } from "../entries";
+import { FilesField, SessionEnded, sweepPictureTexts } from "../files";
 import { deadlineText, hasMinimum, numberLimits, ownTime } from "../format";
 import {
   cleanName,
@@ -203,6 +204,8 @@ export function SubmissionPage() {
         // And what they had typed into the cards of its people: theirs or, as its owner,
         // anyone's. The proposal was deleted, or they were removed from it.
         sweepEntryTexts(m.data.person.id, id, []);
+        // And what they wrote about a picture they had not added yet.
+        sweepPictureTexts(m.data.person.id, id);
       }
       setMissing(true);
       return;
@@ -615,6 +618,11 @@ function Editor({
   const [issues, setIssues] = useState<Issue[]>([]);
   const [message, setMessage] = useState("");
   const [stale, setStale] = useState(false);
+  /**
+   * A picture was refused because nobody is signed in any more: the sign-in form is on the
+   * page, above the form, until its owner has signed in again.
+   */
+  const [sessionEnded, setSessionEnded] = useState(false);
   /** The server's check, with the version it describes. */
   const [check, setCheck] = useState<{ version: number; data: Check } | null>(null);
   const [agreed, setAgreed] = useState<Set<string>>(new Set());
@@ -710,10 +718,13 @@ function Editor({
   /** Save the form. Returns the saved submission, or null when the save did not happen. */
   async function persist(): Promise<MySubmission | null> {
     const sent = form;
-    // Only the fields this format defines (the server refuses others, which no input here shows).
+    // Only the fields this format defines (the server refuses others, which no input here
+    // shows), and never a files field: its pictures are saved one by one as they are added.
     const fields = type
       ? Object.fromEntries(
-          Object.entries(sent.fields).filter(([k]) => type.fields.some((f) => f.key === k)),
+          Object.entries(sent.fields).filter(([k]) =>
+            type.fields.some((f) => f.key === k && f.kind !== "files"),
+          ),
         )
       : sent.fields;
     const res = await api<MySubmission>(`/api/submissions/${sub.id}`, {
@@ -889,6 +900,9 @@ function Editor({
           onDiscard={() => reload(false)}
         />
       )}
+      {sessionEnded && (
+        <SessionEnded ownerPersonId={sub.ownerPersonId} onBack={() => setSessionEnded(false)} />
+      )}
       <RestoredNotice
         shown={restored === "same" && dirty && !stale}
         disabled={busy}
@@ -1010,23 +1024,47 @@ function Editor({
           </fieldset>
         )}
 
-        {(type?.fields ?? []).map((f) => (
-          <fieldset key={f.key} className="plain" disabled={!editable}>
-            <FieldInput
+        {(type?.fields ?? []).map((f) =>
+          f.kind === "files" ? (
+            // Pictures (spec 05, §1.5): each is saved when it is added, on its own. What is
+            // typed in the rest of the form stays as it is, whatever becomes of an upload.
+            <FilesField
+              key={f.key}
               field={f}
-              value={form.fields[f.key]}
-              lang={form.language}
               config={config}
+              sub={sub}
+              anonymized={effectiveBlindMode(config, sub.typeKey) === "double"}
+              editable={editable}
+              locked={locked}
+              run={exclusive}
               issues={issues}
-              onChange={(v) => {
-                const next = { ...form.fields };
-                if (v === undefined || v === "") delete next[f.key];
-                else next[f.key] = v;
-                set("fields", next);
+              onChange={(s) => {
+                setSub(s);
+                refreshCheck(s.version);
               }}
+              onIssues={setIssues}
+              onStale={() => setStale(true)}
+              sessionEnded={sessionEnded}
+              onSessionEnded={() => setSessionEnded(true)}
             />
-          </fieldset>
-        ))}
+          ) : (
+            <fieldset key={f.key} className="plain" disabled={!editable}>
+              <FieldInput
+                field={f}
+                value={form.fields[f.key]}
+                lang={form.language}
+                config={config}
+                issues={issues}
+                onChange={(v) => {
+                  const next = { ...form.fields };
+                  if (v === undefined || v === "") delete next[f.key];
+                  else next[f.key] = v;
+                  set("fields", next);
+                }}
+              />
+            </fieldset>
+          ),
+        )}
 
         {editable && (
           <button type="submit" disabled={locked || !dirty}>

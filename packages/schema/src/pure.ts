@@ -10,6 +10,18 @@ export { type DeadlineClock, type StatedDeadline, statedDeadline } from "./deadl
 export { DECISION_OUTCOMES, type DecisionOutcome } from "./decisions";
 export { dressedAs } from "./dressing";
 export { bioOverLimit, type EntryLinkProblem, entryLinkProblem, entryRevision } from "./entry";
+export {
+  acceptAttribute,
+  FILE_EXTENSIONS,
+  FILE_KINDS,
+  FILE_MEDIA_TYPES,
+  FILES,
+  type FileKind,
+  fileCountsByField,
+  fileRules,
+  MEGABYTE,
+  megabytes,
+} from "./files";
 export { hasStrayInvisible, removeStrayInvisible } from "./invisible";
 export { LIMITS, REVIEW_EMAILS, ROLE_INVITATIONS } from "./limits";
 export { effectiveBlindMode, findType } from "./lookup";

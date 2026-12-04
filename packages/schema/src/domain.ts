@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ContributionRole, Key } from "./config";
 import { DECISION_OUTCOMES } from "./decisions";
+import { FILE_KINDS } from "./files";
 import { LanguageCode } from "./i18n";
 import { MAIL_LANGUAGES } from "./messages";
 import { RECOMMENDATIONS } from "./reviewForm";
@@ -47,6 +48,31 @@ export type FieldValue = z.infer<typeof FieldValue>;
 export const ParticipationMode = z.enum(["in_person", "online", "undecided"]);
 export type ParticipationMode = z.infer<typeof ParticipationMode>;
 
+/**
+ * One file of a proposal (spec 05, §1.5): a picture someone added under one of the files
+ * fields of its format. The file itself is on the server's disk, under a name of the app's own
+ * making that is no part of this record and is told to nobody; the database holds this row.
+ * - `kind`, `bytes`, `width` and `height` describe the file as it is stored: the picture was
+ *   decoded and written again on arrival, without anything hidden inside it.
+ * - `description` is what the picture shows, in the words of whoever added it. It is the
+ *   picture's text alternative wherever the app shows it.
+ * - Nothing of the name the file had on its owner's device is kept anywhere.
+ */
+export const SubmissionFile = z.object({
+  id: Id,
+  /** The files field of the proposal's format that this file answers. */
+  fieldKey: Key,
+  kind: z.enum(FILE_KINDS),
+  bytes: z.int().min(1),
+  width: z.int().min(1),
+  height: z.int().min(1),
+  description: z.string(),
+  /** Who added it. Null only once that person's record has been deleted. */
+  addedByPersonId: Id.nullable(),
+  addedAt: z.iso.datetime({ offset: true }),
+});
+export type SubmissionFile = z.infer<typeof SubmissionFile>;
+
 export const Submission = z.object({
   id: Id,
   conferenceId: Id,
@@ -71,6 +97,12 @@ export const Submission = z.object({
    * proposal for good. Set at creation and never changed. Absent means no.
    */
   test: z.boolean().optional(),
+  /**
+   * The proposal's files (spec 05, §1.5), in the order they were added: the answers to the
+   * files fields of its format, each file under its field's key. They are rows of their own,
+   * never part of `fields`. Absent means none.
+   */
+  files: z.array(SubmissionFile).optional(),
 });
 export type Submission = z.infer<typeof Submission>;
 

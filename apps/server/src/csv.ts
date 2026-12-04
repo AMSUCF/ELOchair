@@ -92,8 +92,12 @@ export function submissionsCsv(
   decisions?: Readonly<Record<string, DecisionColumns>> | null,
 ): string {
   const fieldColumns = config.submissionTypes.flatMap((t) =>
-    t.fields.map((f) => ({ type: t.key, field: f.key })),
+    t.fields.map((f) => ({ type: t.key, field: f.key, files: f.kind === "files" })),
   );
+  // A files field's column says how many files the proposal holds under it (spec 05, §1.5):
+  // a number, as an agent's view has it, and never anything of a file.
+  const fileCount = (s: ChairSubmission, field: string) =>
+    s.files ? s.files.filter((f) => f.fieldKey === field).length : (s.fileCounts?.[field] ?? "");
   const header = [
     "reference",
     "id",
@@ -154,7 +158,9 @@ export function submissionsCsv(
       s.issueCodes,
       s.selfIdWarningCount,
       overCapSubmissionIds.has(s.id) ? "yes" : "",
-      ...fieldColumns.map((f) => (f.type === s.typeKey ? (s.fields[f.field] ?? "") : "")),
+      ...fieldColumns.map((f) =>
+        f.type !== s.typeKey ? "" : f.files ? fileCount(s, f.field) : (s.fields[f.field] ?? ""),
+      ),
     ];
   });
   return toCsv(header, body);

@@ -78,6 +78,8 @@ export const settingsEs: Record<keyof typeof settingsEn, string> = {
   settingsLabel_field_min: "Número más pequeño",
   settingsLabel_field_max: "Número más grande",
   settingsLabel_field_integer: "Solo números enteros",
+  settingsLabel_field_maxFiles: "Máximo de archivos",
+  settingsLabel_field_maxMegabytes: "Tamaño máximo de cada archivo, en megabytes",
   settingsLabel_pool_name: "Nombre",
   settingsLabel_pool_blindMode: "Cómo ven quienes revisan a las personas autoras",
   settingsLabel_pool_reviewsPerSubmission: "Revisiones por propuesta",
@@ -311,6 +313,8 @@ export const settingsEs: Record<keyof typeof settingsEn, string> = {
     "Este formato ofrece un solo rol, y a ese no se invita a nadie: nunca se podría añadir a una segunda persona. Déjalo en una persona.",
   issue_settings_reviewers_assigned:
     "Ya se ha asignado a personas para revisar propuestas que aquí se revisan de forma anónima. A ellas y a las personas autoras se les dijo que la revisión es anónima, así que ahora no se puede mostrar quiénes son las personas autoras.",
+  issue_settings_reviewers_assigned_field:
+    "Ya se ha asignado a personas para revisar propuestas de este formato, que se revisa de forma anónima. Lo que las personas autoras respondieron aquí no se les mostró, y no se les puede mostrar ahora. Para mostrar algo más a quienes revisan, añade un campo nuevo que no sea identificativo.",
   issue_settings_no_whole_number:
     "No hay ningún número entero entre este valor y el máximo que tiene al lado, así que nadie podría responder.",
   issue_settings_deadline_order: "No puede ser anterior al plazo de arriba.",

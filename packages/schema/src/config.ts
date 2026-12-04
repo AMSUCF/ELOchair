@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { FILE_KINDS, FILES } from "./files";
 import { LanguageCode, LocalizedText } from "./i18n";
 import { LIMITS, REVIEW_EMAILS } from "./limits";
 import {
@@ -154,7 +155,15 @@ export const FieldKind = z.enum([
   "multiselect",
   "boolean",
   "number",
+  /**
+   * Files (spec 05, §1.5): pictures of the work, a diagram of the space. Its answer is not a
+   * value among the proposal's `fields`: it is the proposal's files under the field's key.
+   */
+  "files",
 ]);
+
+/** A kind of file a files field takes (files.ts): found by reading the file, never by its name. */
+const AcceptedKind = z.enum(FILE_KINDS);
 
 /**
  * Something participants must acknowledge: the privacy notice, code of conduct, recordings policy.
@@ -174,7 +183,7 @@ export const Agreement = z.object({
 });
 export type Agreement = z.infer<typeof Agreement>;
 
-export const CustomField = z.object({
+const CustomFieldShape = z.object({
   key: Key,
   label: LocalizedText,
   help: LocalizedText.optional(),
@@ -183,8 +192,13 @@ export const CustomField = z.object({
   /**
    * True when the value can reveal who submitted (a URL to the work, a named collaborator...).
    * Identifying values are hidden from reviewers in double-blind review.
+   *
+   * Left out, a field is not identifying, with one exception: a files field that says nothing
+   * is identifying (spec 05, §1.5). The app looks for the authors' names in text and cannot
+   * look for them in a picture, so pictures are kept from anonymized review unless the chairs
+   * say, for that field, that they may be shown.
    */
-  identifying: z.boolean().default(false),
+  identifying: z.boolean().optional(),
   /** True when the value appears on the public program once the submission is published. */
   public: z.boolean().default(false),
   options: z.array(z.object({ key: Key, label: LocalizedText })).optional(),
@@ -194,7 +208,27 @@ export const CustomField = z.object({
   max: z.number().optional(),
   /** For number fields: true when only whole numbers are accepted (a head count). */
   integer: z.boolean().optional(),
+  /**
+   * For files fields: the kinds of file taken, each once. Left out: every kind the app takes
+   * (FILE_KINDS). A file's kind is found by reading it; its name and what the upload says it
+   * is decide nothing.
+   */
+  accept: z.array(AcceptedKind).min(1).optional(),
+  /** For files fields: the most files, and the most megabytes of each. Left out: the ceilings. */
+  maxFiles: z.int().min(1).max(FILES.maxFilesPerField).optional(),
+  maxMegabytes: z.int().min(1).max(FILES.maxMegabytes).optional(),
 });
+
+/**
+ * One field of a format's form. What comes out always says whether the field is identifying:
+ * what a configuration left out is filled in here, once, as false for every kind but files.
+ */
+export const CustomField = CustomFieldShape.transform(
+  (f): Omit<typeof f, "identifying"> & { identifying: boolean } => ({
+    ...f,
+    identifying: f.identifying ?? f.kind === "files",
+  }),
+);
 export type CustomField = z.infer<typeof CustomField>;
 
 export const SubmissionType = z.object({
@@ -606,6 +640,28 @@ function checkConfig(c: Shape, ctx: z.core.$RefinementCtx<Shape>): void {
       }
       if (f.integer !== undefined && f.kind !== "number") {
         issue(fat, "integer is for number fields");
+      }
+      // A files field (spec 05, §1.5) has its own three settings, which no other kind has, and
+      // none of the settings of an answer that is typed.
+      const files = f.kind === "files";
+      if (
+        !files &&
+        (f.accept !== undefined || f.maxFiles !== undefined || f.maxMegabytes !== undefined)
+      ) {
+        issue(fat, "accept, maxFiles and maxMegabytes are for files fields");
+      }
+      if (files) {
+        if (f.options !== undefined || f.maxWords !== undefined) {
+          issue(fat, "options and maxWords are not for files fields");
+        }
+        if (f.accept && new Set(f.accept).size !== f.accept.length) {
+          issue([...fat, "accept"], "name each kind of file once");
+        }
+        // Nothing of a files field is given to the public in this version: a field that asked
+        // for it would be promised something the app does not do.
+        if (f.public) {
+          issue([...fat, "public"], "files are not shown to the public: leave public out");
+        }
       }
       // Whole numbers only, between two ends with no whole number between them (15.1 to 15.9):
       // every answer would be refused, so nobody could submit the format.

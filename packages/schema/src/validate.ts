@@ -1,5 +1,6 @@
 import type { ConferenceConfig, CustomField, SubmissionType } from "./config";
-import type { Contribution, FieldValue, Submission } from "./domain";
+import type { Contribution, FieldValue, Submission, SubmissionFile } from "./domain";
+import { fileRules } from "./files";
 import { LIMITS } from "./limits";
 import { findType } from "./lookup";
 import { offersRole } from "./roles";
@@ -20,6 +21,12 @@ export type SubmissionIssue = {
     /** A number with a fraction where its field takes whole numbers only. */
     | "not_integer"
     | "unknown_option"
+    /** More files under a files field than it takes (params: count, max). */
+    | "too_many_files"
+    /** Files of a kind their field does not take, or no longer takes (params: count). */
+    | "file_kind_not_taken"
+    /** Files larger than their field takes, or takes now (params: count, max in megabytes). */
+    | "file_too_large"
     | "team_size"
     | "no_lead"
     | "multiple_leads"
@@ -66,6 +73,41 @@ export function isFilledValue(v: FieldValue | undefined): boolean {
   return true;
 }
 
+/** What validation reads of a file: the field it answers, and what was stored of it. */
+type StoredFile = Pick<SubmissionFile, "fieldKey" | "kind" | "bytes">;
+
+/**
+ * A files field (spec 05, §1.5): its answer is the proposal's files under its key, and never a
+ * value among `fields`. Required means one file at least. Every file is held to the field as
+ * it is now: of a kind it takes, and no larger than it takes. The upload sees to both on
+ * arrival; this is what keeps a change of the field's settings from leaving a proposal with a
+ * picture the field would refuse today.
+ */
+function checkFiles(
+  f: CustomField,
+  v: FieldValue | undefined,
+  files: readonly StoredFile[],
+): SubmissionIssue[] {
+  const path = `fields.${f.key}`;
+  if (v !== undefined) return [{ path, code: "wrong_kind" }];
+  const count = files.length;
+  if (count === 0) return f.required ? [{ path, code: "required" }] : [];
+  const { accept, maxFiles, maxMegabytes, maxBytes } = fileRules(f);
+  const issues: SubmissionIssue[] = [];
+  if (count > maxFiles) {
+    issues.push({ path, code: "too_many_files", params: { count, max: maxFiles } });
+  }
+  const otherKind = files.filter((file) => !accept.includes(file.kind)).length;
+  if (otherKind > 0) {
+    issues.push({ path, code: "file_kind_not_taken", params: { count: otherKind } });
+  }
+  const tooLarge = files.filter((file) => file.bytes > maxBytes).length;
+  if (tooLarge > 0) {
+    issues.push({ path, code: "file_too_large", params: { count: tooLarge, max: maxMegabytes } });
+  }
+  return issues;
+}
+
 function checkField(f: CustomField, v: FieldValue | undefined, lang: string): SubmissionIssue[] {
   const path = `fields.${f.key}`;
   // A required checkbox (consent, licence) must be ticked; an unticked optional one is fine.
@@ -98,6 +140,9 @@ function checkField(f: CustomField, v: FieldValue | undefined, lang: string): Su
     case "multiselect":
       if (!Array.isArray(v)) return [{ path, code: "wrong_kind" }];
       return v.every((x) => options.has(x)) ? [] : [{ path, code: "unknown_option" }];
+    // Never reached: a files field is checked by checkFiles, with the proposal's files.
+    case "files":
+      return [{ path, code: "wrong_kind" }];
     case "number": {
       if (typeof v !== "number" || !Number.isFinite(v)) return [{ path, code: "wrong_kind" }];
       const issues: SubmissionIssue[] = [];
@@ -122,7 +167,11 @@ export function validateSubmission(
   submission: Pick<
     Submission,
     "typeKey" | "trackKey" | "topicKeys" | "language" | "title" | "abstract" | "fields"
-  > & { participationMode?: Submission["participationMode"] },
+  > & {
+    participationMode?: Submission["participationMode"];
+    /** The proposal's files: the answers to its format's files fields. Absent means none. */
+    files?: readonly StoredFile[];
+  },
   /**
    * The submission's contributions. Declined people are ignored. `hasName` (whether a name is
    * known for the person, from their profile or the invitation) is checked when given.
@@ -170,13 +219,28 @@ export function validateSubmission(
     });
   }
 
-  for (const f of type.fields) {
-    issues.push(...checkField(f, submission.fields[f.key], submission.language));
+  const filesOf = new Map<string, StoredFile[]>();
+  for (const file of submission.files ?? []) {
+    filesOf.set(file.fieldKey, [...(filesOf.get(file.fieldKey) ?? []), file]);
   }
-  // Keys the type does not define are refused, not ignored: they are owner-written text.
+  for (const f of type.fields) {
+    const value = submission.fields[f.key];
+    issues.push(
+      ...(f.kind === "files"
+        ? checkFiles(f, value, filesOf.get(f.key) ?? [])
+        : checkField(f, value, submission.language)),
+    );
+  }
+  // Keys the type does not define are refused, not ignored: they are owner-written text. So
+  // are files under a key that is no files field of the type: nobody could see or remove them.
   const defined = new Set(type.fields.map((f) => f.key));
-  for (const key of Object.keys(submission.fields).sort()) {
-    if (!defined.has(key)) issues.push({ path: `fields.${key}`, code: "unknown_field" });
+  const takesFiles = new Set(type.fields.filter((f) => f.kind === "files").map((f) => f.key));
+  const stray = new Set([
+    ...Object.keys(submission.fields).filter((key) => !defined.has(key)),
+    ...[...filesOf.keys()].filter((key) => !takesFiles.has(key)),
+  ]);
+  for (const key of [...stray].sort()) {
+    issues.push({ path: `fields.${key}`, code: "unknown_field" });
   }
 
   const team = contributions.filter((c) => c.status !== "declined");

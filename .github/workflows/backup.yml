@@ -9,6 +9,7 @@ on:
     paths:
       - deploy/backup.sh
       - deploy/backup-retention.sh
+      - deploy/backup-files.sh
       - deploy/docker-compose.yml
       - deploy/test/backup-e2e.sh
       - apps/server/drizzle/**
@@ -17,6 +18,7 @@ on:
     paths:
       - deploy/backup.sh
       - deploy/backup-retention.sh
+      - deploy/backup-files.sh
       - deploy/docker-compose.yml
       - deploy/test/backup-e2e.sh
       - apps/server/drizzle/**
@@ -34,6 +36,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Lint the shell scripts
-        run: shellcheck deploy/backup.sh deploy/backup-retention.sh deploy/test/backup-e2e.sh
+        run: |
+          shellcheck deploy/backup.sh deploy/backup-retention.sh deploy/test/backup-e2e.sh
+          shellcheck --shell=sh deploy/backup-files.sh
       - name: Dump, prune, restore and fail visibly, against Postgres 16
         run: deploy/test/backup-e2e.sh

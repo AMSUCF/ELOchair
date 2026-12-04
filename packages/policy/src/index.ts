@@ -4,6 +4,7 @@ export * from "./addressCheck";
 export * from "./assignments";
 export * from "./decisions";
 export * from "./derived";
+export * from "./files";
 export * from "./notifications";
 export * from "./people";
 export * from "./projections";
