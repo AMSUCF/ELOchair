@@ -241,6 +241,17 @@ Spec 07 has the details.
 - **Not a crawler's**: `pageMeta.ts` says `noindex, nofollow` for every address under one, with nothing for a shared link.
 - **An older version shows one as an ordinary conference**: before a roll-back, `set-phase <slug> draft` (deploy/README.md).
 
+## What an artist says of a work, in one paragraph
+
+Spec 08 has the details.
+- **ELMS's words stay as ELMS writes them** (The NEXT's schema; `packages/schema/src/elms/`, data with its source and date). An option's `term` is what the archive calls it and what is exported; its `key` is ours. Never translate or "tidy" a term or a definition.
+- **No new kind of question.** The block "About the work" is ordinary questions with `elms` (the ELMS field a question answers), options with `term` and `description`, and `open` on a text question (terms that are typed, with suggestions; `packages/schema/src/terms.ts`). A version from before reads all of it. Keep it so: a new kind would break that.
+- **Closed where the archive publishes the list, open everywhere else**: an open question never fences anyone in ("other: say which" is not built, on purpose), keeps what was typed as typed, and compares without regard to case (`termKey`).
+- **Suggestions come from the configuration only, never from other proposals**: that would show one person what another submitted.
+- **What is said of a person as an entity** (`EntryEntity`: person or group, country, credited name, MARC relator codes, lead) is on the proposal's entry for them, saved by a save of its own (`PUT …/contributors/:personId/entity`, `entityRevision`), and asked only where the format lists `entityRoles`. **No reviewer is given it, under any kind of review** (`packages/policy`, with a blindness property test).
+- **The export** (`services/works.ts`, `/api/conferences/:slug/works`) is for chairs in person, audited, and says of every term where it is from (`elms`, `next`, `seed`, `own`).
+- **A stored conference gets the block with `add-work-metadata`**, which also puts back what a settings save under an older version dropped (deploy/README.md).
+
 ## Deploying to jtm.io
 
 Production (the live site, `https://conference.jtm.io`; it was `elo27.jtm.io` until 2026-12-04, and that name redirects to the new one since) runs on jtm.io under a dedicated, unprivileged `elochair` system account — not under any other account on that host. If you don't have SSH access as `elochair`, use the static-preview path below instead of asking for it.

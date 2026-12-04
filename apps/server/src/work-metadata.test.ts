@@ -1,10 +1,13 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   type ConferenceConfigInput,
   ENTITY_ROLES,
   entityRevision,
   entryRevision,
 } from "@elochair/schema";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runCli } from "./cli";
 import { auditLog, conferences, contributionEntries, submissions } from "./db/schema";
@@ -29,11 +32,13 @@ const cookies = {} as Record<
 const ids = {} as Record<keyof typeof cookies, string>;
 const address = (who: string) => `wm-${who.toLowerCase()}@example.org`;
 const out: string[] = [];
+/** A folder for the files of a copied conference: `copy-conference` asks for one. */
+const files = mkdtempSync(join(tmpdir(), "elochair-works-files-"));
 const cli = (args: string[]) => {
   out.length = 0;
   return runCli(args, {
     db: t.db,
-    env: { NODE_ENV: "test" },
+    env: { NODE_ENV: "test", FILES_DIR: files },
     migrate: async () => {},
     user: "an-operator",
     now: () => NOW,
@@ -122,7 +127,10 @@ beforeAll(async () => {
   await grantRole(t.db, { conferenceId: k.id, personId: ids.chairAuthor, role: "chair" });
   await grantRole(t.db, { conferenceId: k.id, personId: ids.track, role: "track_chair" });
 }, 120_000);
-afterAll(() => t?.close());
+afterAll(async () => {
+  await t?.close();
+  rmSync(files, { recursive: true, force: true });
+});
 
 describe("giving a stored conference the questions about a work", () => {
   it("adds them and the roles to the formats named, touches nothing else, and a second run changes nothing", async () => {
@@ -172,8 +180,8 @@ describe("giving a stored conference the questions about a work", () => {
     expect(logged?.details).toEqual({
       by: "an-operator",
       formats: [
-        { format: "performance", fields: 23, roles: true },
-        { format: "exhibition", fields: 23, roles: true },
+        { format: "performance", fields: 23, restored: 0, roles: true },
+        { format: "exhibition", fields: 23, restored: 0, roles: true },
       ],
     });
 
@@ -188,8 +196,102 @@ describe("giving a stored conference the questions about a work", () => {
       await t.db
         .select()
         .from(auditLog)
-        .where(eq(auditLog.action, "conference.work_metadata_added")),
+        .where(
+          and(
+            eq(auditLog.action, "conference.work_metadata_added"),
+            eq(auditLog.conferenceId, after?.id ?? ""),
+          ),
+        ),
     ).toHaveLength(1);
+  });
+
+  it("puts back what a settings save under a version from before dropped, when it is run again after going forward", async () => {
+    const made = await saveConference(t.db, theCall("wm-back"), "cfp_open");
+    expect(await cli(["add-work-metadata", "wm-back"])).toBe(0);
+    const stored = async () =>
+      (await t.db.select().from(conferences).where(eq(conferences.id, made.id)))[0]?.config;
+    const had = await stored();
+    // That version's save: the configuration whole, without what it does not know.
+    const older = structuredClone(had) as unknown as {
+      submissionTypes: { entityRoles?: unknown; fields: Record<string, unknown>[] }[];
+    };
+    for (const type of older.submissionTypes) {
+      delete type.entityRoles;
+      for (const f of type.fields) {
+        delete f.elms;
+        delete f.open;
+        for (const o of (f.options as Record<string, unknown>[] | undefined) ?? []) {
+          delete o.term;
+          delete o.description;
+        }
+      }
+    }
+    await t.db
+      .update(conferences)
+      .set({ config: older as never })
+      .where(eq(conferences.id, made.id));
+    expect(await stored()).not.toEqual(had);
+    expect(await cli(["add-work-metadata", "wm-back"]), out.join("\n")).toBe(0);
+    const line = (format: string) =>
+      `wm-back, ${format}: put back the archive's terms, definitions and suggestions on 23 questions that had lost them and gave it the roles for what each person did`;
+    expect(out).toEqual([
+      line("performance"),
+      line("exhibition"),
+      "Nothing else of the conference was touched. Every question added is optional.",
+    ]);
+    expect(await stored()).toEqual(had);
+    const logged = await t.db
+      .select()
+      .from(auditLog)
+      .where(
+        and(
+          eq(auditLog.action, "conference.work_metadata_added"),
+          eq(auditLog.conferenceId, made.id),
+        ),
+      );
+    expect(logged.map((row) => (row.details as { formats: unknown }).formats)).toEqual([
+      [
+        { format: "performance", fields: 23, restored: 0, roles: true },
+        { format: "exhibition", fields: 23, restored: 0, roles: true },
+      ],
+      [
+        { format: "performance", fields: 0, restored: 23, roles: true },
+        { format: "exhibition", fields: 0, restored: 23, roles: true },
+      ],
+    ]);
+  });
+
+  it("reaches a practice copy either way: by the command on the copy, or by copying the conference again once it has them", async () => {
+    const asks = async (slug: string) => {
+      const [row] = await t.db.select().from(conferences).where(eq(conferences.slug, slug));
+      type Types = { key: string; fields: { elms?: string }[]; entityRoles?: string[] }[];
+      const types = (row?.config as { submissionTypes: Types } | undefined)?.submissionTypes ?? [];
+      return Object.fromEntries(
+        types
+          .filter((type) => type.fields.some((f) => f.elms) || type.entityRoles)
+          .map((type) => [
+            type.key,
+            [type.fields.filter((f) => f.elms).length, type.entityRoles?.length ?? 0],
+          ]),
+      );
+    };
+    const BOTH = { performance: [23, 18], exhibition: [23, 18] };
+    const real = await saveConference(t.db, theCall("wm-real"), "cfp_open");
+    await grantRole(t.db, { conferenceId: real.id, personId: ids.chair, role: "chair" });
+    expect(await cli(["copy-conference", "wm-real", "wm-real-practice"]), out.join("\n")).toBe(0);
+    // On the copy alone, to try them there first: a practice conference is a conference.
+    expect(await cli(["add-work-metadata", "wm-real-practice"]), out.join("\n")).toBe(0);
+    expect(await asks("wm-real-practice")).toEqual(BOTH);
+    expect(await asks("wm-real")).toEqual({});
+    // Then on the real one. Copied again, the copy is as the real one is: nothing to change.
+    expect(await cli(["add-work-metadata", "wm-real"])).toBe(0);
+    expect(await asks("wm-real")).toEqual(BOTH);
+    expect(await cli(["copy-conference", "wm-real", "wm-real-practice"]), out.join("\n")).toBe(0);
+    expect(out[0]).toBe("wm-real-practice is up to date with wm-real; nothing was changed");
+    expect(await asks("wm-real-practice")).toEqual(BOTH);
+    // The other way: the real one has them, and a copy made of it has them from the start.
+    expect(await cli(["copy-conference", "wm-real", "wm-try-it"]), out.join("\n")).toBe(0);
+    expect(await asks("wm-try-it")).toEqual(BOTH);
   });
 });
 
@@ -382,6 +484,49 @@ describe("what is said of each person who made a work", () => {
     });
   });
 
+  it("is left as it is by a version of the app from before, which writes an entry by the columns it knows", async () => {
+    // That version's save of an entry, by its own statement: the columns the table had then.
+    const savedThen = (who: string, name: string) =>
+      t.db.execute(sql`
+        insert into contribution_entries
+          (submission_id, person_id, name, affiliation, bio, link, saved_at, saved_by_person_id)
+        values (${id}, ${who}, ${name}, null, null, null, now(), ${ids.owner})
+        on conflict (submission_id, person_id) do update set
+          name = excluded.name, affiliation = excluded.affiliation, bio = excluded.bio,
+          link = excluded.link, saved_at = excluded.saved_at,
+          saved_by_person_id = excluded.saved_by_person_id
+      `);
+    await savedThen(ids.owner, "Saved by the version from before");
+    const after = await read(cookies.owner, id);
+    expect(person(after, ids.owner)).toMatchObject({
+      displayName: "Saved by the version from before",
+      entity: { type: "person", country: "CO", creditedAs: "La Autora", relators: ["aut", "prg"] },
+    });
+    // An entry that version makes anew says nothing of an entity, and is one this version reads.
+    await t.db
+      .delete(contributionEntries)
+      .where(
+        and(eq(contributionEntries.submissionId, id), eq(contributionEntries.personId, ids.co)),
+      );
+    await savedThen(ids.co, "Made by the version from before");
+    const [row] = await t.db
+      .select()
+      .from(contributionEntries)
+      .where(
+        and(eq(contributionEntries.submissionId, id), eq(contributionEntries.personId, ids.co)),
+      );
+    expect(row).toMatchObject({
+      entityType: null,
+      countryOfOrigin: null,
+      creditedAs: null,
+      relators: [],
+      workPrimary: false,
+    });
+    const then = person(await read(cookies.owner, id), ids.co);
+    expect(then?.displayName).toBe("Made by the version from before");
+    expect(Object.keys(then ?? {})).not.toContain("entity");
+  });
+
   it("is asked only where the format lists roles", async () => {
     const talk = await proposal(cookies.owner, "talk", "A talk, not a work");
     const refused = await saveEntity(cookies.owner, talk, ids.owner, { type: "person" });
@@ -467,6 +612,7 @@ describe("the works, for the archive", () => {
         {
           elms: "Sensory Modalities",
           terms: [
+            // Typed "wonder" on one work and "Wonder" on another: one term, of two works.
             { term: "wonder", works: 2 },
             { term: "A Chair's Own Term", works: 1 },
           ],

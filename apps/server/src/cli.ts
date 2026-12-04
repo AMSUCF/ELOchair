@@ -623,16 +623,37 @@ async function runCommand(
             throw err;
           },
         );
-        if (added.every((a) => a.fields.length === 0 && !a.roles)) {
+        const nothing = (a: (typeof added)[number]) =>
+          a.fields.length === 0 && a.restored.length === 0 && !a.roles;
+        const questions = (n: number) => `${n} ${n === 1 ? "question" : "questions"}`;
+        if (added.every(nothing)) {
           out.log(
             `${slug}: ${formats.join(" and ")} have every question about the work and their roles already; nothing was changed`,
           );
         } else {
           for (const a of added) {
+            // What a save under a version from before dropped (spec 08, §5) is put back.
+            const did = [
+              ...(a.fields.length > 0
+                ? [`added ${questions(a.fields.length)} about the work`]
+                : []),
+              ...(a.restored.length > 0
+                ? [
+                    `put back the archive's terms, definitions and suggestions on ${questions(a.restored.length)} that had lost them`,
+                  ]
+                : []),
+              ...(a.roles
+                ? [
+                    a.fields.length > 0 && a.restored.length === 0
+                      ? "the roles for what each person did"
+                      : "gave it the roles for what each person did",
+                  ]
+                : []),
+            ];
             out.log(
-              a.fields.length === 0 && !a.roles
+              nothing(a)
                 ? `${slug}, ${a.format}: nothing to add`
-                : `${slug}, ${a.format}: added ${a.fields.length} ${a.fields.length === 1 ? "question" : "questions"} about the work${a.roles ? " and the roles for what each person did" : ""}`,
+                : `${slug}, ${a.format}: ${did.join(" and ")}`,
             );
           }
           out.log("Nothing else of the conference was touched. Every question added is optional.");

@@ -427,6 +427,66 @@ describe("giving a stored configuration the questions", () => {
     const kept = withWorkMetadata(reworded, ["exhibition"]);
     expect(ConferenceConfig.parse(kept.config)).toEqual(reworded);
   });
+
+  it("puts back what a save under a version from before dropped, and nothing else of a question", () => {
+    // The chairs reworded a question and took an option out of a list. Then the site went
+    // back a version, and someone saved the settings there: every question is still there,
+    // without what that version does not know (as the test of "a version from before" above).
+    const theirs = structuredClone(config);
+    const ours = theirs.submissionTypes.find((t) => t.key === "exhibition");
+    const genres = ours?.fields.find((f) => f.key === "work_genres");
+    if (!ours || !genres?.options) throw new Error("no genres");
+    genres.label = { en: "Our own words", es: "Nuestras palabras", pt: "As nossas palavras" };
+    genres.options = genres.options.filter((o) => o.key !== "poetry");
+    const dropped = structuredClone(theirs) as unknown as {
+      submissionTypes: { entityRoles?: unknown; fields: Record<string, unknown>[] }[];
+    };
+    for (const t of dropped.submissionTypes) {
+      delete t.entityRoles;
+      for (const f of t.fields) {
+        delete f.elms;
+        delete f.open;
+        for (const o of (f.options as Record<string, unknown>[] | undefined) ?? []) {
+          delete o.term;
+          delete o.description;
+        }
+      }
+    }
+    const older = ConferenceConfig.parse(dropped);
+    expect(older).not.toEqual(theirs);
+    // Forward again, the command is run again.
+    const back = withWorkMetadata(older, ["exhibition", "performance"]);
+    expect(back.added.map((a) => [a.format, a.fields.length, a.restored.length, a.roles])).toEqual([
+      ["performance", 0, 23, true],
+      ["exhibition", 0, 23, true],
+    ]);
+    // It is the configuration the chairs had: their words, their shorter list, and every
+    // term, definition, suggestion and role the archive's questions need.
+    expect(ConferenceConfig.parse(back.config)).toEqual(theirs);
+    // And a second time there is nothing to put back.
+    const again = withWorkMetadata(ConferenceConfig.parse(back.config), [
+      "exhibition",
+      "performance",
+    ]);
+    expect(again.added.map((a) => [a.fields.length, a.restored.length, a.roles])).toEqual([
+      [0, 0, false],
+      [0, 0, false],
+    ]);
+    // A question under one of these keys that is another kind of question is somebody
+    // else's: it is left as it is.
+    const other = structuredClone(older);
+    const year = other.submissionTypes
+      .find((t) => t.key === "exhibition")
+      ?.fields.find((f) => f.key === "work_publication_year");
+    if (year) year.kind = "text";
+    const left = withWorkMetadata(other, ["exhibition"]);
+    expect(left.added[0]?.restored).toHaveLength(22);
+    expect(
+      left.config.submissionTypes
+        .find((t) => t.key === "exhibition")
+        ?.fields?.find((f) => f.key === "work_publication_year"),
+    ).toEqual(year);
+  });
 });
 
 describe("what is said of an entity", () => {

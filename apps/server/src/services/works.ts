@@ -206,30 +206,37 @@ export function worksCsv(config: ConferenceConfig, works: readonly Work[]): stri
 }
 
 /**
- * The terms people typed that are in no list (spec 08, §3), by ELMS field: each as it was
- * first typed, with how many works have it, compared without regard to case. Most used first.
+ * The terms people typed that are in no list (spec 08, §3), by ELMS field: each with how many
+ * works have it, compared without regard to case, and shown in the spelling most of those
+ * works have (of two as common, the first in the alphabet). Most used first.
  */
 export function termsToReconcile(
   works: readonly Work[],
 ): { elms: string; terms: { term: string; works: number }[] }[] {
-  const byField = new Map<string, Map<string, { term: string; works: number }>>();
+  const byField = new Map<string, Map<string, Map<string, number>>>();
   for (const work of works) {
     for (const [elms, terms] of Object.entries(work.version)) {
       for (const t of terms) {
         if (t.source !== "own" || !ELMS_OPEN_FIELDS.has(elms)) continue;
-        const field = byField.get(elms) ?? new Map<string, { term: string; works: number }>();
-        const found = field.get(termKey(t.term)) ?? { term: t.term, works: 0 };
-        found.works += 1;
-        field.set(termKey(t.term), found);
+        const field = byField.get(elms) ?? new Map<string, Map<string, number>>();
+        const spellings = field.get(termKey(t.term)) ?? new Map<string, number>();
+        spellings.set(t.term, (spellings.get(t.term) ?? 0) + 1);
+        field.set(termKey(t.term), spellings);
         byField.set(elms, field);
       }
     }
   }
   return ELMS_WORK_FIELDS.filter((elms) => byField.has(elms)).map((elms) => ({
     elms,
-    terms: [...(byField.get(elms)?.values() ?? [])].sort(
-      (a, b) => b.works - a.works || a.term.localeCompare(b.term, "en"),
-    ),
+    terms: [...(byField.get(elms)?.values() ?? [])]
+      .map((spellings) => {
+        const written = [...spellings].sort(([a, n], [b, m]) => m - n || a.localeCompare(b, "en"));
+        return {
+          term: written[0]?.[0] ?? "",
+          works: written.reduce((sum, [, n]) => sum + n, 0),
+        };
+      })
+      .sort((a, b) => b.works - a.works || a.term.localeCompare(b.term, "en")),
   }));
 }
 
@@ -259,7 +266,7 @@ export async function addWorkMetadata(
   slug: string,
   formats: readonly string[],
   opts: { now: Date; by: string },
-): Promise<{ format: string; fields: string[]; roles: boolean }[]> {
+): Promise<{ format: string; fields: string[]; restored: string[]; roles: boolean }[]> {
   return db.transaction(async (txRaw) => {
     const tx = txRaw as unknown as Db;
     const found = await getConference(tx, slug);
@@ -307,7 +314,12 @@ export async function addWorkMetadata(
       targetId: stored.id,
       details: {
         by: opts.by,
-        formats: added.map((a) => ({ format: a.format, fields: a.fields.length, roles: a.roles })),
+        formats: added.map((a) => ({
+          format: a.format,
+          fields: a.fields.length,
+          restored: a.restored.length,
+          roles: a.roles,
+        })),
       },
     });
     return added;

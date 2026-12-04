@@ -479,25 +479,49 @@ export const ELMS_WORK_FIELDS: readonly string[] = [
  * the format's own, and the list of roles is given where the format has none. Nothing that is
  * there is changed. Says what was added, by format; a format the configuration does not have
  * is `missing`.
+ *
+ * And it puts back what a save under a version from before dropped (spec 08, §5). Such a save
+ * keeps every question and option, and drops what that version does not know of them. So a
+ * question that is there under a key of the block, of the block's kind, and names no ELMS
+ * field is `restored`: it gets its field's name again, its suggestions where it has none, and
+ * for each option it still has, the archive's term and definition. Its wording, its help and
+ * which options it has stay as the chairs have them.
  */
 export function withWorkMetadata(
   config: ConferenceConfig,
   formats: readonly string[],
 ): {
   config: ConferenceConfigInput;
-  added: { format: string; fields: string[]; roles: boolean }[];
+  added: { format: string; fields: string[]; restored: string[]; roles: boolean }[];
   missing: string[];
 } {
-  const added: { format: string; fields: string[]; roles: boolean }[] = [];
+  const added: { format: string; fields: string[]; restored: string[]; roles: boolean }[] = [];
   const next = structuredClone(config) as ConferenceConfigInput & ConferenceConfig;
   for (const type of next.submissionTypes) {
     if (!formats.includes(type.key)) continue;
-    const has = new Set(type.fields.map((f) => f.key));
-    const fresh = workMetadataFields().filter((f) => !has.has(f.key));
-    (type.fields as FieldInput[]).push(...fresh);
+    const fields = type.fields as FieldInput[];
+    const has = new Map(fields.map((f) => [f.key, f]));
+    const block = workMetadataFields();
+    const restored: string[] = [];
+    for (const asked of block) {
+      const stored = has.get(asked.key);
+      if (!stored || stored.elms !== undefined || stored.kind !== asked.kind) continue;
+      stored.elms = asked.elms;
+      if (asked.open && stored.open === undefined) stored.open = structuredClone(asked.open);
+      for (const option of stored.options ?? []) {
+        const was = asked.options?.find((o) => o.key === option.key);
+        if (was?.term !== undefined && option.term === undefined) option.term = was.term;
+        if (was?.description !== undefined && option.description === undefined) {
+          option.description = structuredClone(was.description);
+        }
+      }
+      restored.push(asked.key);
+    }
+    const fresh = block.filter((f) => !has.has(f.key));
+    fields.push(...fresh);
     const roles = type.entityRoles === undefined;
     if (roles) type.entityRoles = [...ENTITY_ROLES];
-    added.push({ format: type.key, fields: fresh.map((f) => f.key), roles });
+    added.push({ format: type.key, fields: fresh.map((f) => f.key), restored, roles });
   }
   return {
     config: next,
