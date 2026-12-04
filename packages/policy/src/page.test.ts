@@ -2,10 +2,13 @@ import { ConferencePage, ConferenceRole } from "@elochair/schema";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
+  canEditLook,
   canEditPage,
+  type LookRecord,
   type PageImage,
   type PageRecord,
   pageImageAccess,
+  projectLook,
   projectPageDraft,
   projectPublicPage,
   seesConference,
@@ -229,5 +232,45 @@ describe("who is given a picture of a conference's page", () => {
     const rec = record();
     const previewed = { ...rec, published: { ...page("PUBLISHED", PUBLISHED), preview: UNPLACED } };
     expect(pageImageAccess({ kind: "public" }, previewed, UNPLACED)).toBe("public");
+  });
+});
+
+describe("who reads and changes a conference's look", () => {
+  const look = (phase = "cfp_open"): LookRecord => ({
+    conference: { id: HERE, phase },
+    base: "plain",
+    version: 3,
+    look: { accent: { light: "#1d5e57", dark: "#c9e59a" }, fonts: "serif", logo: UNPLACED },
+    logo: image(UNPLACED, "The conference's mark"),
+  });
+
+  it("is changed by its chairs, its admins and the site admins, in person, and by nobody else", () => {
+    for (const [name, viewer] of chairs) expect(canEditLook(viewer, HERE), name).toBe(true);
+    for (const [name, viewer] of others) expect(canEditLook(viewer, HERE), name).toBe(false);
+  });
+
+  it("is read by everyone who may see the conference: its choices, and of the logo what a page needs to show it", () => {
+    for (const [name, viewer] of [...others, ...chairs]) {
+      expect(projectLook(viewer, look()), name).toEqual({
+        base: "plain",
+        version: 3,
+        look: { accent: { light: "#1d5e57", dark: "#c9e59a" }, fonts: "serif", logo: UNPLACED },
+        logo: { id: UNPLACED, width: 40, height: 30, description: "The conference's mark" },
+      });
+    }
+    expect(projectLook({ kind: "public" }, look("draft"))).toBeNull();
+    expect(projectLook(granted("reviewer"), look("draft"))).toBeNull();
+    expect(projectLook(granted("chair"), look("draft"))).not.toBeNull();
+  });
+
+  it("makes the logo a picture that everyone is given, whether or not the page uses it", () => {
+    const rec = record();
+    for (const [name, viewer] of others) {
+      expect(pageImageAccess(viewer, rec, UNPLACED), name).toBe("none");
+      expect(pageImageAccess(viewer, { ...rec, logo: UNPLACED }, UNPLACED), name).toBe("public");
+    }
+    expect(
+      pageImageAccess({ kind: "public" }, { ...record("draft"), logo: UNPLACED }, UNPLACED),
+    ).toBe("none");
   });
 });

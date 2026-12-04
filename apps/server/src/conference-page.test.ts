@@ -967,6 +967,126 @@ describe("loading the page the repository holds into a conference that exists", 
   });
 });
 
+describe("a conference's look", () => {
+  const lookOf = (slug: string) => `/api/conferences/${slug}/look`;
+  const GOOD = { accent: { light: "#7a1f5c", dark: "#f2b8dc" }, fonts: "serif" };
+  type Look = { base: string; version: number; look: Record<string, unknown>; logo: unknown };
+  const now = async (who: Asker = {}) => (await api(who, "GET", lookOf(K))).json as Look;
+  const put = async (look: unknown, who: Asker = { cookie: cookies.chair }) =>
+    api(who, "PUT", lookOf(K), { version: (await now()).version, look });
+
+  it("is the look the conference always had until its chairs choose one, and everyone is told so", async () => {
+    for (const who of [{}, { cookie: cookies.stranger }, { token: tokenM }]) {
+      const res = await api(who, "GET", lookOf(K));
+      expect(res.status).toBe(200);
+      expect(res.json).toEqual({ base: "plain", version: 1, look: {}, logo: null });
+    }
+    expect((await api({}, "GET", lookOf(HIDDEN_K))).status).toBe(404);
+    expect((await api({ cookie: cookies.chair }, "GET", lookOf(HIDDEN_K))).status).toBe(200);
+    expect((await api({}, "GET", lookOf("no-such-conference"))).status).toBe(404);
+  });
+
+  it("is changed by a chair in person and by nobody else", async () => {
+    const refused: [string, Asker][] = [
+      ["the public", {}],
+      ["a stranger", { cookie: cookies.stranger }],
+      ["a reviewer", { cookie: cookies.reviewer }],
+      ["a track chair", { cookie: cookies.track }],
+      ["a chair of another conference", { cookie: cookies.elsewhere }],
+      ["the chair's agent of tier M", { token: tokenM }],
+      ["the chair's agent of tier C", { token: tokenC, internal: true }],
+    ];
+    for (const [name, who] of refused) {
+      expect((await api(who, "PUT", lookOf(K), { version: 1, look: GOOD })).status, name).toBe(403);
+    }
+    expect((await now()).look).toEqual({});
+    for (const who of ["chair", "admin", "site"] as const) {
+      const saved = await put(
+        { ...GOOD, fonts: who === "chair" ? "serif" : "grotesque" },
+        { cookie: cookies[who] },
+      );
+      expect(saved.status, who).toBe(200);
+    }
+    const shown = await now();
+    expect(shown).toMatchObject({ version: 4, look: { ...GOOD, fonts: "grotesque" } });
+    const logged = await auditOf("look.saved");
+    expect(logged).toHaveLength(3);
+    expect(logged[0]?.details).toMatchObject({
+      version: 2,
+      accent: GOOD.accent,
+      fonts: "serif",
+      logo: null,
+    });
+  });
+
+  it("refuses a colour that would make text or a button fail WCAG 2.1 AA, and says which pair fails, in which theme, and by how much", async () => {
+    const pale = await put({ accent: { light: "#ffe98a", dark: "#f2b8dc" } });
+    expect(pale.status).toBe(422);
+    expect(pale.json.error).toBe("look_contrast");
+    expect(
+      pale.json.problems.map((p: { theme: string; pair: string }) => `${p.theme} ${p.pair}`),
+    ).toEqual(["light background", "light surface", "light sunken"]);
+    for (const p of pale.json.problems as { ratio: number; needed: number }[]) {
+      expect(p.needed).toBe(4.5);
+      expect(p.ratio).toBeLessThan(4.5);
+    }
+    // A colour for the dark theme that is lost on its dark grounds.
+    const lost = await put({ accent: { light: "#7a1f5c", dark: "#2a1040" } });
+    expect(lost.status).toBe(422);
+    expect(lost.json.problems.every((p: { theme: string }) => p.theme === "dark")).toBe(true);
+    // Nothing of either was saved.
+    expect((await now()).look).toEqual({ ...GOOD, fonts: "grotesque" });
+  });
+
+  it("takes a few choices and nothing else, on the version they were chosen on", async () => {
+    for (const bad of [
+      { css: "body{display:none}" },
+      { fonts: "Comic Sans MS" },
+      { accent: { light: "red", dark: "#ffffff" } },
+      { logo: "https://elsewhere.example/logo.png" },
+    ]) {
+      expect((await put(bad)).status, JSON.stringify(bad)).toBe(400);
+    }
+    const stale = await api({ cookie: cookies.second }, "PUT", lookOf(K), { version: 1, look: {} });
+    // (The second chair was removed above: a chair removed meanwhile changes nothing.)
+    expect(stale.status).toBe(403);
+    const old = await api({ cookie: cookies.admin }, "PUT", lookOf(K), { version: 1, look: {} });
+    expect(old).toMatchObject({ status: 409, json: { error: "stale", version: 4 } });
+  });
+
+  it("takes for its logo a picture the conference added, which is then one everyone is given and one that is kept", async () => {
+    expect((await put({ ...GOOD, logo: "99999999-9999-4999-8999-999999999999" })).json.error).toBe(
+      "look_logo_unknown",
+    );
+    const logo = await added(await plainPicture("png", { width: 64, height: 24 }, "#7a1f5c"));
+    // Added, and on no page: nobody's but the chairs'.
+    expect((await picture({}, logo)).status).toBe(404);
+    const saved = await put({ ...GOOD, logo });
+    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+    expect(saved.json.logo).toEqual({
+      id: logo,
+      width: 64,
+      height: 24,
+      description: "A made-up picture",
+    });
+    const given = await picture({}, logo);
+    expect(given.status).toBe(200);
+    expect(given.headers.get("cache-control")).toBe(`public, max-age=${PAGE.publicCacheSeconds}`);
+    // A day on, a save of the page lets go of what nothing uses: the logo is used.
+    t.setNow(new Date(NOW.getTime() + 49 * HOUR));
+    expect((await save(pageWith("AFTER-THE-LOGO"))).status).toBe(200);
+    expect(await t.db.select().from(pageImages).where(eq(pageImages.id, logo))).toHaveLength(1);
+    t.setNow(NOW);
+    // Taken out of the look, it is nobody's but the chairs' again.
+    expect((await put(GOOD)).status).toBe(200);
+    expect((await picture({}, logo)).status).toBe(404);
+    expect((await now()).logo).toBeNull();
+    // And the conference can go back to the look it always had.
+    expect((await put({})).status).toBe(200);
+    expect((await now()).look).toEqual({});
+  });
+});
+
 /*
  * The in-memory database runs one statement at a time, so nothing above can show what happens
  * when two changes meet, and it is not the Postgres the app runs on. On Postgres

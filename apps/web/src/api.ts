@@ -1,6 +1,7 @@
 import type {
   CallState,
   ConferenceConfig,
+  ConferenceLook,
   ConferencePage,
   ConferencePhase,
   ContributionRole,
@@ -8,6 +9,7 @@ import type {
   DecisionOutcome,
   DecisionWording,
   LocalizedText,
+  LookBase,
   NoticeFrequency,
   Recommendation,
   SelfIdKind,
@@ -102,6 +104,17 @@ export type ConferenceList = { conferences: ConferenceSummary[]; single?: string
 export type PublicPage = {
   page: ConferencePage | null;
   pictures: Record<string, { width: number; height: number }>;
+};
+
+/**
+ * A conference's look as everyone is given it (spec 06, step 3): the look it is laid over,
+ * its own choices, and its logo. An older server has no such address.
+ */
+export type LookView = {
+  base: LookBase;
+  version: number;
+  look: ConferenceLook;
+  logo: { id: string; width: number; height: number; description: string } | null;
 };
 
 /** A picture of a conference's page as its chairs are shown it in the editor. */

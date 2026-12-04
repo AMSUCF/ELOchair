@@ -23,6 +23,7 @@ import { conferenceRoutes } from "./routes/conferences";
 import { authorDecisionRoutes, decisionRoutes } from "./routes/decisions";
 import { FILE_PATH, fileRoutes, UPLOAD_PATH } from "./routes/files";
 import { invitationRoutes } from "./routes/invitations";
+import { lookRoutes } from "./routes/look";
 import { meRoutes } from "./routes/me";
 import { PAGE_DRAFT_PATH, PAGE_IMAGE_PATH, PAGE_UPLOAD_PATH, pageRoutes } from "./routes/page";
 import { peopleRoutes, roleInvitationRoutes } from "./routes/people";
@@ -279,6 +280,7 @@ export function createApp(deps: Deps, exposure: Exposure) {
   app.route("/api/me", meRoutes);
   app.route("/api/conferences", conferenceRoutes);
   app.route("/api/conferences/:slug/page", pageRoutes);
+  app.route("/api/conferences/:slug/look", lookRoutes);
   app.route("/api/conferences/:slug/people", peopleRoutes);
   app.route("/api/conferences/:slug/test-people", testPeopleRoutes);
   app.route("/api/conferences/:slug/assignments", assignmentRoutes);

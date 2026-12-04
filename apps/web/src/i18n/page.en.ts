@@ -210,4 +210,53 @@ export const pageEn = {
   pageFieldDescription: "One sentence about the conference",
   pageFieldPreviewPicture: "Picture a shared link shows",
   pageShareSave: "Save in the draft",
+  // The conference's look (spec 06, step 3).
+  manageLookLink: "Look",
+  lookTitle: "Look",
+  lookGuide:
+    "How the conference’s pages look: an accent colour, a pair of fonts and a logo. A colour that would make text hard to read is not taken. Nothing changes until you save.",
+  lookNoAccess: "Only the chairs of this conference can change its look.",
+  lookAccentTitle: "Accent colour",
+  lookAccentOwn: "Use an accent colour of the conference’s own",
+  lookAccentHint:
+    "The colour of links, numbers and buttons. One for the light theme and one for the dark theme: each person sees the one their device asks for.",
+  lookAccentLight: "Accent in the light theme",
+  lookAccentDark: "Accent in the dark theme",
+  lookFontsTitle: "Fonts",
+  lookFontsLabel: "Fonts for headings and for text",
+  lookFontsAsNow: "As the conference has them now",
+  lookFonts_system: "The device’s own font, for headings and for text",
+  lookFonts_grotesque: "Bricolage Grotesque for headings, Schibsted Grotesk for text",
+  lookFonts_serif: "Brygada 1918 for headings, Schibsted Grotesk for text",
+  lookFonts_reading: "Bricolage Grotesque for headings, Brygada 1918 for text",
+  lookLogoTitle: "Logo in the header",
+  lookLogoHint:
+    "Shown beside “ELOchair” at the top of the conference’s pages. What is written of the picture is read out to people who cannot see it.",
+  lookPreviewTitle: "Preview",
+  lookPreviewHint: "The choices above as they would look, before anything is saved.",
+  lookThemeLight: "Light theme",
+  lookThemeDark: "Dark theme",
+  lookPreviewHeading: "A heading of the conference",
+  lookPreviewText: "Text of the conference, with",
+  lookPreviewLink: "a link",
+  lookPreviewNumber: "and a number:",
+  lookPreviewButton: "A button",
+  lookPreviewCard: "On a card",
+  lookPreviewPanel: "On a shaded panel",
+  lookProblemsTitle: "This colour cannot be saved yet",
+  lookProblem_background:
+    "{theme}: links and numbers in this colour on the page’s background have a contrast of {ratio} to 1. Text needs {needed} to 1.",
+  lookProblem_surface:
+    "{theme}: links and numbers in this colour on a card have a contrast of {ratio} to 1. Text needs {needed} to 1.",
+  lookProblem_sunken:
+    "{theme}: links and numbers in this colour on a shaded panel have a contrast of {ratio} to 1. Text needs {needed} to 1.",
+  lookProblem_button:
+    "{theme}: the words on a button of this colour have a contrast of {ratio} to 1, in white or in dark. Text needs {needed} to 1.",
+  lookSave: "Save the look",
+  lookSaved: "Saved. The conference’s pages wear this look now.",
+  lookReset: "Go back to the look the conference had",
+  lookResetDone: "The conference’s pages look as they did before.",
+  lookStale:
+    "Someone else changed the look meanwhile. Your choices are still here: check them and save again.",
+  lookFailed: "The look could not be saved. Try again in a moment.",
 } as const;

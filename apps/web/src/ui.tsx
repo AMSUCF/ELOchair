@@ -243,6 +243,16 @@ export function WrittenSectionHeading({
   );
 }
 
+/**
+ * How a page tells the frame which conference it is showing where the address does not say
+ * (the front address of a site that is about one conference): the frame then wears that
+ * conference's look, as it does for an address that names it.
+ */
+export const FrontConference = createContext<(slug: string | null) => void>(() => {});
+
+/** What a page does once a conference's look was saved: the frame reads it again. */
+export const LOOK_SAVED = "elochair:look-saved";
+
 /** A mono micro-label above a block ("DATES", "VENUE"). */
 export function Eyebrow({ children }: { children: ReactNode }) {
   return <p className="eyebrow">{children}</p>;

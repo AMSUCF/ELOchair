@@ -31,6 +31,22 @@ export {
 } from "./files";
 export { hasStrayInvisible, removeStrayInvisible } from "./invisible";
 export { LIMITS, REVIEW_EMAILS, ROLE_INVITATIONS } from "./limits";
+export {
+  accentTextFor,
+  contrastRatio,
+  FONT_PAIR_KEYS,
+  FONT_PAIRS,
+  type FontPair,
+  HEX_COLOUR,
+  LOOK_GROUNDS,
+  LOOK_THEMES,
+  type LookBase,
+  type LookProblem,
+  type LookTheme,
+  lookBaseFor,
+  lookProblems,
+  TEXT_CONTRAST,
+} from "./lookParts";
 export { effectiveBlindMode, findType } from "./lookup";
 export {
   ANSWER_WORDS,

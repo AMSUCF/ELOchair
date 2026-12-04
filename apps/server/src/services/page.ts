@@ -11,7 +11,7 @@ import {
 import { and, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
 import { audit } from "../audit";
 import type { Db } from "../db/client";
-import { conferencePages, pageImages } from "../db/schema";
+import { conferenceLooks, conferencePages, pageImages } from "../db/schema";
 import type { ConferenceRow } from "../repo";
 import { Refusal } from "../routes/common";
 import type { FileStore } from "./fileStore";
@@ -105,7 +105,21 @@ export async function loadPageRecord(
     .from(pageImages)
     .where(eq(pageImages.conferenceId, conference.id))
     .orderBy(pageImages.seq);
-  return toRecord(conference, row, images);
+  return { ...toRecord(conference, row, images), logo: await logoOf(db, conference.id) };
+}
+
+/**
+ * The picture a conference's look has as its logo (spec 06, step 3), by its id. It is in the
+ * header of the conference's pages for everyone, so it is a picture everyone is given, and
+ * one that is kept, whether or not a page uses it.
+ */
+async function logoOf(db: Db, conferenceId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ look: conferenceLooks.look })
+    .from(conferenceLooks)
+    .where(eq(conferenceLooks.conferenceId, conferenceId));
+  const logo = (row?.look as { logo?: unknown } | undefined)?.logo;
+  return typeof logo === "string" ? logo : null;
 }
 
 /** The published page alone, for what needs no picture of it (the document's title). */
@@ -222,7 +236,14 @@ export async function letGoUnusedImages(
   pages: (ConferencePage | null)[],
   now: Date,
 ): Promise<number> {
-  const used = [...new Set(pages.flatMap((page) => (page ? pageImageIds(page) : [])))];
+  // What a page uses, and the logo of the conference's look.
+  const logo = await logoOf(tx, conferenceId);
+  const used = [
+    ...new Set([
+      ...pages.flatMap((page) => (page ? pageImageIds(page) : [])),
+      ...(logo ? [logo] : []),
+    ]),
+  ];
   const old = new Date(now.getTime() - PAGE.unplacedHours * 60 * 60 * 1000);
   const gone = await tx
     .delete(pageImages)

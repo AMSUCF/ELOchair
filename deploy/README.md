@@ -443,6 +443,8 @@ One upgrade adds two tables (migration `0019_conference_pages`, which only adds)
 3. **Check**: the conference's page shows the call; `elochair check-files` counts four more files; the next backup's list names eight more (each picture and its small copy), and `run --rm backup healthy` passes.
 4. **One conference**: where exactly one conference is public and not archived, the front address shows that conference's page (spec 06, §1.7). A second public conference turns the front address back into the list.
 
+**The look** (spec 06, §8) comes with one more table that only adds (migration `0020_conference_looks`). It needs nothing done on the server: a conference that chooses nothing looks as it did, and a version from before reads and writes none of it.
+
 ### Going back to a version from before the conference's page
 
 A version from before runs on the database as it is: it reads and writes neither table, shows every conference as it was shown before pages, and the front address is the list again. Going forward again shows the published page as it was left. **What going back loses is the pictures' files**: the older version's sweep takes them for files that no row names, and removes each from the volume once it is a day old. So before going back, set a backup aside (`backup set-aside before-going-back`); after going forward again, put the files back from it (`restore-files`), or load ELO 2027's page again (`load-page`, which stores its pictures anew). `check-files` names every picture that is missing. Spec 06, §3 has the rest.
