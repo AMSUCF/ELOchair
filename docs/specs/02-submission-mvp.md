@@ -317,6 +317,8 @@ Chairs adjust a conference's values in the app, at `/c/:slug/settings` ("Setting
 ### 1.10 The invitation, and deadlines as the call states them
 The front page and a conference's own page are where people arrive. What they show of a conference comes from its configuration and from what the server says about its call, never from its slug. Only the identity (colours, fonts, contour art) goes by `dressedAs(slug)`.
 
+Since spec 06, a conference whose chairs have published a page of their own is shown as that page (the call itself, as sections), and where the site is about one conference the front address shows it. Everything below is what a conference **without** such a page shows, and what the front page is while the site is about more than one conference.
+
 - **A conference may invite.** Three optional parts of a configuration make up its invitation. Stored configurations without them stay valid and need no migration.
   - `distinction`: one line per language that says what sets the edition apart.
   - `invitation`: a short paragraph per language that says what work the call welcomes.
