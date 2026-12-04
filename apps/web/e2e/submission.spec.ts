@@ -1077,11 +1077,8 @@ test("an exhibition work submitted by URL, on a phone whose clock is wrong", asy
   await page
     .getByLabel("Link to the work or to documentation of it (optional)")
     .fill("https://example.net/garden");
-  // The exhibition's form (spec 05, §1.6): the two technical answers it cannot be submitted
-  // without, where "none" is an answer, and its two places for pictures, which are optional
-  // and left empty here (adding one is tried on files-room, in settings.spec.ts).
-  await page.getByLabel("The space the work needs").fill("A table against a wall, near a socket.");
-  await page.getByLabel("The computers and equipment the work runs on").fill("none");
+  // The exhibition's form (spec 05, §1.6): its two places for pictures are optional, and left
+  // empty here (adding one is tried on files-room, in settings.spec.ts).
   const diagram = page.getByRole("group", { name: "A diagram of the space (optional)" });
   await expect(diagram).toContainText("One picture");
   await expect(diagram).toContainText("A phone photo of a sketch on paper is fine.");
@@ -1100,7 +1097,41 @@ test("an exhibition work submitted by URL, on a phone whose clock is wrong", asy
   expect(page.url()).toBe(editor);
   await expect(page.getByLabel("Title")).toHaveValue("A garden of forking links");
 
-  // Submitting saves the unsaved changes first, then submits the saved version.
+  // It is not submitted without its two technical answers, and the list of what is missing
+  // names each question by its label: two lines that both said "This is required." would not
+  // say which two. Each line leads to its own question.
+  const space = page.getByLabel("The space the work needs");
+  const equipment = page.getByLabel("The computers and equipment the work runs on");
+  const missing = page.locator(".error-summary");
+  await acceptAgreements(page);
+  await page.getByRole("button", { name: "Submit proposal" }).click();
+  await expect(missing).toBeFocused();
+  await expect(missing.getByRole("link")).toHaveText([
+    "The space the work needs: This is required.",
+    "The computers and equipment the work runs on: This is required.",
+  ]);
+  await missing.getByRole("link", { name: "The computers and equipment the work runs on" }).click();
+  await expect(equipment).toBeFocused();
+  await missing.getByRole("link", { name: "The space the work needs" }).click();
+  await expect(space).toBeFocused();
+  // In Spanish the questions are named in Spanish. (What was typed was saved before the
+  // refusal, so the page can be left without being asked.)
+  await page.goto(editor.replace("/en/s/", "/es/s/"));
+  const acepto = page.getByRole("checkbox", { name: /^Acepto:/ });
+  await expect(acepto.first()).toBeVisible();
+  for (const box of await acepto.all()) await box.check();
+  await page.getByRole("button", { name: "Enviar propuesta" }).click();
+  await expect(missing.getByRole("link")).toHaveText([
+    "El espacio que necesita la obra: Este campo es obligatorio.",
+    "Los computadores y equipos con los que funciona la obra: Este campo es obligatorio.",
+  ]);
+  await page.goto(editor);
+  await expect(page.getByLabel("Title")).toHaveValue("A garden of forking links");
+
+  // The two answers, where "none" is an answer. Submitting saves the unsaved changes first,
+  // then submits the saved version.
+  await space.fill("A table against a wall, near a socket.");
+  await equipment.fill("none");
   await acceptAgreements(page);
   await page.getByRole("button", { name: "Submit proposal" }).click();
   await expect(page.getByText("Submitted. A receipt is on its way")).toBeVisible();

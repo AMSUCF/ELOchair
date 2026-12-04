@@ -53,6 +53,7 @@ import {
   RestoredNotice,
 } from "../forms";
 import { LANG_NAMES, useT } from "../i18n";
+import { questionLabel } from "../issues";
 import { contribStatusKey, contribTone, modeKey, selfIdKey } from "../labels";
 import { capSentence, peopleStanding, roleName, withLeadName } from "../roles";
 import { nobodySignedIn, SignInHere } from "../signIn";
@@ -867,6 +868,12 @@ function Editor({
     () => withLeadName(issues, lang, config.defaultLanguage, type),
     [issues, lang, config.defaultLanguage, type],
   );
+  // And an issue about a question of the format's own form by that question's label, as the
+  // form shows it: two answers that are both missing are otherwise two lines of the same words.
+  const question = (path: string) => {
+    const label = questionLabel(path, type?.fields);
+    return label && <Localized text={label} fallback={config.defaultLanguage} />;
+  };
 
   return (
     <article className="editor" data-dressed={dressedAs(config.slug)}>
@@ -911,7 +918,7 @@ function Editor({
       <p className="status-line" role="status" tabIndex={-1} ref={statusRef}>
         {message}
       </p>
-      <ErrorSummary issues={shownIssues} title={t("editErrors")} />
+      <ErrorSummary issues={shownIssues} title={t("editErrors")} where={question} />
 
       <form onSubmit={save} className="stack wide" noValidate>
         <label htmlFor={fieldId("title")}>{t("editTitleLabel")}</label>

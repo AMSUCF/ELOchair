@@ -333,7 +333,7 @@ Decided in `packages/policy` and nowhere else (`shownIdentity` in `derived.ts`, 
 
 ### 1.6 The exhibition's form (step 4, built as configuration)
 
-For ELO 2027, from the owner's notes of 2026-12-01. **It is configuration and nothing else**: the format `exhibition` in `packages/schema/src/conferences/elo2027.ts`. The form, the checks and the pages are those of §1.5 and of spec 02; no line of the app was changed for it. **A site gets it by an import, on the owner's word.**
+For ELO 2027, from the owner's notes of 2026-12-01. **It is configuration**: the format `exhibition` in `packages/schema/src/conferences/elo2027.ts`. The form, the checks and the pages are those of §1.5 and of spec 02, with one change to the proposal's page that two required answers made necessary ("The list of what is missing names the question", below). **A site gets the form by an import, on the owner's word.**
 
 **What the form asks**, after the title and the abstract, in this order:
 
@@ -355,6 +355,16 @@ For ELO 2027, from the owner's notes of 2026-12-01. **It is configuration and no
 - **The artists, their bios and the links to their portfolios are the people of the proposal** (§1.4), under the exhibition's own roles (§1.1): the form asks nothing more about them.
 - **Every label and every help text is in English, Spanish and Portuguese.** The Spanish and the Portuguese were drafted by a machine and wait for a native reader, like the rest of the configuration's (question 2).
 - **What the chairs change afterwards on the settings screen**: each label and help text, "must be filled in", the word limits, and the two numbers of a files field. Adding or removing a field, what a files field accepts and whether a field is identifying are done by an import (§1.5).
+
+**The list of what is missing names the question.** This is a change to the page, for every format of every conference, and not configuration.
+
+- On a proposal's page, the list of what keeps it from being submitted says, before the sentence of an issue about a question of the format's own form, **that question's label**: "The space the work needs: This is required." Two answers that are both missing were two lines of the same words, which told nobody which two, least of all someone who goes through the list with a screen reader.
+- **The label is the one the form shows**: in the reader's language, or else in the conference's main language and then marked as that language (`Localized`). The sentence after it is the catalog's, unchanged.
+- **For every kind of issue such a question can have**: an answer that is required and missing, too many words, a link that is not one, a number that is not whole or out of its range, a choice that is not offered, a picture that is required and missing, too many pictures, a picture of a kind or a size the field no longer takes. An issue that is not about such a question (the title, the abstract, the people, the way of taking part) reads as before.
+- **Each line still leads to its control**, which takes the focus. Under the control itself the sentence stands alone, as before: there the label is right above it.
+- One function says which question an issue is about (`questionLabel` in `apps/web/src/issues.ts`), and the list (`ErrorSummary`) is the one the settings screen already used to name a value.
+- **Whose lists change**: every format that has questions of its own. For ELO 2027 the panel (the abstracts of its papers), the workshop (how many people, what it needs), the reading or performance (technical requirements, the link) and the exhibition. A paper, a lightning talk and an artist talk have no such question, and their lists read as before.
+- **The chairs' page of a proposal and their list of proposals are as they were.** They say what kinds of problem a proposal has, each kind once, from the codes alone (`issueCodes`, `issueLabelKey` in `apps/web/src/labels.ts`): the chairs' view of a proposal carries no path, so there is no question to name there, and it is other code.
 
 **Whether an answer is identifying says what is true of the answer, whatever the committee's mode.** ELO 2027's artistic committee reads with the names shown (`blindMode: "single"`), so today it changes nothing: its reviewers are given every answer and every picture. It decides what they would be given if the exhibition were ever reviewed anonymized.
 
@@ -471,7 +481,7 @@ A configuration's files fields are public, like the rest of a configuration. The
 1. **Built:** roles that match the format (§1.1), how many people a proposal takes and "Add a person" (§1.2), the email check (§1.3). ELO 2027's configuration in the repository has its roles; the live site gets them by an import the owner approves.
 2. **Built:** the people of a proposal and their bios, kept by the submitter (§1.4). Two migrations: the entries, and moving over.
 3. **Built:** files on a form (§1.5), which in this step are pictures. One migration, a volume, the proxy's limit, the backups. No conference's configuration had a files field until step 4.
-4. **Built, as configuration only:** the exhibition's form (§1.6). ELO 2027's configuration in the repository has it, with the first two files fields of any conference; the live site gets it by an import the owner approves, before the first exhibition work is submitted and after the server has its volume and its proxy lets a picture through (`deploy/README.md`, "The upgrade that brings in files").
+4. **Built, as configuration** and one change to the proposal's page (the list of what is missing names the question): the exhibition's form (§1.6). ELO 2027's configuration in the repository has it, with the first two files fields of any conference; the live site gets it by an import the owner approves, before the first exhibition work is submitted and after the server has its volume and its proxy lets a picture through (`deploy/README.md`, "The upgrade that brings in files").
 5. **Built:** reviewers brought in as a list (§1.7, and [spec 05b](05b-reviewer-list.md) for the detail). One migration: what the chairs typed, on the invitation, and the record of each list that was sent.
 
 ## 4. Open questions for the owner
