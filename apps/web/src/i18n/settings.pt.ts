@@ -9,6 +9,8 @@ export const settingsPt: Record<keyof typeof settingsEn, string> = {
     "Altere aqui os dados, as datas, os limites e os textos do congresso, a forma como as propostas são revistas, a redação dos emails que a aplicação envia e os acordos que as pessoas aceitam. Revê cada alteração antes de a guardar, e cada gravação fica registada.",
   settingsScopeNote:
     "Os formatos, os campos, os idiomas, os grupos de revisão, os critérios e os acordos são acrescentados ou retirados importando uma configuração no servidor, e não aqui.",
+  settingsLanguagesNote:
+    "Cada texto tem uma caixa para cada idioma em que o site é apresentado: English, Español e Português. Só é obrigatório escrevê-lo no idioma principal do congresso, {language}. Um texto deixado vazio noutro idioma é mostrado a quem o lê em {language}.",
   settingsSectionConference: "O congresso",
   settingsSectionDeadlines: "Prazos",
   settingsSectionRules: "Regras",
@@ -261,6 +263,9 @@ export const settingsPt: Record<keyof typeof settingsEn, string> = {
   settingsReview: "Rever as alterações",
   settingsNothingChanged: "Nada foi alterado.",
   settingsUnsaved: "Valores alterados e ainda não guardados: {n}.",
+  settingsBackToEditing: "Voltar a editar",
+  settingsDiscardConfirm:
+    "Descartar tudo o que foi escrito aqui e não guardado? A configuração fica como foi guardada pela última vez.",
   settingsReviewTitle: "Reveja as suas alterações",
   settingsReviewIntro: "Nada é guardado até carregar em «Guardar as alterações».",
   settingsChangeFromTo: "de «{before}» para «{after}»",
@@ -284,6 +289,8 @@ export const settingsPt: Record<keyof typeof settingsEn, string> = {
     "Destas, {n} são suas ou tem um conflito com elas; outra pessoa da presidência pode abri-las.",
   settingsWarnDrafts:
     "Rascunhos que teriam um problema novo a resolver antes de poderem ser submetidos: {n}.",
+  settingsWarnLongBios:
+    "Biografias de propostas submetidas que ultrapassariam o novo limite: {n}. Nada fica bloqueado: essas propostas continuam válidas e submetidas. Cada uma dessas fichas mostra uma nota a pedir que se encurte a biografia: a quem criou a proposta e, na sua própria ficha, à pessoa, depois de ter confirmado.",
   settingsWarnCloses:
     "Isto fecha a chamada assim que guardar: ninguém poderá iniciar, editar ou submeter uma proposta, nem confirmar um convite para uma.",
   settingsWarnOpens: "Isto abre a chamada assim que guardar.",

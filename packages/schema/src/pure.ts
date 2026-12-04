@@ -1,4 +1,11 @@
 export { AFTER_SIGN_IN_MAX, afterSignIn } from "./afterSignIn";
+export {
+  ALIAS,
+  aliasConflicts,
+  isReservedSegment,
+  RESERVED_SEGMENTS,
+  visitorLanguage,
+} from "./aliases";
 export { type CallState, callState, isCallOpen } from "./call";
 /**
  * Zod-free entry point for browser code: `import { localize } from "@elochair/schema/pure"`.
@@ -27,6 +34,7 @@ export { LIMITS, REVIEW_EMAILS, ROLE_INVITATIONS } from "./limits";
 export { effectiveBlindMode, findType } from "./lookup";
 export {
   ANSWER_WORDS,
+  asMailLanguage,
   type ConferenceMessages,
   commentsBlock,
   committeeList,
@@ -49,6 +57,7 @@ export {
   type MessageProblem,
   type MessageProblemCode,
   type MessageValues,
+  mailLanguageFor,
   mailLanguagesFor,
   messageProblems,
   messageText,
@@ -115,6 +124,7 @@ export {
   type SettingKind,
   settingAt,
   stageOneSettings,
+  textLanguagesFor,
   withSetting,
 } from "./settings";
 export {
@@ -124,7 +134,7 @@ export {
   testAddress,
   testAuthorKey,
 } from "./testPeople";
-export { localize, localizeWithLang } from "./text";
+export { localize, localizeWithLang, searchFold } from "./text";
 export {
   type SubmissionIssue,
   sizeIssues,

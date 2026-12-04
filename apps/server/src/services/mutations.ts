@@ -150,5 +150,5 @@ export function ownerName(rec: SubmissionRecord): string | null {
 }
 
 export function personLang(person: Person | undefined, conference: ConferenceRow): MailLang {
-  return mailLang(person?.languages ?? [], conference.config.defaultLanguage);
+  return mailLang(person, conference.config.defaultLanguage);
 }

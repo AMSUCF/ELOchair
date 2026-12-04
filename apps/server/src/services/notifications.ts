@@ -275,7 +275,7 @@ function noticeMail(
   origin: string,
 ): MailMessage {
   const { config } = conference;
-  const lang = mailLang(to.languages, config.defaultLanguage);
+  const lang = mailLang(to, config.defaultLanguage);
   const at = links(origin, lang, conference.slug);
   const common = {
     conference: localize(config.title, lang, config.defaultLanguage),
@@ -501,7 +501,7 @@ async function remind(
       if (!to) continue;
       const count = unsentReviews(to.viewer, records, sent);
       if (count === 0) continue;
-      const lang = mailLang(to.person.languages, config.defaultLanguage);
+      const lang = mailLang(to.person, config.defaultLanguage);
       const at = links(origin, lang, conference.slug);
       mails.push(
         reviewReminderMessage(config, lang, to.person.email, {

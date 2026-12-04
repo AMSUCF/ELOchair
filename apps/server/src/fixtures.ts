@@ -325,6 +325,8 @@ export async function seedSandbox(
     {
       ...base,
       slug,
+      // A short address, for the sandbox under its own name only: "/sbx" leads to its page.
+      aliases: slug === "sandbox" ? ["sbx"] : [],
       title: { en: "Sandbox: synthetic ELO 2026-shaped data" },
       placeholder: true,
       deadlines: { ...base.deadlines, reviewsDue: SANDBOX_FORM.reviewsDue },
@@ -647,6 +649,8 @@ export function seedOpenCall(
     db,
     {
       ...conferences.elo2027,
+      // A short address is one conference's: the open test call has none of its own.
+      aliases: [],
       title: {
         en: "ELO 2027 (open test call)",
         es: "ELO 2027 (convocatoria de prueba)",

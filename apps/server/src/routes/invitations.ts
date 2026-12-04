@@ -18,12 +18,18 @@ import type { Db } from "../db/client";
 import { agreementAcks, contributions, people, submissions } from "../db/schema";
 import { findInvitationToken, useInvitationTokens } from "../invitations";
 import { deliverPending, enqueueProposalMail } from "../mail";
-import { loadSubmission, loadSubmissionRecords, shareConference, whichOf } from "../repo";
+import {
+  languageOfAnswer,
+  loadSubmission,
+  loadSubmissionRecords,
+  shareConference,
+  whichOf,
+} from "../repo";
 import { dropEntry, giveEntries, nameWhoConfirmed } from "../services/entries";
 import { mailContext, ownerName, personLang } from "../services/mutations";
 import { ownCapCount } from "../services/submissions";
 import { answeredMessage } from "../templates";
-import { Refusal } from "./common";
+import { isOwnRequest, Refusal, siteLanguage } from "./common";
 
 type Answer = z.infer<typeof AnswerInvitationInput>;
 
@@ -53,6 +59,13 @@ export async function answerInvitation(
      */
     acting?: PersonViewer["acting"];
     byLink?: boolean;
+    /**
+     * What a confirmation does to the language remembered for the person (languageOfAnswer in
+     * repo.ts): `own` says that the request is theirs, signed in as them; `page` is the
+     * language of the page it came from; `invitation` the invitation's own language, which
+     * only ever fills an empty value.
+     */
+    language?: { own: boolean; page: string | null; invitation: string | null };
   },
 ): Promise<"confirmed" | "declined"> {
   const now = deps.now();
@@ -158,6 +171,7 @@ export async function answerInvitation(
     // goes, and the chairs are left with what the owner typed when inviting.
     if (confirm) await nameWhoConfirmed(tx, { submissionId: v.submissionId, personId: v.personId });
     else await dropEntry(tx, v.submissionId, v.personId);
+    if (confirm && v.language) await languageOfAnswer(tx, v.personId, v.language);
     await useInvitationTokens(tx, v.submissionId, v.personId, now);
     await tx
       .update(submissions)
@@ -293,6 +307,13 @@ export const invitationRoutes = new Hono<AppEnv>()
       personId: row.personId,
       input,
       byLink: true,
+      // The link reached the address; only a session signed in as that very person makes
+      // the request theirs.
+      language: {
+        own: isOwnRequest(c.get("viewer"), row.personId),
+        page: siteLanguage(c),
+        invitation: row.lang,
+      },
     });
     return c.json({ answer });
   });

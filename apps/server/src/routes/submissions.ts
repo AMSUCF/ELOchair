@@ -49,6 +49,7 @@ import {
   loadSubmission,
   loadSubmissionRecords,
   normalizeEmail,
+  seedSiteLanguage,
   whichOf,
 } from "../repo";
 import { addressFacts } from "../services/addressCheck";
@@ -487,7 +488,7 @@ export const submissionRoutes = new Hono<AppEnv>()
           if (p) recipients.set(p.email, { lang: personLang(p, conference), invitee: false });
         }
         recipients.set(conference.config.contactEmail, {
-          lang: mailLang([], conference.config.defaultLanguage),
+          lang: mailLang(null, conference.config.defaultLanguage),
           invitee: false,
         });
         for (const [to, { lang, invitee }] of recipients) {
@@ -631,6 +632,9 @@ export const submissionRoutes = new Hono<AppEnv>()
           now,
           callCloses: new Date(conference.config.deadlines.submissionsClose),
         });
+        // The invitation's language stands in for someone who has never used the site, for the
+        // mail that follows it. Nothing the owner can read back.
+        await seedSiteLanguage(tx, invitee.id, input.lang);
         const ctx = mailContext(conference, rec, input.lang, origin);
         await mail(
           "invitation",

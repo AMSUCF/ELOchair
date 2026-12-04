@@ -245,8 +245,8 @@ export const MESSAGES_BEFORE: readonly MessageBefore[] = [
       answer: "confirmed",
       link: "https://chair.example.org/en/s/0d6f1c1e-5a4b-4c3d-9e2f-7a8b9c0d1e2f",
     },
-    subject: "Made-up Meeting 2031: Bruno Coauthor confirmed your proposal",
-    text: "Bruno Coauthor confirmed your proposal for Made-up Meeting 2031. Check that it still meets the format's requirements:\n\nhttps://chair.example.org/en/s/0d6f1c1e-5a4b-4c3d-9e2f-7a8b9c0d1e2f",
+    subject: "Made-up Meeting 2031: Bruno Coauthor confirmed taking part in your proposal",
+    text: "Bruno Coauthor confirmed taking part in your proposal for Made-up Meeting 2031. Check that it still meets the format's requirements:\n\nhttps://chair.example.org/en/s/0d6f1c1e-5a4b-4c3d-9e2f-7a8b9c0d1e2f",
   },
   {
     key: "invitation_answered",
@@ -257,8 +257,8 @@ export const MESSAGES_BEFORE: readonly MessageBefore[] = [
       answer: "declined",
       link: "https://chair.example.org/en/s/0d6f1c1e-5a4b-4c3d-9e2f-7a8b9c0d1e2f",
     },
-    subject: "Made-up Meeting 2031: Bruno Coauthor declined your proposal",
-    text: "Bruno Coauthor declined your proposal for Made-up Meeting 2031. Check that it still meets the format's requirements:\n\nhttps://chair.example.org/en/s/0d6f1c1e-5a4b-4c3d-9e2f-7a8b9c0d1e2f",
+    subject: "Made-up Meeting 2031: Bruno Coauthor declined to take part in your proposal",
+    text: "Bruno Coauthor declined to take part in your proposal for Made-up Meeting 2031. Check that it still meets the format's requirements:\n\nhttps://chair.example.org/en/s/0d6f1c1e-5a4b-4c3d-9e2f-7a8b9c0d1e2f",
   },
   {
     key: "invitation_answered",
@@ -282,8 +282,9 @@ export const MESSAGES_BEFORE: readonly MessageBefore[] = [
       link: "https://chair.example.org/en/s/0d6f1c1e-5a4b-4c3d-9e2f-7a8b9c0d1e2f",
     },
     cleaned: { person: "bruno@example.org Bcc: someone" },
-    subject: "Made-up Meeting 2031: bruno@example.org Bcc: someone declined your proposal",
-    text: "bruno@example.org Bcc: someone declined your proposal for Made-up Meeting 2031. Check that it still meets the format's requirements:\n\nhttps://chair.example.org/en/s/0d6f1c1e-5a4b-4c3d-9e2f-7a8b9c0d1e2f",
+    subject:
+      "Made-up Meeting 2031: bruno@example.org Bcc: someone declined to take part in your proposal",
+    text: "bruno@example.org Bcc: someone declined to take part in your proposal for Made-up Meeting 2031. Check that it still meets the format's requirements:\n\nhttps://chair.example.org/en/s/0d6f1c1e-5a4b-4c3d-9e2f-7a8b9c0d1e2f",
   },
   {
     key: "draft_deleted",

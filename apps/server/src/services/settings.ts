@@ -3,10 +3,14 @@ import {
   type PersonViewer,
   reviewsKeptFrom,
   type SubmissionRecord,
+  shownIdentity,
   submissionAccess,
   submissionIssues,
 } from "@elochair/policy";
 import {
+  type Addressed,
+  aliasConflicts,
+  bioOverLimit,
   ConferenceConfig,
   type ConfigChange,
   configChanges,
@@ -149,6 +153,11 @@ export type ConfigReview = {
   warnings: {
     /** Drafts that would have a problem they do not have now. Drafts never block. */
     drafts: number;
+    /**
+     * Bios on submitted proposals that the new limit in words would be shorter than. Nothing
+     * is blocked by them: each is a note on its person's card (biosOverNewLimit).
+     */
+    longBios: number;
     /** The change opens, or closes, the call at this very moment. */
     callOpens: boolean;
     callCloses: boolean;
@@ -187,12 +196,50 @@ export function submittedWorkGains(
   for (const record of records) {
     const status = record.submission.status;
     if (status !== "draft" && !LIVE_STATUSES.includes(status)) continue;
-    const codes = [...new Set(gained(record, after).map((i) => i.code))];
+    const found = gained(record, after);
+    // An abstract over its limit in words is as a rule over the limit in characters that
+    // follows from it too (sizeIssues): one problem, counted once, by the limit people set.
+    const overWords = found.some((i) => i.path === "abstract" && i.code === "too_many_words");
+    const codes = [
+      ...new Set(
+        found
+          .filter((i) => !(overWords && i.path === "abstract" && i.code === "too_long"))
+          .map((i) => i.code),
+      ),
+    ];
     if (codes.length === 0) continue;
     if (status === "draft") drafts += 1;
     else blocked.push({ record, codes });
   }
   return { blocked, drafts };
+}
+
+/**
+ * How many bios on submitted work would be longer than the conference allows under `after`,
+ * and are not longer than it allows now (spec 05, §1.4; the user tests of 2026-12-04, problem
+ * 5). A long bio is a note on its person's card and keeps no proposal from being valid
+ * (projectCheck's `longBios`), so lowering "Most words in a bio" is never refused: the review
+ * says this number instead, and the chair decides knowingly. It counts cards, one for each
+ * person on each proposal that was sent in and not withdrawn or turned down, read as the
+ * proposal's own entries (shownIdentity). A number, and nobody is named.
+ */
+export function biosOverNewLimit(
+  records: SubmissionRecord[],
+  before: ConferenceConfig,
+  after: ConferenceConfig,
+): number {
+  let count = 0;
+  for (const { submission, contributions } of records) {
+    if (!LIVE_STATUSES.includes(submission.status)) continue;
+    for (const c of contributions) {
+      if (c.status === "declined") continue;
+      const bio = shownIdentity(c, undefined).bio;
+      const over = (config: ConferenceConfig) =>
+        bioOverLimit(config, submission.language, bio) !== null;
+      if (over(after) && !over(before)) count += 1;
+    }
+  }
+  return count;
 }
 
 /**
@@ -550,6 +597,12 @@ export function reviewConfig(args: {
   input: unknown;
   base: string | null;
   now: Date;
+  /**
+   * Every conference's slug and short addresses (conferenceAddresses in repo.ts): a short
+   * address of this configuration that another conference has, or that is a conference's
+   * slug, is refused at that value. Left out, nothing is held against them.
+   */
+  addresses?: readonly Addressed[];
 }): { review: ConfigReview; next: ConferenceConfig | null } {
   const { viewer, conference, records, everAssigned, sentReviews, input, base, now } = args;
   const token = configToken(conference.config);
@@ -559,7 +612,7 @@ export function reviewConfig(args: {
     issues: [],
     changes: [],
     blocked: null,
-    warnings: { drafts: 0, callOpens: false, callCloses: false, pastDeadlines: [] },
+    warnings: { drafts: 0, longBios: 0, callOpens: false, callCloses: false, pastDeadlines: [] },
     canSave: false,
   };
   const parsed = ConferenceConfig.safeParse(input);
@@ -571,6 +624,18 @@ export function reviewConfig(args: {
   const before = conference.config;
   review.changes = configChanges(before, next);
   review.issues = [
+    ...aliasConflicts(next, args.addresses ?? [])
+      // (A slug is no setting: one that another conference took as a short address, in data
+      // from before the check, is not this save's to refuse.)
+      .filter((c) => c.index >= 0)
+      .map((c) => ({
+        path: `aliases.${c.index}`,
+        code: c.code,
+        message:
+          c.code === "alias_taken"
+            ? "another conference has this short address"
+            : "a short address cannot be a conference's slug",
+      })),
     ...namesRevealed(before, next, records, everAssigned),
     ...fieldsRevealed(before, next, records, everAssigned),
     ...agreementsReworded(before, next),
@@ -580,6 +645,7 @@ export function reviewConfig(args: {
   // Work that was sent in and not withdrawn or turned down must stay valid.
   const work = submittedWorkGains(records, next);
   review.warnings.drafts = work.drafts;
+  review.warnings.longBios = biosOverNewLimit(records, before, next);
   const byCode: Record<string, number> = {};
   const submissionIds: string[] = [];
   for (const { record, codes } of work.blocked) {

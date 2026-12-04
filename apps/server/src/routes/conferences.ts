@@ -30,11 +30,13 @@ import type { Db } from "../db/client";
 import { contributions, submissions } from "../db/schema";
 import {
   type ConferenceRow,
+  conferenceAddresses,
   getConference,
   listConferences,
   loadSentReviews,
   loadSubmission,
   loadSubmissionRecords,
+  lockAddresses,
   lockConference,
   movePhase,
   shareConference,
@@ -179,6 +181,7 @@ export const conferenceRoutes = new Hono<AppEnv>()
       input,
       base: baseToken(c),
       now: now(),
+      addresses: await conferenceAddresses(db),
     });
     return c.json(review);
   })
@@ -198,6 +201,10 @@ export const conferenceRoutes = new Hono<AppEnv>()
       // Still a chair, read under the roles lock, which comes before the conference's row (the
       // one lock order, services/roles.ts): someone removed since the check above saves nothing.
       const actor = await stillChair(tx, viewer, k.id);
+      // A configuration that lists short addresses claims them: under the addresses lock,
+      // taken here, after the roles lock and before the conference's row (repo.ts says why
+      // that order closes no ring).
+      if (next.aliases.length > 0) await lockAddresses(tx);
       const stored = await lockConference(tx, k.id);
       if (!stored) throw new Refusal(404, "not_found");
       const { review } = reviewConfig({
@@ -213,6 +220,7 @@ export const conferenceRoutes = new Hono<AppEnv>()
         input: next,
         base,
         now,
+        addresses: await conferenceAddresses(tx),
       });
       if (review.stale) throw new Refusal(409, "stale", { token: review.token });
       // What a valid configuration still may not do is named at the value that would do it,

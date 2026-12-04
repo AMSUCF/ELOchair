@@ -19,7 +19,7 @@ import {
   resendRoleInvitation,
   roleInvitationInfo,
 } from "../services/people";
-import { idParam, Refusal, writer } from "./common";
+import { idParam, Refusal, siteLanguage, writer } from "./common";
 import { chairInPerson } from "./conferences";
 import { guardLinkRoute } from "./invitations";
 
@@ -96,6 +96,11 @@ export const roleInvitationRoutes = new Hono<AppEnv>()
   .post("/answer", async (c) => {
     await guardLinkRoute(c, "role_answer");
     const input = RoleInvitationAnswerInput.parse(await c.req.json());
-    const answer = await answerRoleInvitation(c.get("deps"), c.get("viewer"), input);
+    const answer = await answerRoleInvitation(
+      c.get("deps"),
+      c.get("viewer"),
+      input,
+      siteLanguage(c),
+    );
     return c.json({ answer });
   });

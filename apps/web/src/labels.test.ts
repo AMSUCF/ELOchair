@@ -144,3 +144,57 @@ describe("what the settings screen says of each email", () => {
     );
   });
 });
+
+/*
+ * A test proposal's page says where the email to an assigned test reviewer is kept, and when
+ * it appears there (the live pass of 2026-12-04, item 17): by a reviewer's usual choice it is
+ * one summary a day, so nothing is kept in the moment the reviewer is assigned.
+ */
+describe("what a test proposal's page says of the test reviewer's email", () => {
+  it("says when it appears, with the hour and the two choices by their own names, in each language", async () => {
+    const { LANGS, translate } = await import("./i18n");
+    const { REVIEW_EMAILS } = await import("@elochair/schema/pure");
+    for (const lang of LANGS) {
+      const daily = translate(lang, "emailsDaily");
+      const each = translate(lang, "emailsEach");
+      const said = translate(lang, "reviewersTestDoes", {
+        how: "(how)",
+        daily,
+        each,
+        hour: REVIEW_EMAILS.dailyHour,
+      });
+      expect(said, lang).not.toMatch(/[{}]/);
+      expect(said).toContain(`${REVIEW_EMAILS.dailyHour}:00`);
+      expect(said).toContain(daily);
+      expect(said).toContain(each);
+    }
+    expect(
+      translate("en", "reviewersTestDoes", { how: "", daily: "D", each: "E", hour: 8 }),
+    ).toContain("It appears there when a reviewer would get it");
+  });
+});
+
+/*
+ * A card whose bio is over the conference's limit says so itself (review of pull request 68,
+ * RC-github---amsucf-elochair-68-001), and the settings screen's warning says who is shown it.
+ */
+describe("what is said of a bio over the limit", () => {
+  it("names the three numbers on the card, and who is shown the note on the settings screen", () => {
+    for (const lang of LANGS) {
+      const note = translate(lang, "entryBioOver", { count: 8, max: 3, over: 5 });
+      expect(note, lang).not.toMatch(/[{}]/);
+      for (const n of ["8", "5", "3"]) expect(note, lang).toContain(n);
+      expect(translate(lang, "settingsWarnLongBios", { n: 2 })).not.toMatch(/[{}]/);
+    }
+    expect(translate("en", "entryBioOver", { count: 8, max: 3, over: 5 })).toBe(
+      "This bio has 8 words: 5 more than the 3 the conference now allows. Shorten it with “Edit name, bio and link”, here.",
+    );
+    // No longer a promise the pages did not keep: not "each of those people will see a note".
+    expect(translate("en", "settingsWarnLongBios", { n: 2 })).toContain(
+      "to the proposal's owner, and on their own card to the person, once they have confirmed",
+    );
+    // One form of address in Portuguese (RC-github---amsucf-elochair-68-002).
+    expect(translate("pt", "entryUseAccountHelp")).toContain("Leia o texto antes de o guardar.");
+    expect(translate("pt", "entryUseAccountHelp")).not.toContain("Lê-o");
+  });
+});

@@ -40,6 +40,9 @@ export const en = {
   confPlaceholder:
     "This page is provisional. The theme, dates and deadline follow the published call; formats, policies and the day submissions open may still change.",
   confNotFound: "We could not find that conference.",
+  notFoundTitle: "We could not find that page",
+  notFoundText: "The address may be mistyped, or the page may have been moved or removed.",
+  notFoundHome: "Go to the front page",
   confDates: "Conference dates",
   confDeadlines: "Deadlines",
   deadline_submissionsOpen: "Submissions open",

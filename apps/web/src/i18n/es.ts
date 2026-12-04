@@ -41,6 +41,10 @@ export const es: Messages = {
   confPlaceholder:
     "Esta página es provisional. El tema, las fechas y el plazo siguen la convocatoria publicada; los formatos, las políticas y el día de apertura de envíos aún pueden cambiar.",
   confNotFound: "No encontramos ese congreso.",
+  notFoundTitle: "No encontramos esa página",
+  notFoundText:
+    "Puede que la dirección esté mal escrita, o que la página se haya movido o quitado.",
+  notFoundHome: "Ir a la página principal",
   confDates: "Fechas del congreso",
   confDeadlines: "Plazos",
   deadline_submissionsOpen: "Apertura de envíos",

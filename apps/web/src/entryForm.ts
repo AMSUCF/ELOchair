@@ -304,3 +304,42 @@ export function afterSaving(latest: EntryForm, sent: EntryForm, savedNow: EntryF
   const typed = differing(savedNow, since);
   return Object.keys(typed).length === 0 ? NOTHING_TYPED : { typed, base: revisionOf(savedNow) };
 }
+
+/** The parts of a card that an account can fill: a link is the proposal's own, never the account's. */
+export const ACCOUNT_PARTS = ["name", "affiliation", "bio"] as const;
+type AccountPart = (typeof ACCOUNT_PARTS)[number];
+
+/**
+ * "Use what my account says" (the user tests of 2026-12-04, problem 4): what a person's own
+ * account gives the empty parts of their own card on a proposal. A card begins as the account
+ * was on the day the proposal was started, or as the owner typed it when inviting; a name, an
+ * affiliation or a bio written on the account afterwards reaches no card by itself.
+ * - Only what the card lacks: a part that says anything is left as it is, and never replaced.
+ * - The bio is the account's bio in the proposal's language, or else in the conference's main
+ *   language, or else the first there is by the language's code: where a card starts, in the
+ *   server's own order (giveEntries).
+ * - What comes back is text for the form, as if it were typed: nothing is saved until the
+ *   person has read it and pressed "Save", and the save is held to every rule a save is.
+ * `fills` is empty where the account has nothing for what the card lacks. `empty` says whether
+ * the card lacks anything at all: only then is the button offered.
+ */
+export function fromAccount(
+  account: { displayName: string | null; affiliation: string | null; bios: Record<string, string> },
+  saved: EntryForm,
+  proposal: { language: string; defaultLanguage: string },
+): { fills: Partial<Record<AccountPart, string>>; empty: AccountPart[] } {
+  const bios = Object.entries(account.bios ?? {})
+    .map(([code, text]) => [code, text.trim()] as const)
+    .filter(([, text]) => text !== "")
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const bioIn = (code: string) => bios.find(([c]) => c === code)?.[1];
+  const says: Record<AccountPart, string> = {
+    name: cleanName(account.displayName ?? ""),
+    affiliation: cleanName(account.affiliation ?? ""),
+    bio: bioIn(proposal.language) ?? bioIn(proposal.defaultLanguage) ?? bios[0]?.[1] ?? "",
+  };
+  const empty = ACCOUNT_PARTS.filter((part) => saved[part].trim() === "");
+  const fills: Partial<Record<AccountPart, string>> = {};
+  for (const part of empty) if (says[part] !== "") fills[part] = says[part];
+  return { fills, empty };
+}

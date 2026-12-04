@@ -5,14 +5,21 @@ import type {
   SubmissionStatus,
 } from "@elochair/schema";
 import { localize } from "@elochair/schema/pure";
-import { type FormEvent, useEffect, useRef, useState } from "react";
-import { Link, useParams } from "react-router";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router";
 import { api, type ConferenceDetail, type Me } from "../api";
 import { useT } from "../i18n";
 import { type IssueCode, issueLabelKey, statusKey } from "../labels";
 import { chairsConference, ManageMenu } from "../manage";
 import { nobodySignedIn, SignInHere } from "../signIn";
-import { Localized, PageHeading } from "../ui";
+import {
+  addressOf,
+  filtersFromAddress,
+  LIST_STATUSES,
+  type ListFilters,
+  listQuery,
+} from "../submissionFilters";
+import { Localized, PageHeading, SAME_VIEW } from "../ui";
 import { useApi } from "../useApi";
 
 /**
@@ -43,15 +50,6 @@ type Page = {
   nextCursor: string | null;
 };
 
-const STATUSES: SubmissionStatus[] = [
-  "submitted",
-  "withdrawn",
-  "accepted",
-  "waitlisted",
-  "rejected",
-  "confirmed",
-  "published",
-];
 const PAGE_SIZE = 100;
 
 /** The "Showing X of Y" line; it takes focus when "Show more" brought nothing new to focus. */
@@ -241,7 +239,12 @@ export function SubmissionsPage() {
   const conf = useApi<ConferenceDetail>(`/api/conferences/${slug}`);
   const manages = useApi<unknown>(`/api/conferences/${slug}/overview`);
   const me = useApi<Me>("/api/me");
-  const [query, setQuery] = useState("status=submitted");
+  // The filters are kept in the page's own address (submissionFilters.ts): a filtered list
+  // can be reloaded, bookmarked and sent to a co-chair, and the browser's Back goes to the
+  // list as it was filtered before.
+  const [search, setSearch] = useSearchParams();
+  const filters = useMemo(() => filtersFromAddress(search), [search]);
+  const query = listQuery(filters);
   const { listing, failed, loadingMore, moreFailed, more } = useListing(slug, query);
   const tests = useTestProposals(slug, chairsConference(me?.ok ? me.data : null, slug));
 
@@ -277,7 +280,12 @@ export function SubmissionsPage() {
        * visit, and move the page each time.)
        */}
       {tests && <TestProposalsGroup slug={slug} config={config} tests={tests} />}
-      <Filters config={config} onApply={setQuery} />
+      <Filters
+        config={config}
+        filters={filters}
+        // The same page with another list: the focus stays on the button that was pressed.
+        onApply={(next) => setSearch(addressOf(next), { state: SAME_VIEW })}
+      />
       {/* What the filters show, as two files. Test proposals are in no export. */}
       <p className="actions">
         <a className="button" href={`/api/conferences/${slug}/submissions.csv?${query}`} download>
@@ -433,18 +441,33 @@ function TestProposalsGroup({
   );
 }
 
-function Filters({ config, onApply }: { config: ConferenceConfig; onApply: (q: string) => void }) {
+function Filters({
+  config,
+  filters,
+  onApply,
+}: {
+  config: ConferenceConfig;
+  /** The filters the list is shown under now, as the page's address has them. */
+  filters: ListFilters;
+  onApply: (filters: ListFilters) => void;
+}) {
   const { lang, t } = useT();
-  const [status, setStatus] = useState("submitted");
-  const [type, setType] = useState("");
-  const [q, setQ] = useState("");
+  const [status, setStatus] = useState<string>(filters.status);
+  const [type, setType] = useState(filters.type);
+  const [q, setQ] = useState(filters.q);
+  // The address changed without the form (Back, Forward, a link): the controls follow it.
+  useEffect(() => {
+    setStatus(filters.status);
+    setType(filters.type);
+    setQ(filters.q);
+  }, [filters.status, filters.type, filters.q]);
   function apply(e: FormEvent) {
     e.preventDefault();
-    const p = new URLSearchParams();
-    if (status) p.set("status", status);
-    if (type) p.set("type", type);
-    if (q.trim()) p.set("q", q.trim());
-    onApply(p.toString());
+    onApply({
+      status: LIST_STATUSES.find((s) => s === status) ?? "",
+      type,
+      q: q.trim(),
+    });
   }
   return (
     <form onSubmit={apply} className="filters" aria-label={t("manageFilters")}>
@@ -452,7 +475,7 @@ function Filters({ config, onApply }: { config: ConferenceConfig; onApply: (q: s
         {t("manageStatus")}
         <select value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="">{t("manageAll")}</option>
-          {STATUSES.map((s) => (
+          {LIST_STATUSES.map((s) => (
             <option key={s} value={s}>
               {t(statusKey(s))}
             </option>

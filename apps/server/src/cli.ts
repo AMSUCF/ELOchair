@@ -26,6 +26,7 @@ import {
   getConference,
   grantRole,
   loadSubmissionRecords,
+  lockAddresses,
   lockConference,
   movePhase,
   type PhaseMoveResult,
@@ -288,6 +289,8 @@ async function runCommand(
           const seedReason = reason ?? "seed --force";
           const saved = await db.transaction(async (txRaw) => {
             const tx = txRaw as unknown as Db;
+            // Before the conference's row (movePhase, saveConference): the one lock order.
+            await lockAddresses(tx);
             if (existing.phase !== phase) {
               const moved = await movePhase(tx, existing.id, {
                 to: phase,
@@ -369,6 +372,8 @@ async function runCommand(
         let unread = false;
         const saved = await db.transaction(async (txRaw) => {
           const tx = txRaw as unknown as Db;
+          // Before the conference's row is locked below: the one lock order (repo.ts).
+          await lockAddresses(tx);
           const existing = await storedPhase(tx, config.slug);
           // Submitted work stays valid, as for a settings save (spec 02, §1.9): checked under
           // the conference's row, which every write to a proposal shares, before anything is

@@ -380,7 +380,7 @@ describe("what a new version does", () => {
       canSave: true,
       issues: [],
       blocked: null,
-      warnings: { drafts: 0, callOpens: false, callCloses: false, pastDeadlines: [] },
+      warnings: { drafts: 0, longBios: 0, callOpens: false, callCloses: false, pastDeadlines: [] },
     });
     expect((await save(change)).status).toBe(200);
 

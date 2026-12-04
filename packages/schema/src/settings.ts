@@ -1,5 +1,6 @@
 import type { ConferenceConfig } from "./config";
 import {
+  MAIL_LANGUAGES,
   type MailMessageKey,
   MESSAGE_KEYS,
   MESSAGE_PARTS,
@@ -264,6 +265,18 @@ export type Setting = {
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * The languages a text of a conference can be shown in, and so the languages the settings
+ * screen has a box for: the conference's own, in their order, then whichever of the three the
+ * site is offered in is not among them ("pt-BR" stands for pt: a reader of the Portuguese site
+ * is shown it).
+ */
+export function textLanguagesFor(config: Pick<ConferenceConfig, "languages">): string[] {
+  const bases = new Set(config.languages.map((lang) => lang.toLowerCase().split("-")[0]));
+  return [...config.languages, ...MAIL_LANGUAGES.filter((lang) => !bases.has(lang))];
+}
+
 const hasKey = (v: unknown): v is { key: string } & Record<string, unknown> =>
   isObject(v) && typeof v.key === "string";
 /** A list whose items are told apart by their keys (formats, fields, tracks, pools...). */
@@ -274,8 +287,13 @@ const isKeyed = (v: unknown): v is ({ key: string } & Record<string, unknown>)[]
  * Every value of a configuration that the settings screen offers, in the order of STAGE_ONE:
  * texts once per language of the conference, and the settings of each existing format, field,
  * review pool, criterion, agreement and contribution group.
- * - A text is offered only in the languages the conference has: one in any other language would
- *   add a language to the conference.
+ * - A text is offered in every language it can be shown in (textLanguagesFor): the
+ *   conference's own languages, and the three the site is offered in, whether or not the
+ *   conference has them. A page in Portuguese shows a conference's Portuguese text where there
+ *   is one, so a chair must be able to write and correct it; one left empty is absent, and its
+ *   readers are shown the main language's text, as before. Only the main language is required
+ *   (the configuration's own rule). Writing one adds no language to the conference:
+ *   `languages` says which languages proposals are written in, and nothing here changes it.
  * - A setting that only some kinds of field have (most words; a number's range) is offered only
  *   on a field of such a kind, although the schema would take it on any field.
  * - A rule the conference does not have (no presenter cap, no bio rule) has no setting: adding
@@ -285,9 +303,8 @@ const isKeyed = (v: unknown): v is ({ key: string } & Record<string, unknown>)[]
  *   every configuration that has been read (ReviewFormConfig).
  * - The subject and the body of every email the app sends are offered, written or not, in all
  *   three languages the app writes mail in, the conference's main language first
- *   (mailLanguagesFor). Mail goes out in each of them whatever the conference's languages are,
- *   so here, and only here, a text is offered in a language the conference may not have. One
- *   that is not written has no value and stands for its `standard`.
+ *   (mailLanguagesFor). Mail goes out in each of them whatever the conference's languages are.
+ *   One that is not written has no value and stands for its `standard`.
  */
 export function stageOneSettings(config: ConferenceConfig): Setting[] {
   const out: Setting[] = [];
@@ -318,7 +335,7 @@ export function stageOneSettings(config: ConferenceConfig): Setting[] {
         const text = (lang: string) => (isObject(node) ? node[lang] : undefined);
         const part = MESSAGE_PARTS.find((p) => p === path.at(-1));
         if (!email) {
-          for (const lang of config.languages) emit([...path, lang], text(lang), lang);
+          for (const lang of textLanguagesFor(config)) emit([...path, lang], text(lang), lang);
         } else if (part) {
           // An email is written in the languages the app writes mail in, and has a standard text.
           for (const lang of mailLanguagesFor(config.defaultLanguage)) {

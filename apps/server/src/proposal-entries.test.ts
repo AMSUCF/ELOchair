@@ -13,7 +13,7 @@ import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runCli } from "./cli";
 import type { AppEnv } from "./context";
-import { openDatabase } from "./db/client";
+import { type Db, openDatabase } from "./db/client";
 import {
   assignments,
   auditLog,
@@ -951,7 +951,7 @@ describe("when someone declines, leaves or is removed", () => {
     const notices = (await mailTo(address("owner"))).slice(-2);
     expect(notices.map((m) => m.subject)).toEqual([
       "Test call: GONE-name of co left your proposal",
-      "Test call: GONE-name of invitee declined your proposal",
+      "Test call: GONE-name of invitee declined to take part in your proposal",
     ]);
 
     // Sent in, its chair sees the two who left as the owner typed them when inviting: no
@@ -1548,6 +1548,24 @@ describe("what an older version of the app leaves, and the next start of this on
   });
 });
 
+/** What these tests say of a person in a database from before the entries. */
+type PersonThen = { displayName?: string; affiliation?: string; bios?: Record<string, string> };
+
+/**
+ * A person in a database as it was before the entries, written by the columns the table had
+ * then. The table has gained a column since (`site_language`), which such a database does not
+ * have: an insert through today's table definition names it, and is refused there.
+ */
+async function personThen(db: Db, email: string, profile: PersonThen): Promise<string> {
+  await db.execute(sql`
+    insert into people (email, display_name, affiliation, bios)
+    values (${email}, ${profile.displayName ?? null}, ${profile.affiliation ?? null},
+      ${JSON.stringify(profile.bios ?? {})}::jsonb)
+  `);
+  const [row] = await db.select({ id: people.id }).from(people).where(eq(people.email, email));
+  return row?.id ?? "";
+}
+
 describe("moving over: the migration", () => {
   it("gives everyone who is on a proposal that day an entry that says what the proposal showed of them, and whoever declined none", async () => {
     // A database as it was before the entries: every migration up to the one before them.
@@ -1585,13 +1603,7 @@ describe("moving over: the migration", () => {
       .insert(conferences)
       .values({ slug: "moving-call", phase: "cfp_open", config })
       .returning({ id: conferences.id });
-    const person = async (email: string, profile: Partial<typeof people.$inferInsert> = {}) => {
-      const [row] = await db
-        .insert(people)
-        .values({ email, ...profile })
-        .returning({ id: people.id });
-      return row?.id ?? "";
-    };
+    const person = (email: string, profile: PersonThen = {}) => personThen(db, email, profile);
     const owner = await person("mv-owner@example.org", {
       displayName: "Olga Owner",
       affiliation: "  Owner House ",
@@ -2020,13 +2032,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
           .insert(conferences)
           .values({ slug: "moving-pg", phase: "cfp_open", config: theCall("moving-pg") })
           .returning({ id: conferences.id });
-        const person = async (email: string, profile: Partial<typeof people.$inferInsert> = {}) =>
-          (
-            await db
-              .insert(people)
-              .values({ email, ...profile })
-              .returning({ id: people.id })
-          )[0]?.id ?? "";
+        const person = (email: string, profile: PersonThen = {}) => personThen(db, email, profile);
         const owner = await person("mv-pg-owner@example.org", {
           displayName: "Olga Owner",
           affiliation: "Owner House",

@@ -404,6 +404,14 @@ export const NotificationChoicesInput = z
   .refine((v) => Object.values(v).some((x) => x !== undefined), "at least one choice");
 export type NotificationChoicesInput = z.infer<typeof NotificationChoicesInput>;
 
+/**
+ * The name of your own profile, and nothing else of it: what the start form writes for
+ * someone whose account has no name yet. Held to what the profile holds a name to. Everything
+ * else the profile says stays as it is saved, whatever the page that asks was shown of it.
+ */
+export const ProfileNameInput = z.object({ displayName: OneLine(LIMITS.name) }).strict();
+export type ProfileNameInput = z.infer<typeof ProfileNameInput>;
+
 /** Your own profile. Email and id are not editable here; sending them is an error. */
 export const ProfileInput = z
   .object({

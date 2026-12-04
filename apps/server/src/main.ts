@@ -14,7 +14,12 @@ import {
   seedTestRoom,
 } from "./fixtures";
 import { deliverPending } from "./mail";
-import { createConferenceIfMissing, getConference, markReviewBegun } from "./repo";
+import {
+  createConferenceIfMissing,
+  fillSiteLanguages,
+  getConference,
+  markReviewBegun,
+} from "./repo";
 import { moveOverEntries } from "./services/entries";
 import { openFileStore } from "./services/fileStore";
 import { recordMissingHashes } from "./services/files";
@@ -58,6 +63,10 @@ await markReviewBegun(database.db, new Date());
 // has always run on there is nothing to do; after a roll-back to a version from before the
 // entries, this puts right what that version left (services/entries.ts).
 await moveOverEntries(database.db);
+// The language each person uses the site in, which their mail follows: whoever has none
+// remembered (they last signed in under a version from before it was kept) gets the language of
+// the sign-in email they last used, or of the latest invitation to them (repo.ts).
+await fillSiteLanguages(database.db);
 // A file's row holds the SHA-256 of what was stored, which the backups hold their copies to.
 // A row from before that was recorded, or written by a version from before it, gets its own
 // now, from the file on the disk: once, since a recorded one is never written again. A

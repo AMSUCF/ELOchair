@@ -1203,25 +1203,31 @@ test.describe("conference settings", () => {
     });
     /**
      * No sideways scrolling at 320 pixels with the text at twice its size: the page as the
-     * proposal's owner has it. This session is a chair's, viewing as a test author, and the
-     * bar that says so (spec 04) keeps its button whole, which at this size is wider than
-     * the screen in Spanish and Portuguese: it is no part of an author's page, and is taken
-     * out of the measure.
+     * proposal's owner has it, and the bar that says whom the chair is viewing as (spec 04),
+     * which is part of the measure. (It used to be taken out of it: its button was wider
+     * than the screen at this size in Spanish and Portuguese, and the words that say who
+     * were pushed out of sight altogether; the user tests of 2026-12-04, problem 7.) The
+     * words are in sight, cut short if they must be and whole for a screen reader, and so is
+     * the whole of the way back.
      */
-    const expectFitsLargeText = async () => {
+    const expectFitsLargeText = async (viewingAs: string | null = "Test author 1") => {
       await chair.setViewportSize({ width: 320, height: 740 });
       await chair.evaluate(() => {
         document.documentElement.style.fontSize = "200%";
-        for (const bar of document.querySelectorAll<HTMLElement>(".acting-bar")) {
-          bar.style.display = "none";
-        }
       });
       await expectNoHorizontalScroll(chair);
+      if (viewingAs) {
+        const who = chair.locator(".acting-bar .acting-who");
+        await expect(who).toBeInViewport();
+        await expect(who).toContainText(viewingAs);
+        // Twelve characters' room at the least, at this size of text.
+        expect((await who.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(150);
+        await expect(chair.locator(".acting-bar .acting-return")).toBeInViewport({ ratio: 1 });
+      } else {
+        await expect(chair.locator(".acting-bar")).toBeHidden();
+      }
       await chair.evaluate(() => {
         document.documentElement.style.fontSize = "";
-        for (const bar of document.querySelectorAll<HTMLElement>(".acting-bar")) {
-          bar.style.display = "";
-        }
       });
       await chair.setViewportSize({ width: 390, height: 844 });
     };
@@ -1493,6 +1499,38 @@ test.describe("conference settings", () => {
       diagram.getByText("This field takes one picture. Remove it to add another."),
     ).toBeVisible();
     await expect(diagram.getByLabel("Choose a picture")).toHaveCount(0);
+    // A server in front of the site refuses a picture before it reaches the site: a 413 with
+    // a page of its own for an answer (stood in for here). The page says that, truthfully,
+    // and not the field's own limit, which this picture is far within; the picture that was
+    // chosen and what was written about it stay. (It said "This file is too large. A picture
+    // here can be 10 MB at most." of a picture of 2 MB: the live pass of 2026-12-04.)
+    const ON_ITS_WAY = /\/fields\/images\/files/;
+    await chair.route(ON_ITS_WAY, (route) =>
+      route.request().method() === "POST"
+        ? route.fulfill({
+            status: 413,
+            contentType: "text/html",
+            body: "<html><body><h1>413 Request Entity Too Large</h1></body></html>",
+          })
+        : route.continue(),
+    );
+    await choose.setInputFiles({
+      name: "c.png",
+      mimeType: "image/png",
+      buffer: pngOf(30, 30, [10, 20, 30]),
+    });
+    await says.fill("Refused on the way.");
+    await add.click();
+    await expect(
+      images.getByText(
+        /^The server in front of the site refused this file before it reached the site, as too large for it\. Try a smaller picture, and tell \S+@\S+ what size it was\.$/,
+      ),
+    ).toBeVisible();
+    await expect(images.getByText(/This file is too large/)).toHaveCount(0);
+    await expect(says).toHaveValue("Refused on the way.");
+    expect(await choose.evaluate((input: HTMLInputElement) => input.files?.length)).toBe(1);
+    await expect(first).toHaveCount(1);
+    await chair.unroute(ON_ITS_WAY);
     // A second picture of the work, and one taken off again: asked first, then said.
     await choose.setInputFiles({
       name: "b.png",
@@ -1552,6 +1590,64 @@ test.describe("conference settings", () => {
     const fileOf = (key: string) => mine.files.find((f) => f.fieldKey === key)?.id ?? "";
     expect(mine.files.map((f) => f.fieldKey).sort()).toEqual(["diagram", "images"]);
 
+    // Someone else on the proposal (the user tests of 2026-12-04, problem 8: a panelist who
+    // had confirmed could read the panel's rationale, and neither the answers to the
+    // format's own questions nor the pictures). The owner adds the conference's other test
+    // author, who answers in the app.
+    const NOTES = "One socket, low light.";
+    await chair.getByRole("button", { name: "Add a person" }).click();
+    await chair.getByLabel("Email", { exact: true }).fill(`${ROOM}.author2@testpeople.invalid`);
+    await chair.getByLabel("Name (optional)").fill("Second on the work");
+    await chair.getByRole("button", { name: "Send invitation", exact: true }).click();
+    await expect(chair.locator(".people > li")).toHaveCount(2);
+    await chair.getByRole("button", { name: "Return to yourself" }).click();
+    await expect(chair).toHaveURL(new RegExp(`/en/c/${ROOM}/test-users$`));
+    await chair.getByRole("button", { name: "View as Test author 2" }).click();
+    await expect(chair.locator(".acting-bar")).toContainText("Viewing as Test author 2");
+    await chair.goto(proposal);
+    // Only invited: what such a person was shown before, and no more. The abstract and the
+    // people; nothing of the format's own questions.
+    await expect(
+      chair.getByText("You have been invited to take part in this proposal."),
+    ).toBeVisible();
+    await expect(chair.getByRole("heading", { level: 2, name: "People" })).toBeVisible();
+    for (const heading of ["Technical notes", "Pictures of the work", "A diagram of the space"]) {
+      await expect(chair.getByRole("heading", { level: 2, name: heading })).toHaveCount(0);
+    }
+    await expect(chair.getByText(NOTES)).toHaveCount(0);
+    await expect(chair.locator("main img")).toHaveCount(0);
+    for (const box of await chair.getByRole("checkbox", { name: /^I accept:/ }).all()) {
+      await box.check();
+    }
+    await chair.getByRole("button", { name: "Confirm my participation" }).click();
+    await expect(chair.getByText("You are confirmed. The owner has been told.")).toBeVisible();
+    // Confirmed: everything the owner entered on the form, to read, as the abstract is. The
+    // answer that was typed, and each picture under its question with what it is said to
+    // show, a way to see it larger and a way to save it.
+    await expect(chair.getByRole("heading", { level: 2, name: "Technical notes" })).toBeVisible();
+    await expect(chair.getByText(NOTES)).toBeVisible();
+    for (const [heading, alt] of [
+      ["Pictures of the work", STILL],
+      ["A diagram of the space", PLAN],
+    ] as const) {
+      await expect(chair.getByRole("heading", { level: 2, name: heading })).toBeVisible();
+      await expect(chair.getByRole("img", { name: alt })).toBeVisible();
+      await expectTouchTarget(chair.getByRole("link", { name: `Save this picture: ${alt}` }));
+      await expectTouchTarget(chair.getByRole("button", { name: `Show larger: ${alt}` }));
+    }
+    await expect(chair.getByText("In person", { exact: true })).toBeVisible();
+    // To read, and not to change: no field to type into but their own card's, no picture to
+    // add or to remove.
+    await expect(chair.getByLabel("Technical notes")).toHaveCount(0);
+    await expect(chair.getByRole("button", { name: "Add this picture" })).toHaveCount(0);
+    await expect(chair.getByRole("button", { name: /^Remove: / })).toHaveCount(0);
+    await expect(chair.getByLabel("Choose a picture")).toHaveCount(0);
+    await expect(chair.getByRole("button", { name: "Save draft" })).toHaveCount(0);
+    await expect(chair.getByRole("button", { name: "Save changes" })).toHaveCount(0);
+    await expectAccessibleInBothThemes(chair);
+    await expectNoHorizontalScroll(chair);
+    await expectFitsLargeText("Test author 2");
+
     // The chair, on the proposal's page: the pictures inside the page, under their fields,
     // each with what it is said to show, and a way to save one.
     await chair.getByRole("button", { name: "Return to yourself" }).click();
@@ -1586,7 +1682,8 @@ test.describe("conference settings", () => {
     }
     await expectAccessibleInBothThemes(chair);
     await expectNoHorizontalScroll(chair);
-    await expectFitsLargeText();
+    // The chair as themselves: no bar.
+    await expectFitsLargeText(null);
     // What comes from the address a picture is read from is a picture to show or to save,
     // and never a page: by what the answer says of itself.
     const sent = await chair.request.get(`${api}/files/${fileOf("images")}`);
@@ -2202,7 +2299,7 @@ test.describe("conference settings", () => {
     await expect.poll(() => unsavedValues(chair)).toEqual({ [MOST]: "320", [DAY]: after });
     // A reload brings exactly that back, on top of what was saved, and the page says so.
     await chair.reload();
-    await expect(chair.getByText(RESTORED)).toBeVisible();
+    await expect(chair.getByText(RESTORED).first()).toBeVisible();
     await expect(most).toHaveValue("320");
     await expect(people).toHaveValue("7");
     await expect(date).toHaveValue(after);
@@ -2283,18 +2380,55 @@ test.describe("conference settings", () => {
     // the page says so.
     await expect.poll(() => unsavedKeys(chair)).toHaveLength(1);
     await chair.reload();
-    await expect(chair.getByText(RESTORED)).toBeVisible();
+    // Said at the top of the page, and again down by "Review changes": after a reload the
+    // browser comes back to where the person was, which on this long page is rarely the top
+    // (the live pass of 2026-12-04, item 15: a typed change came back "with no line saying
+    // so"). Each place offers to drop what was typed.
+    await expect(chair.getByText(RESTORED)).toHaveCount(2);
+    await expect(chair.getByText(RESTORED).first()).toBeVisible();
     await expect(most).toBeVisible();
     await expect(most).toHaveValue("310");
     await expect(chair.getByText("Values changed and not saved yet: 1.")).toBeVisible();
-    const discard = chair.getByRole("button", { name: "Discard unsaved changes" });
+    const discards = chair.getByRole("button", { name: "Discard unsaved changes" });
+    await expect(discards).toHaveCount(2);
+    const discard = discards.first();
     await expectTouchTarget(discard);
+    await expectTouchTarget(discards.last());
     await expectAccessibleInBothThemes(chair);
     await expectNoHorizontalScroll(chair);
     // It is still only typed: the review comes before any save, and shows it against what is stored.
     await chair.getByRole("button", { name: "Review changes" }).click();
     await expect(review.getByRole("listitem")).toHaveCount(1);
     await expect(review).toContainText("from “300” to “310”");
+    // The review step says where the change came from too, and has three ways on: save, go
+    // back to the form, or drop what was typed. (It had "Save changes" and nothing else.)
+    await expect(review.getByText(RESTORED)).toBeVisible();
+    await expect(review.getByRole("button")).toHaveText([
+      "Save changes",
+      "Back to editing",
+      "Discard unsaved changes",
+    ]);
+    for (const button of await review.getByRole("button").all()) await expectTouchTarget(button);
+    await expectAccessibleInBothThemes(chair);
+    await expectNoHorizontalScroll(chair);
+    // Dropping it from here asks first, since it stands beside "Save changes": "No" keeps it.
+    chair.once("dialog", (dialog) => {
+      expect(dialog.message()).toBe(
+        "Discard everything typed here and not saved? The settings stay as they were last saved.",
+      );
+      void dialog.dismiss();
+    });
+    await review.getByRole("button", { name: "Discard unsaved changes" }).click();
+    await expect(most).toHaveValue("310");
+    await expect(review.getByRole("listitem")).toHaveCount(1);
+    // Back to editing: the step goes, what was typed stays, and the focus is on the button
+    // that opens the step again.
+    await review.getByRole("button", { name: "Back to editing" }).click();
+    await expect(review).toHaveCount(0);
+    await expect(most).toHaveValue("310");
+    await expect(chair.getByRole("button", { name: "Review changes" })).toBeFocused();
+    await chair.getByRole("button", { name: "Review changes" }).click();
+    await expect(review.getByRole("listitem")).toHaveCount(1);
 
     // Discarding puts the saved settings back and keeps nothing: the form is as it was, and so,
     // below, is the value changed elsewhere.
@@ -2491,7 +2625,11 @@ test.describe("conference settings", () => {
     await expect(section.getByLabel("What it includes (Español)")).toHaveValue(
       way.summary.es ?? "",
     );
-    await expect(section.getByRole("textbox")).toHaveCount(4);
+    // Its name and its line, each in every language a text can be shown in: the call's own
+    // two, and Portuguese, which the site is also offered in (it was four boxes, the call's
+    // languages only: the user tests of 2026-12-04, problem 2).
+    await expect(section.getByRole("textbox")).toHaveCount(6);
+    await expect(section.getByLabel("Name (Portugu\u00EAs)")).toBeVisible();
 
     await spanish.fill(added);
     await expect(chair.getByText("Values changed and not saved yet: 1.")).toBeVisible();
@@ -6639,7 +6777,7 @@ test.describe("conference settings", () => {
     await chair.goto(`/en/s/${ids.waits}#decision`);
     await expect(
       section.getByText(
-        /^The authors were told on .+: “Waitlisted”\. You can record the decision that ends the waiting list, accept or reject\. It is sent like the first one\.$/,
+        /^The authors were told on .+: “On the waiting list”\. You can record the decision that ends the waiting list, accept or reject\. It is sent like the first one\.$/,
       ),
     ).toBeVisible();
     await expect(

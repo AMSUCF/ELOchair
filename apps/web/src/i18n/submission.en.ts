@@ -11,6 +11,8 @@ export const submissionEn = {
   startSignInFirst: "Sign in to start a proposal.",
   startFormatChosen: "Selected format:",
   startLanguage: "Language of your abstract",
+  startNameHelp:
+    "Your account has no name yet. It is saved to your account and put on this proposal; you can change it in either place afterwards.",
   startMode: "How do you plan to take part?",
   startOwnRole: "Your role in this proposal",
   startPeopleRange: "This format takes {min} to {max} people. You add the others on the next page.",
@@ -40,7 +42,7 @@ export const submissionEn = {
   status_submitted: "Submitted",
   status_withdrawn: "Withdrawn",
   status_accepted: "Accepted",
-  status_waitlisted: "Waitlisted",
+  status_waitlisted: "On the waiting list",
   status_rejected: "Not accepted",
   status_confirmed: "Confirmed",
   status_published: "Published",
@@ -88,6 +90,15 @@ export const submissionEn = {
   entryBioHelpMax: "One bio, in whichever language you write it, of at most {max} words.",
   entryLink: "Link to a portfolio or website (optional)",
   entryLinkHelp: "One web address that starts with https://",
+  entryBioOver:
+    "This bio has {count} words: {over} more than the {max} the conference now allows. Shorten it with “Edit name, bio and link”, here.",
+  entryUseAccount: "Use what my account says",
+  entryUseAccountHelp:
+    "Something is missing here. “Use what my account says” fills in what is empty (your name, your affiliation, your bio) from your account, and replaces nothing that is written here. You read it before it is saved.",
+  entryAccountFilled:
+    "What was empty here has been filled in from your account. Read it, then press Save.",
+  entryAccountNothing:
+    "Your account has nothing for what is empty here. Type it here, or add it under “Your account” first.",
   entrySave: "Save",
   entryCancel: "Cancel",
   entryNoChanges: "There are no changes to save.",
@@ -119,6 +130,8 @@ export const submissionEn = {
     "This proposal was changed elsewhere, and has been loaded again. What you typed is still in the form: check it, then save again.",
   peopleNeedsMore:
     "This proposal has {count} of the {min} people it needs. Add {missing} more before you submit.",
+  peopleNeedsMoreSubmitted:
+    "This proposal has {count} of the {min} people it needs. It stays submitted, and the chairs see it as incomplete: add {missing} more.",
   peopleOfMax: "This proposal has {count} of the {max} people it can have.",
   peopleFull: "This proposal has all {max} people it can have.",
   peopleOnlyOne: "This format is for one person.",
@@ -134,6 +147,10 @@ export const submissionEn = {
     "No account uses this address yet. They will be sent an invitation by email, and make their account when they accept.",
   addressCheck_test_person:
     "This is one of this conference's test users. No email is sent: the invitation is kept on the page “Test users”.",
+  addressCheckYou: "This is your own address: you are already on this proposal.",
+  addressCheckConfirmed: "This person is already on this proposal, and has confirmed.",
+  addressCheckInvited:
+    "This person is already on this proposal: their invitation is waiting for an answer.",
   addressCheckInvalid: "Type a whole email address first, such as name@example.org.",
   addressCheckLimited:
     "Too many checks for now. Try again in a few minutes; you can send the invitation without checking.",
@@ -184,10 +201,13 @@ export const submissionEn = {
   unsavedDiscard: "Discard unsaved changes",
   unsavedDiscarded: "Unsaved changes discarded.",
   editAgreements: "Before submitting, please read and accept:",
+  invAgreements: "Before confirming, please read and accept:",
   editAgree: "I accept: {title}",
   editRead: "Read",
   editErrors: "Please fix the following before submitting:",
+  formErrors: "Please fix the following:",
   editReadOnly: "Only the owner can edit this proposal.",
+  editWithdrawn: "This proposal was withdrawn. It can be read here, and can no longer be changed.",
   editReadOnlyCoauthor:
     "Only the owner can edit this proposal. Under People, you can correct what it will print about you.",
   editInviteeIntro: "You have been invited to take part in this proposal.",
@@ -199,6 +219,8 @@ export const submissionEn = {
   editConfirm: "Confirm my participation",
   editDecline: "Decline",
   editDeadline: "Submissions close {date}.",
+  editDeadlinePast: "Submissions closed {date}.",
+  editDeadlineYours: "your time: {when}",
   editDeadlineSoon: "Submissions close in {hours} hours.",
   editYes: "Yes",
   editNo: "No",
@@ -339,6 +361,8 @@ export const submissionEn = {
     "This proposal has been submitted, and this change would leave it incomplete, so nothing was changed. The form says what would be missing.",
   filesNoConnection:
     "The site could not be reached, so nothing was done: the connection was lost on the way. Check your connection, then try again.",
+  filesBeforeSite:
+    "The server in front of the site refused this file before it reached the site, as too large for it. Try a smaller picture, and tell {email} what size it was.",
   filesUnreachable:
     "The site is not answering at the moment, so nothing was done. Try again in a few minutes.",
   filesDailyLimit:
@@ -348,6 +372,25 @@ export const submissionEn = {
   filesFailed:
     "Something went wrong on the site, not with your picture, and nothing was done. Try again in a few minutes; if it happens again, write to {email}.",
   issue_generic: "Check this value.",
+  // The same sentence as a person's card has for its link (entryLinkInvalid).
+  issue_wrong_kind_url:
+    "Enter one whole web address that starts with https://, such as https://example.org/portfolio, with no user name or password in it.",
+  issue_wrong_kind_number: "Enter a number.",
+  issue_unknown_option: "Choose one of the answers offered.",
+  issue_unknown_track: "Choose one of the conference's tracks, or none.",
+  issue_unknown_topic: "Choose among the conference's topics.",
+  issue_unknown_type: "Choose one of the conference's formats.",
+  issue_profile_name_required: "Enter your name.",
+  issue_profile_name_invalid:
+    "This name cannot be saved as written. Use one line with at least one letter or digit, at most {max} characters, without hidden formatting characters.",
+  issue_profile_affiliation_invalid:
+    "This affiliation cannot be saved as written. Use one line with at least one letter or digit, at most {max} characters, without hidden formatting characters.",
+  issue_profile_pronouns_invalid:
+    "These pronouns cannot be saved as written. Use one line with at least one letter, at most {max} characters, without hidden formatting characters.",
+  issue_profile_orcid:
+    "An ORCID iD is four groups of four digits with a hyphen between the groups, such as 0000-0002-1825-0097. The last character can be an X.",
+  issue_profile_bio_invalid:
+    "This bio cannot be saved as written. Use plain text of at most {max} characters.",
   issue_choose_country: "Choose a country from the list, or leave the field empty.",
   issue_choose_language:
     "Choose a language from the list, or type its name or its ISO 639 code and press Add. To add none, clear the field.",
@@ -368,6 +411,8 @@ export const submissionEn = {
     "Start typing, then choose a language from the list, or type its name and press Add. A language that is not in the list can be added by its ISO 639 code, such as nah. You can add up to {max}.",
   profileLanguagesFull:
     "You have chosen {max} languages, the most a profile can have. Remove one to add another.",
+  profileLanguagesMail:
+    "Emails to you are written in the first of English, Spanish or Portuguese in this list. If none of them is in it, they are written in the language you last used this site in.",
   profileLanguagesChosen: "Languages you have chosen",
   profileAdd: "Add",
   profileLanguageAdd: "Add language",
@@ -436,6 +481,9 @@ export const submissionEn = {
   manageListChanged:
     "The list has changed since it was loaded. Reload the page to see it as it is now.",
   manageExcluded: "{n} you cannot manage (your own or conflicted)",
+  manageShortAddress: "Short address: {address}",
+  manageCountsNote:
+    "“Proposals received” counts every proposal that was sent in, including those withdrawn since. Under consideration now: {submitted}; the Submissions list opens on these. “Drafts in progress” are proposals that were started and never sent in.",
   manageDrafts: "{n} drafts in progress",
   manageIncomplete: "{n} incomplete",
   managePending: "{n} with pending invitations",

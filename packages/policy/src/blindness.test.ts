@@ -1089,6 +1089,34 @@ describe("contributors and invitations", () => {
     );
   });
 
+  it("someone who is only invited is given what a confirmed person is, without anyone's address, and nothing more", () => {
+    // The page of someone who has confirmed shows them the whole form (the answers to the
+    // format's own questions and their pictures); the page of someone who is only invited
+    // does not. What each is GIVEN is decided here, and is pinned as it stands: an invited
+    // person's view is a confirmed person's without the addresses, key for key. Whatever a
+    // confirmed person is given from now on has to be decided for the invited one on purpose.
+    fc.assert(
+      fc.property(scenario, (s) => {
+        const b = build(s);
+        const invited = b.rec.contributions.find((c) => c.status === "invited");
+        const confirmedOne = b.rec.contributions.find((c) => c.status === "confirmed");
+        if (!invited || !confirmedOne) return;
+        const theirs = projectSubmission(asPerson(invited.personId), b.rec);
+        const whole = projectSubmission(asPerson(confirmedOne.personId), b.rec);
+        if (theirs?.view !== "invitee" || whole?.view !== "submitter") {
+          throw new Error(`views: ${theirs?.view}, ${whole?.view}`);
+        }
+        expect(theirs).toEqual({
+          ...whole,
+          view: "invitee",
+          contributors: whole.contributors.map((c) => ({ ...c, email: null })),
+        });
+        expect(Object.keys(theirs).sort()).toEqual(Object.keys(whole).sort());
+      }),
+      RUNS,
+    );
+  });
+
   it("someone who declined is no longer a contributor and sees nothing", () => {
     fc.assert(
       fc.property(scenario, (s) => {

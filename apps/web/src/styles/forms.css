@@ -370,6 +370,22 @@ legend {
 .filters label {
   display: grid;
   gap: 4px;
+  /* A list of choices is as wide as its longest choice unless it is told otherwise: with large
+     text on a narrow screen that was wider than the page, which then scrolled sideways. Each
+     filter is as wide as its column and no wider; a long choice is cut short in the closed
+     list and shown whole when the list is open. */
+  min-width: 0;
+}
+
+.filters select,
+.filters input {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.filters button {
+  max-width: 100%;
 }
 
 @media (min-width: 40rem) {

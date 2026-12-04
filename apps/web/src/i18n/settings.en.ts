@@ -7,6 +7,8 @@ export const settingsEn = {
     "Change the conference's details, dates, limits and texts here, how proposals are reviewed, the wording of the emails the app sends, and the agreements people accept. You review every change before it is saved, and each save is recorded.",
   settingsScopeNote:
     "Formats, fields, languages, review pools, criteria and agreements are added or removed by importing a configuration on the server, not here.",
+  settingsLanguagesNote:
+    "Every text has a box for each language the site is shown in: English, Español and Português. Only the conference's main language, {language}, must be written. A text left empty in another language is shown to its readers in {language}.",
   settingsSectionConference: "The conference",
   settingsSectionDeadlines: "Deadlines",
   settingsSectionRules: "Rules",
@@ -255,6 +257,9 @@ export const settingsEn = {
   settingsReview: "Review changes",
   settingsNothingChanged: "Nothing has been changed.",
   settingsUnsaved: "Values changed and not saved yet: {n}.",
+  settingsBackToEditing: "Back to editing",
+  settingsDiscardConfirm:
+    "Discard everything typed here and not saved? The settings stay as they were last saved.",
   settingsReviewTitle: "Review your changes",
   settingsReviewIntro: "Nothing is saved until you press “Save changes”.",
   settingsChangeFromTo: "from “{before}” to “{after}”",
@@ -278,6 +283,8 @@ export const settingsEn = {
     "Of these, {n} are your own or ones you have a conflict with; another chair can open them.",
   settingsWarnDrafts:
     "Drafts that would have a new problem to fix before they can be submitted: {n}.",
+  settingsWarnLongBios:
+    "Bios on submitted proposals that would be longer than the new limit: {n}. Nothing is blocked: those proposals stay valid and submitted. Each such card shows a note that asks to shorten the bio: to the proposal's owner, and on their own card to the person, once they have confirmed.",
   settingsWarnCloses:
     "This closes the call as soon as you save: nobody will be able to start, edit or submit a proposal, or confirm an invitation to one.",
   settingsWarnOpens: "This opens the call as soon as you save.",

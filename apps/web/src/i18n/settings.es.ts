@@ -9,6 +9,8 @@ export const settingsEs: Record<keyof typeof settingsEn, string> = {
     "Cambia aquí los datos, las fechas, los límites y los textos del congreso, cómo se revisan las propuestas, la redacción de los correos que envía la aplicación y los acuerdos que aceptan las personas. Revisas cada cambio antes de guardarlo, y cada guardado queda registrado.",
   settingsScopeNote:
     "Los formatos, los campos, los idiomas, los grupos de revisión, los criterios y los acuerdos se añaden o se quitan importando una configuración en el servidor, no aquí.",
+  settingsLanguagesNote:
+    "Cada texto tiene una casilla para cada idioma en que se muestra el sitio: English, Español y Português. Solo es obligatorio escribirlo en el idioma principal del congreso, {language}. Un texto que se deja vacío en otro idioma se muestra a quienes lo leen en {language}.",
   settingsSectionConference: "El congreso",
   settingsSectionDeadlines: "Plazos",
   settingsSectionRules: "Reglas",
@@ -266,6 +268,9 @@ export const settingsEs: Record<keyof typeof settingsEn, string> = {
   settingsReview: "Revisar los cambios",
   settingsNothingChanged: "No se ha cambiado nada.",
   settingsUnsaved: "Valores cambiados y aún sin guardar: {n}.",
+  settingsBackToEditing: "Volver a editar",
+  settingsDiscardConfirm:
+    "¿Descartar todo lo escrito aquí y no guardado? La configuración queda como se guardó por última vez.",
   settingsReviewTitle: "Revisa tus cambios",
   settingsReviewIntro: "No se guarda nada hasta que pulses «Guardar los cambios».",
   settingsChangeFromTo: "de «{before}» a «{after}»",
@@ -289,6 +294,8 @@ export const settingsEs: Record<keyof typeof settingsEn, string> = {
     "De ellas, {n} son tuyas o tienes un conflicto con ellas; otra persona de la presidencia puede abrirlas.",
   settingsWarnDrafts:
     "Borradores que tendrían un problema nuevo por resolver antes de poder enviarse: {n}.",
+  settingsWarnLongBios:
+    "Biografías de propuestas enviadas que superarían el nuevo límite: {n}. No se bloquea nada: esas propuestas siguen siendo válidas y siguen enviadas. Cada una de esas fichas muestra una nota que pide acortar la biografía: a quien creó la propuesta y, en su propia ficha, a la persona, una vez que ha confirmado.",
   settingsWarnCloses:
     "Esto cierra la convocatoria en cuanto guardes: nadie podrá iniciar, editar ni enviar una propuesta, ni confirmar una invitación a una.",
   settingsWarnOpens: "Esto abre la convocatoria en cuanto guardes.",

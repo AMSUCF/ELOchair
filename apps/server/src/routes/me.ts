@@ -4,6 +4,7 @@ import {
   isCallOpen,
   NotificationChoicesInput,
   ProfileInput,
+  ProfileNameInput,
 } from "@elochair/schema";
 import { and, eq, exists, inArray, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
@@ -18,11 +19,12 @@ import {
   getPerson,
   listConferences,
   loadSubmissionRecords,
+  rememberSiteLanguage,
 } from "../repo";
 import { readEmailChoices, saveEmailChoices } from "../services/notifications";
 import { myReviews } from "../services/reviews";
 import { ownCapCount } from "../services/submissions";
-import { person, Refusal, writer } from "./common";
+import { person, Refusal, siteLanguage, writer } from "./common";
 import { answerInvitation } from "./invitations";
 
 /** Your submissions (and invitations), grouped with what you need to know about each call. */
@@ -84,7 +86,9 @@ export const meRoutes = new Hono<AppEnv>()
     const { db } = c.get("deps");
     if (viewer.kind === "public") return c.json({ error: "unauthenticated" }, 401);
 
-    const slugs = new Map((await listConferences(db)).map((k) => [k.id, k.slug]));
+    const conferences = await listConferences(db);
+    const slugs = new Map(conferences.map((k) => [k.id, k.slug]));
+    const byId = new Map(conferences.map((k) => [k.id, k]));
     if (viewer.kind === "agent") {
       return c.json({
         kind: "agent",
@@ -98,11 +102,33 @@ export const meRoutes = new Hono<AppEnv>()
       kind: "person",
       person: p && projectSelf(viewer, p),
       siteAdmin: viewer.siteAdmin,
-      roles: viewer.grants.map((g) => ({
-        conference: slugs.get(g.conferenceId) ?? null,
-        role: g.role,
-        scope: g.scope,
-      })),
+      // Each role of theirs, with what the account page calls it: the conference by its
+      // title, and what the role is for (a reviewer's committees, a track chair's tracks) by
+      // their names. Their own roles, at conferences they hold one at: nothing else is read.
+      roles: viewer.grants.map((g) => {
+        const config = byId.get(g.conferenceId)?.config;
+        const named =
+          g.role === "reviewer"
+            ? config?.reviewPools
+            : g.role === "track_chair"
+              ? config?.tracks
+              : undefined;
+        return {
+          conference: slugs.get(g.conferenceId) ?? null,
+          role: g.role,
+          scope: g.scope,
+          ...(config
+            ? {
+                title: config.title,
+                defaultLanguage: config.defaultLanguage,
+                scopeNames: g.scope.map((key) => ({
+                  key,
+                  name: named?.find((x) => x.key === key)?.name ?? null,
+                })),
+              }
+            : {}),
+        };
+      }),
       // Test people (spec 04): the conference this person is a test person of, and whether
       // this is a chair's session acting as them. A page reads the first to know that the
       // call does not bind them there; the frame reads the second, from /menu.
@@ -211,8 +237,32 @@ export const meRoutes = new Hono<AppEnv>()
       personId: viewer.personId,
       input,
       acting: viewer.acting,
+      // Answered in the app, by the person themself (or as the test person a chair views as,
+      // whose row it then is).
+      language: { own: true, page: siteLanguage(c), invitation: null },
     });
     return c.json({ answer });
+  })
+  // The name alone (review of pull request 68, RC-github---amsucf-elochair-68-007). The start
+  // form asks someone whose account has no name for it. It used to send the whole profile
+  // back as the page had been shown it, and so put back whatever was saved since in another
+  // tab. One field is written here; the rest of the row is not read from the request at all.
+  .put("/profile/name", async (c) => {
+    const viewer = writer(c);
+    const { displayName } = ProfileNameInput.parse(await c.req.json());
+    const { db } = c.get("deps");
+    const before = await getPerson(db, viewer.personId);
+    await db.update(people).set({ displayName }).where(eq(people.id, viewer.personId));
+    // Their own request, signed in as them: the language of the page is remembered.
+    await rememberSiteLanguage(db, viewer.personId, siteLanguage(c));
+    const after = await getPerson(db, viewer.personId);
+    await audit(db, viewer, {
+      action: "person.profile_updated",
+      targetType: "person",
+      targetId: viewer.personId,
+      details: { changed: before?.displayName === after?.displayName ? [] : ["displayName"] },
+    });
+    return c.json(after && projectSelf(viewer, after));
   })
   .put("/profile", async (c) => {
     const viewer = writer(c);
@@ -231,6 +281,9 @@ export const meRoutes = new Hono<AppEnv>()
         bios: input.bios,
       })
       .where(eq(people.id, viewer.personId));
+    // The language of the page the profile was saved on is the language of their mail where
+    // the languages they list name none of the three (mailLanguageFor in packages/schema).
+    await rememberSiteLanguage(db, viewer.personId, siteLanguage(c));
     const after = await getPerson(db, viewer.personId);
     const changed =
       before && after

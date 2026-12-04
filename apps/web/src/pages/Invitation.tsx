@@ -336,7 +336,7 @@ function Answer({
             )}
             {info.agreements.length > 0 && (
               <fieldset>
-                <legend>{t("editAgreements")}</legend>
+                <legend>{t("invAgreements")}</legend>
                 {info.agreements.map((a) => (
                   <div key={a.key} className="agreement">
                     <label className="choice">

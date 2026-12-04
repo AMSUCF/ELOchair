@@ -13,6 +13,8 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   startSignInFirst: "Entre para começar uma proposta.",
   startFormatChosen: "Formato escolhido:",
   startLanguage: "Idioma do resumo",
+  startNameHelp:
+    "A sua conta ainda não tem nome. É guardado na sua conta e posto nesta proposta; depois pode alterá-lo em qualquer das duas.",
   startMode: "Como pretende participar?",
   startOwnRole: "O seu papel nesta proposta",
   startPeopleRange:
@@ -92,6 +94,15 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   entryBioHelpMax: "Uma só biografia, no idioma em que a escrever, com {max} palavras no máximo.",
   entryLink: "Ligação para um portefólio ou sítio web (opcional)",
   entryLinkHelp: "Um só endereço web que comece por https://",
+  entryBioOver:
+    "Esta biografia tem {count} palavras: mais {over} do que as {max} que o congresso permite agora. Encurte-a com «Editar nome, biografia e ligação», aqui.",
+  entryUseAccount: "Usar o que diz a minha conta",
+  entryUseAccountHelp:
+    "Falta aqui alguma coisa. «Usar o que diz a minha conta» preenche o que está vazio (o seu nome, a sua instituição, a sua biografia) com o que diz a sua conta, e não substitui nada do que já está escrito aqui. Leia o texto antes de o guardar.",
+  entryAccountFilled:
+    "O que estava vazio aqui foi preenchido com o que diz a sua conta. Leia-o e prima Guardar.",
+  entryAccountNothing:
+    "A sua conta não tem nada para o que está vazio aqui. Escreva-o aqui, ou acrescente-o antes em «A sua conta».",
   entrySave: "Guardar",
   entryCancel: "Cancelar",
   entryNoChanges: "Não há alterações para guardar.",
@@ -123,6 +134,8 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
     "Esta proposta foi alterada noutro lugar e voltou a ser carregada. O que escreveu continua no formulário: reveja-o e guarde de novo.",
   peopleNeedsMore:
     "Esta proposta tem {count} das {min} pessoas de que precisa. Acrescente mais {missing} antes de a submeter.",
+  peopleNeedsMoreSubmitted:
+    "Esta proposta tem {count} das {min} pessoas de que precisa. Continua submetida, e quem preside vê-a como incompleta: acrescente mais {missing}.",
   peopleOfMax: "Esta proposta tem {count} das {max} pessoas que pode ter.",
   peopleFull: "Esta proposta já tem as {max} pessoas que pode ter.",
   peopleOnlyOne: "Este formato é para uma só pessoa.",
@@ -138,6 +151,9 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
     "Nenhuma conta usa ainda este endereço. A pessoa receberá um convite por email, e criará a sua conta ao aceitá-lo.",
   addressCheck_test_person:
     "É um dos utilizadores de teste deste congresso. Não é enviado nenhum email: o convite fica guardado na página «Utilizadores de teste».",
+  addressCheckYou: "Este é o seu próprio endereço: já está nesta proposta.",
+  addressCheckConfirmed: "Esta pessoa já está nesta proposta, e confirmou.",
+  addressCheckInvited: "Esta pessoa já está nesta proposta: o convite aguarda resposta.",
   addressCheckInvalid: "Escreva primeiro um endereço de email completo, como nome@example.org.",
   addressCheckLimited:
     "Demasiadas verificações por agora. Tente novamente dentro de alguns minutos; pode enviar o convite sem verificar.",
@@ -191,10 +207,13 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   unsavedDiscard: "Descartar as alterações por guardar",
   unsavedDiscarded: "Alterações por guardar descartadas.",
   editAgreements: "Antes de submeter, leia e aceite:",
+  invAgreements: "Antes de confirmar, leia e aceite:",
   editAgree: "Aceito: {title}",
   editRead: "Ler",
   editErrors: "Corrija o seguinte antes de submeter:",
+  formErrors: "Corrija o seguinte:",
   editReadOnly: "Só quem criou a proposta a pode editar.",
+  editWithdrawn: "Esta proposta foi retirada. Pode ser lida aqui, e já não pode ser alterada.",
   editReadOnlyCoauthor:
     "Só quem criou a proposta a pode editar. Em Pessoas pode corrigir o que ela vai imprimir sobre si.",
   editInviteeIntro: "Foi convidado/a a participar nesta proposta.",
@@ -206,6 +225,8 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   editConfirm: "Confirmar a minha participação",
   editDecline: "Recusar",
   editDeadline: "As submissões encerram a {date}.",
+  editDeadlinePast: "As submissões encerraram a {date}.",
+  editDeadlineYours: "a sua hora: {when}",
   editDeadlineSoon: "As submissões encerram dentro de {hours} horas.",
   editYes: "Sim",
   editNo: "Não",
@@ -349,6 +370,8 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
     "Esta proposta já foi submetida e esta alteração deixá-la-ia incompleta, por isso nada foi alterado. O formulário diz o que ficaria em falta.",
   filesNoConnection:
     "Não foi possível chegar ao sítio, por isso nada foi feito: a ligação perdeu-se pelo caminho. Verifique a sua ligação e tente de novo.",
+  filesBeforeSite:
+    "O servidor que está à frente do sítio recusou este ficheiro antes de ele chegar ao sítio, por ser demasiado grande para ele. Experimente uma imagem mais pequena, e diga a {email} que tamanho tinha.",
   filesUnreachable:
     "O sítio não está a responder neste momento, por isso nada foi feito. Tente de novo dentro de alguns minutos.",
   filesDailyLimit:
@@ -358,6 +381,25 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   filesFailed:
     "Algo falhou no sítio, não na sua imagem, e nada foi feito. Tente de novo dentro de alguns minutos; se voltar a acontecer, escreva para {email}.",
   issue_generic: "Verifique este valor.",
+  // A mesma frase que a ficha de uma pessoa tem para a sua ligação (entryLinkInvalid).
+  issue_wrong_kind_url:
+    "Escreva um só endereço web completo que comece por https://, como https://example.org/portefolio, sem nome de utilizador nem palavra-passe.",
+  issue_wrong_kind_number: "Escreva um número.",
+  issue_unknown_option: "Escolha uma das respostas oferecidas.",
+  issue_unknown_track: "Escolha um dos eixos do congresso, ou nenhum.",
+  issue_unknown_topic: "Escolha entre os temas do congresso.",
+  issue_unknown_type: "Escolha um dos formatos do congresso.",
+  issue_profile_name_required: "Escreva o seu nome.",
+  issue_profile_name_invalid:
+    "Este nome não pode ser guardado assim. Use uma só linha com pelo menos uma letra ou um algarismo, no máximo {max} caracteres, sem caracteres de formatação ocultos.",
+  issue_profile_affiliation_invalid:
+    "Esta instituição não pode ser guardada assim. Use uma só linha com pelo menos uma letra ou um algarismo, no máximo {max} caracteres, sem caracteres de formatação ocultos.",
+  issue_profile_pronouns_invalid:
+    "Estes pronomes não podem ser guardados assim. Use uma só linha com pelo menos uma letra, no máximo {max} caracteres, sem caracteres de formatação ocultos.",
+  issue_profile_orcid:
+    "Um identificador ORCID são quatro grupos de quatro algarismos separados por hífenes, como 0000-0002-1825-0097. O último carácter pode ser um X.",
+  issue_profile_bio_invalid:
+    "Esta biografia não pode ser guardada assim. Use texto simples, com {max} caracteres no máximo.",
   issue_choose_country: "Escolha um país da lista ou deixe o campo vazio.",
   issue_choose_language:
     "Escolha um idioma da lista, ou escreva o nome ou o código ISO 639 e prima Acrescentar. Para não acrescentar nenhum, esvazie o campo.",
@@ -378,6 +420,8 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
     "Comece a escrever e escolha um idioma na lista, ou escreva o nome e prima Acrescentar. Um idioma que não esteja na lista pode ser acrescentado pelo seu código ISO 639, como nah. Pode acrescentar até {max}.",
   profileLanguagesFull:
     "Escolheu {max} idiomas, o máximo de um perfil. Remova um para acrescentar outro.",
+  profileLanguagesMail:
+    "Os emails que recebe são escritos no primeiro dos idiomas desta lista que seja português, inglês ou espanhol. Se nenhum deles estiver na lista, são escritos no idioma em que usou este site pela última vez.",
   profileLanguagesChosen: "Idiomas que escolheu",
   profileAdd: "Acrescentar",
   profileLanguageAdd: "Acrescentar idioma",
@@ -447,6 +491,9 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   manageListChanged:
     "A lista mudou desde que foi carregada. Recarregue a página para a ver como está agora.",
   manageExcluded: "{n} que não pode gerir (próprias ou em conflito)",
+  manageShortAddress: "Endereço curto: {address}",
+  manageCountsNote:
+    "«Propostas recebidas» conta todas as propostas que foram submetidas, incluindo as que foram retiradas depois. Em apreciação agora: {submitted}; a lista de Submissões abre com estas. Os «rascunhos em curso» são propostas que foram começadas e nunca submetidas.",
   manageDrafts: "{n} rascunhos em curso",
   manageIncomplete: "{n} incompletas",
   managePending: "{n} com convites pendentes",

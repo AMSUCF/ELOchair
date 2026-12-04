@@ -54,7 +54,10 @@ describe("the made-up values an email is previewed with", () => {
     ]);
     // The words the server supplies are the server's own.
     expect([en.role, es.role, pt.role]).toEqual(["co-author", "coautoría", "coautoria"]);
-    expect([en.answer, es.answer]).toEqual(["confirmed", "confirmó su participación en"]);
+    expect([en.answer, es.answer]).toEqual([
+      "confirmed taking part in",
+      "confirmó su participación en",
+    ]);
   });
 
   it("take from the conference what the conference supplies, as the server writes it", () => {

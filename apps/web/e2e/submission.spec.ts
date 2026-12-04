@@ -660,6 +660,34 @@ async function expectAddressFieldRules(page: Page) {
     expect(checks.slice(asked)).toEqual(["e2e-other-window@example.org"]);
   });
 
+  await test.step("the owner's own address: the page knows, asks nobody, and sends nothing", async () => {
+    // Checking one's own address said only that it has an account (the live pass of
+    // 2026-12-04, item 16). The page lists who is on the proposal: it says so itself, without
+    // a request, and "Send invitation" is not available while that address is in the field.
+    const mine = (
+      (await (await page.request.get("/api/me")).json()) as {
+        person: { email: string };
+      }
+    ).person.email;
+    const asked = checks.length;
+    await address.fill(mine.toUpperCase());
+    await page.keyboard.press("Enter");
+    await expect(answer).toHaveText("This is your own address: you are already on this proposal.");
+    const send = page.getByRole("button", { name: "Send invitation", exact: true });
+    await expect(send).toHaveAttribute("aria-disabled", "true");
+    await expect(send).toHaveAttribute("aria-describedby", "address-check");
+    // Pressed all the same (the button keeps its place and the focus): nothing is sent.
+    await send.click({ force: true });
+    await settled(page);
+    expect(checks).toHaveLength(asked);
+    await expect(page.locator(".people > li")).toHaveCount(1);
+    await expect(page.getByText("That person is already listed.")).toHaveCount(0);
+    // Another address in the field: the button is available again.
+    await address.fill("e2e-someone-new@example.org");
+    await expect(send).not.toHaveAttribute("aria-disabled", "true");
+    await expect(answer).toHaveText("");
+  });
+
   await test.step("closing the form asks nothing, and a late answer says nothing", async () => {
     // By "Close", with an address that was not asked about: nothing is asked for it.
     await address.fill("e2e-close-unasked@example.org");
@@ -1031,11 +1059,15 @@ test("a panel of three: one invitee declines and is replaced", async ({
 
   await answerByLink(browser, request, "e2e-panelist-one@example.org", "decline");
   // The owner hears about the decline at once.
-  expect((await latestMail(request, owner)).subject).toContain("declined your proposal");
+  expect((await latestMail(request, owner)).subject).toContain(
+    "declined to take part in your proposal",
+  );
   await answerByLink(browser, request, "e2e-panelist-two@example.org", "confirm", {
     name: "Panelist Two",
   });
-  expect((await latestMail(request, owner)).subject).toContain("confirmed your proposal");
+  expect((await latestMail(request, owner)).subject).toContain(
+    "confirmed taking part in your proposal",
+  );
 
   await page.reload();
   await addPerson(page);
@@ -1148,7 +1180,29 @@ test("a workshop says how many people it is for, within the call's 15 to 30", as
   // arrive signed out, choose the workshop on the conference's page, and sign in on the start
   // page with the emailed link, which brings them back to it with the workshop chosen.
   await signInToStart(page, request, "e2e-workshop@example.org", "Workshop");
-  await setName(page, "Wanda Workshop");
+  // This person signed in a moment ago, and their account has no name. The start form asks
+  // for it, once: before, nobody did, and the new proposal listed its owner as "No name yet"
+  // (the user tests of 2026-12-04, problem 4). Pressed with nothing filled in, the list of
+  // what to fix names each thing: the name in its own sentence, and the question about
+  // taking part by its label (problem 3; it used to read "This is required." and no more).
+  const account = "Your name, as it should appear *";
+  await expect(page.getByLabel(account)).toBeVisible();
+  await expect(
+    page.getByText(
+      "Your account has no name yet. It is saved to your account and put on this proposal; you can change it in either place afterwards.",
+    ),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Start: Workshop" }).click();
+  const toFix = page.locator(".error-summary");
+  await expect(toFix).toBeFocused();
+  await expect(toFix.getByRole("link")).toHaveText([
+    "Enter your name.",
+    "How do you plan to take part: This is required.",
+  ]);
+  await toFix.getByRole("link", { name: "Enter your name." }).click();
+  await expect(page.getByLabel(account)).toBeFocused();
+  // Nothing was started: the page is still the start form.
+  await expect(page).toHaveURL(/\/submit\?format=/);
   await page.goto(`/en/c/${CALL}`);
   // What the start page is told about the call: the formats below are held to it.
   const told = page
@@ -1354,8 +1408,31 @@ test("a workshop says how many people it is for, within the call's 15 to 30", as
   await expect(chosen.getByText("Selected format: Workshop")).toBeFocused();
   await expect(page.getByRole("radio", { name: "Online" })).toBeChecked();
   await page.getByRole("radio", { name: "In person" }).check();
+  // Their name, typed here: it is saved to their account and is on the proposal's card for
+  // them from the first moment, and the header names them by it.
+  await page.getByLabel(account).fill("Wanda Workshop");
+  // What is typed there is kept in this browser like any other form's writing (review of pull
+  // request 68, RC-github---amsucf-elochair-68-006: it was lost on a reload). The page is loaded again, the format
+  // chosen again, and the name is in its field; it is kept under this person and no other.
+  await expect
+    .poll(async () => (await unsavedKeys(page)).filter((k) => k.endsWith(":start-name")))
+    .toHaveLength(1);
+  await page.reload();
+  await list.getByRole("button", { name: /^Workshop · / }).click();
+  await expect(page.getByLabel(account)).toHaveValue("Wanda Workshop");
+  await page.getByRole("radio", { name: "In person" }).check();
   await page.getByRole("button", { name: "Start: Workshop" }).click();
   await expect(page).toHaveURL(/\/en\/s\/[0-9a-f-]+$/);
+  // Saved to the account and on the proposal: nothing of it is kept in the browser any more.
+  expect((await unsavedKeys(page)).filter((k) => k.endsWith(":start-name"))).toEqual([]);
+  const own = page.getByRole("region", { name: "People" }).locator(".people > li");
+  await expect(own).toHaveCount(1);
+  await expect(own.locator("strong", { hasText: "Wanda Workshop" })).toBeVisible();
+  await expect(own.getByText("No name yet")).toHaveCount(0);
+  await expect(
+    page.locator(".site-header").getByRole("link", { name: "Your account: Wanda Workshop" }),
+  ).toBeVisible();
+  const proposal = new URL(page.url()).pathname;
 
   await page.getByLabel("Title").fill("Mapping attention by hand");
   await page.getByLabel("Description of the workshop and its goals (anonymized)").fill(words(180));
@@ -1390,6 +1467,59 @@ test("a workshop says how many people it is for, within the call's 15 to 30", as
   await acceptAgreements(page);
   await page.getByRole("button", { name: "Submit proposal" }).click();
   await expect(page.getByText("Submitted. A receipt is on its way")).toBeVisible();
+
+  // What they add to their account afterwards reaches no card by itself: a card is the
+  // proposal's own. On their own card one button fills what is empty from their account
+  // (problem 4): here an affiliation and a bio, on a proposal that is submitted already.
+  const useAccount = own.getByRole("button", { name: "Use what my account says" });
+  await expectTouchTarget(useAccount);
+  // The account has nothing for what is empty yet, and the card says so and stays closed.
+  await useAccount.click();
+  await expect(
+    page.getByText(
+      "Your account has nothing for what is empty here. Type it here, or add it under “Your account” first.",
+    ),
+  ).toBeVisible();
+  await expect(page.getByRole("form", { name: /^Name, affiliation, bio and link/ })).toHaveCount(0);
+  await page.goto("/en/me");
+  await page.getByLabel("Affiliation", { exact: true }).fill("Taller Inventado");
+  await page.getByLabel("Bio in English").fill("Wanda draws maps of attention.");
+  await page.getByRole("button", { name: "Save profile" }).click();
+  await expect(page.getByText("Profile saved.")).toBeVisible();
+  await page.goto(proposal);
+  await expect(own.getByText("No bio yet.")).toBeVisible();
+  await expect(own.getByText("Taller Inventado")).toHaveCount(0);
+  let entrySaves = 0;
+  page.on("request", (r) => {
+    if (r.method() === "PUT" && r.url().endsWith("/entry")) entrySaves += 1;
+  });
+  await useAccount.click();
+  // The form opens with what was empty filled in, as if it were typed: nothing is saved
+  // until they have read it and pressed Save, and the name that was there is untouched.
+  const mine = page.getByRole("form", { name: "Name, affiliation, bio and link: Wanda Workshop" });
+  await expect(mine.getByLabel("Name, as it should appear in the program *")).toHaveValue(
+    "Wanda Workshop",
+  );
+  await expect(mine.getByLabel("Affiliation (optional)")).toHaveValue("Taller Inventado");
+  await expect(mine.getByLabel("Bio (optional)")).toHaveValue("Wanda draws maps of attention.");
+  await expect(
+    page.getByText(
+      "What was empty here has been filled in from your account. Read it, then press Save.",
+    ),
+  ).toBeVisible();
+  expect(entrySaves).toBe(0);
+  await expectAccessible(page);
+  await expectNoHorizontalScroll(page);
+  await mine.getByRole("button", { name: "Save" }).click();
+  await expect(
+    page.getByText("Saved what the program will print about Wanda Workshop."),
+  ).toBeVisible();
+  expect(entrySaves).toBe(1);
+  await expect(own.getByText("Taller Inventado")).toBeVisible();
+  await expect(own.getByText("Wanda draws maps of attention.")).toBeVisible();
+  // The card lacks nothing an account can give now: the button is gone.
+  await expect(useAccount).toHaveCount(0);
+  await expect(page.locator(".badge.status-submitted")).toBeVisible();
 });
 
 test("invitees answer in the app: asked for their own name, one confirms then leaves, one declines", async ({
@@ -2083,6 +2213,52 @@ test("the owner keeps each person's name, bio and link on the proposal, and a co
   await expect(page.getByText("Submitted. A receipt is on its way")).toBeVisible();
   // Submitted work is still its people's to keep: the form is still offered.
   await expect(edit("Leo Longbio")).toBeVisible();
+
+  // A bio that is longer than the conference allows now (the chairs lowered the limit after
+  // it was saved) says so on its own card, with the way to shorten it right under the note:
+  // to whoever can correct that card (review of pull request 68, RC-github---amsucf-elochair-68-001: the settings
+  // screen promised each person a note on their card, and a co-author's page had none). The
+  // lower limit is told to these two pages only, in the page: the call's stored limit is the
+  // other tests' too.
+  // (A proposal's page is told its conference with the proposal: that answer is the one changed.)
+  const ITS_CONFERENCE = "**/api/submissions/*/conference";
+  const lowered = (p: Page) =>
+    p.route(ITS_CONFERENCE, async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { config: { rules: { bio?: object } } };
+      body.config.rules.bio = { ...body.config.rules.bio, maxWords: 3 };
+      await route.fulfill({ response, json: body });
+    });
+  const NOTE =
+    /^This bio has \d+ words: \d+ more than the 3 the conference now allows\. Shorten it with “Edit name, bio and link”, here\.$/;
+  // The owner's page: every card whose bio is over it, since the owner can correct each.
+  await lowered(page);
+  await page.reload();
+  await expect(card("Bianca Bio Owner").getByText(NOTE)).toBeVisible();
+  await expect(card("Leo Longbio").getByText(NOTE)).toHaveText(
+    "This bio has 8 words: 5 more than the 3 the conference now allows. Shorten it with “Edit name, bio and link”, here.",
+  );
+  await expect(edit("Leo Longbio")).toHaveAttribute("aria-describedby", /bio-over$/);
+  await expectAccessible(page);
+  await expectNoHorizontalScroll(page);
+  await page.unroute(ITS_CONFERENCE);
+  // The co-author's page: on their own card, and on nobody else's (the owner's bio is over
+  // the limit too, and is not theirs to correct).
+  const leo = await newPhone(browser);
+  await leo.context().addCookies(coSession);
+  await lowered(leo);
+  await leo.goto(path);
+  const leosCard = leo
+    .locator(".people > li")
+    .filter({ has: leo.locator("strong", { hasText: "Leo Longbio" }) });
+  await expect(leosCard.getByText(NOTE)).toBeVisible();
+  await expect(leo.getByText(NOTE)).toHaveCount(1);
+  await expectTouchTarget(
+    leosCard.getByRole("button", { name: "Edit name, bio and link: Leo Longbio" }),
+  );
+  await expectAccessible(leo);
+  await expectNoHorizontalScroll(leo);
+  await leo.close();
   // The two of them stay signed in for the test below: sign-in links are rationed.
   bioSessions = { owner: await page.context().cookies(), co: coSession };
 });
@@ -3242,6 +3418,50 @@ test("a chair finds the submissions, opens one and downloads both CSV files", as
     "A garden of forking links",
   ];
   for (const title of titles) await expect(page.getByRole("link", { name: title })).toBeVisible();
+
+  // The filters fit the narrowest screen with the text at twice its size: each is as wide as
+  // the page and no wider (the user tests of 2026-12-04, problem 7: the page was 481 pixels
+  // wide in a window of 320, and "Apply filters" was cut off).
+  const filters = page.getByRole("form", { name: "Filters" });
+  const searchBox = filters.getByLabel("Search titles");
+  const statusBox = filters.getByLabel("Status");
+  const applyFilters = filters.getByRole("button", { name: "Apply filters" });
+  await expectFitsLargeText(page);
+  // They are kept in the page's address (problem 9): a filtered list can be reloaded,
+  // bookmarked and sent to a co-chair. The search minds neither capitals nor accents.
+  await statusBox.selectOption({ label: "All" });
+  await searchBox.fill("PO\u00C9MS that");
+  await applyFilters.click();
+  await expect(page).toHaveURL(
+    new RegExp(`/en/c/${CALL}/submissions\\?status=all&q=PO%C3%89MS\\+that$`),
+  );
+  // The same page, listing something else: the focus stays on the button that was pressed.
+  await expect(applyFilters).toBeFocused();
+  await expect(page.getByRole("link", { name: "Poems that read their readers" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Panel on platforms" })).toHaveCount(0);
+  // The two exports are of what the address shows.
+  await expect(page.getByRole("link", { name: "Download proposals (CSV)" })).toHaveAttribute(
+    "href",
+    /\/submissions\.csv\?q=PO%C3%89MS\+that$/,
+  );
+  // Loaded again, and opened in another tab as a co-chair would open a link they were sent:
+  // the same list, with the controls saying what it is filtered by.
+  await page.reload();
+  await expect(page.getByRole("link", { name: "Poems that read their readers" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Panel on platforms" })).toHaveCount(0);
+  await expect(searchBox).toHaveValue("PO\u00C9MS that");
+  await expect(statusBox).toHaveValue("");
+  await expectFitsLargeText(page);
+  const coChairs = await page.context().newPage();
+  await coChairs.goto(page.url());
+  await expect(coChairs.getByRole("link", { name: "Poems that read their readers" })).toBeVisible();
+  await expect(coChairs.getByRole("link", { name: "Panel on platforms" })).toHaveCount(0);
+  await expect(coChairs.getByLabel("Search titles")).toHaveValue("PO\u00C9MS that");
+  await coChairs.close();
+  // An address that asks for what is no status and no format is the list as it opens.
+  await page.goto(`/en/c/${CALL}/submissions?status=nonsense&type=Not%20A%20Key`);
+  await expect(statusBox).toHaveValue("submitted");
+  for (const title of titles) await expect(page.getByRole("link", { name: title })).toBeVisible();
   // Problems are named in the interface language, never as codes (the panel is a person short).
   const card = (title: string) =>
     page.locator("ul.cards > li").filter({ has: page.getByRole("link", { name: title }) });
@@ -3370,6 +3590,8 @@ test("a chair finds the submissions, opens one and downloads both CSV files", as
   // The overview counts what was sent in; only the list's status line says what is shown.
   await page.goto("/en/c/sandbox/manage");
   await expect(page.getByText(/^Proposals received: \d+$/)).toBeVisible();
+  // The conference's short address, as its chairs can hand it out.
+  await expect(page.getByText(/^Short address: http:\/\/localhost:\d+\/sbx$/)).toBeVisible();
   await expect(page.getByText(/\d+ shown$/)).toHaveCount(0);
   await page.goto("/en/c/sandbox/submissions");
   const listed = ((await (await firstPage).json()) as { items: { id: string }[] }).items;

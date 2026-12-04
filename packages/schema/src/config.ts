@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ALIAS, isReservedSegment, MOST_ALIASES } from "./aliases";
 import { FILE_KINDS, FILES } from "./files";
 import { LanguageCode, LocalizedText } from "./i18n";
 import { LIMITS, REVIEW_EMAILS } from "./limits";
@@ -274,6 +275,10 @@ export type ConfigIssueCode =
   | "dates_order"
   | "final_before_conference"
   | "agreement_needs_text_or_link"
+  /** A short address: a word the app keeps, another's or listed twice, or a conference's slug. */
+  | "alias_reserved"
+  | "alias_taken"
+  | "alias_is_slug"
   | MessageProblemCode;
 
 /**
@@ -367,6 +372,18 @@ const Messages = z
 
 const ConferenceConfigShape = z.object({
   slug: z.string().regex(/^[a-z0-9-]+$/, "use lowercase letters, digits and hyphens"),
+  /**
+   * Short addresses of the conference ("elo27": the site's address followed by one of these
+   * leads to its page; aliases.ts). The slug is not one of them and stays what it is. None may
+   * be a word the app keeps for itself, and none may be listed twice; that no other
+   * conference has it, and that it is no conference's slug, is checked where a configuration
+   * is stored (aliasConflicts), since one configuration cannot know the others. A version of
+   * the app from before this leaves the list out when it reads a stored configuration.
+   */
+  aliases: z
+    .array(z.string().regex(ALIAS, "use lowercase letters, digits and underscores"))
+    .max(MOST_ALIASES)
+    .default([]),
   year: z.int().min(1999),
   title: LocalizedText,
   theme: LocalizedText,
@@ -468,6 +485,20 @@ function checkConfig(c: Shape, ctx: z.core.$RefinementCtx<Shape>): void {
   if (!c.languages.includes(c.defaultLanguage)) {
     issue(["defaultLanguage"], "defaultLanguage must be one of languages");
   }
+
+  c.aliases.forEach((alias, i) => {
+    if (isReservedSegment(alias)) {
+      issue(["aliases", i], `"${alias}" is a word the app keeps for its own addresses`, {
+        code: "alias_reserved",
+      });
+    } else if (alias === c.slug) {
+      issue(["aliases", i], "a short address cannot be the conference's own slug", {
+        code: "alias_is_slug",
+      });
+    } else if (c.aliases.indexOf(alias) !== i) {
+      issue(["aliases", i], `"${alias}" is listed twice`, { code: "alias_taken" });
+    }
+  });
 
   const text = (path: (string | number)[], t: Record<string, string> | undefined) => {
     if (t && !(c.defaultLanguage in t)) {

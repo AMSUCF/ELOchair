@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PUBLIC, type Viewer } from "@elochair/policy";
+import { ALIAS, isReservedSegment, visitorLanguage } from "@elochair/schema";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type MiddlewareHandler } from "hono";
@@ -13,6 +14,7 @@ import { audit } from "./audit";
 import { SESSION_COOKIE, sessionViewer, tokenViewer } from "./auth";
 import type { AppEnv, Deps, Exposure } from "./context";
 import { mcpHandler } from "./mcp";
+import { conferenceByAlias } from "./repo";
 import { assignmentRoutes } from "./routes/assignments";
 import { authRoutes } from "./routes/auth";
 import { Refusal } from "./routes/common";
@@ -243,6 +245,29 @@ export function createApp(deps: Deps, exposure: Exposure) {
   app.all("/api/mcp", mcpHandler);
   if (deps.env.ENABLE_TEST_ENDPOINTS) app.route("/api/_test", testRoutes);
   app.all("/api/*", (c) => c.json({ error: "not_found" }, 404));
+
+  // A conference's short address ("/elo27": `aliases` in its configuration, aliases.ts). The
+  // server answers it itself, with a redirect to the conference's page in the visitor's
+  // language, so that it works in a link preview and without scripts; whatever was asked
+  // after a "?" goes along. Only a single part of an address that has the form of a short
+  // address and is none of the app's own words is looked up; a conference that is still a
+  // draft is not found by it, as it is not found by its own address. Anything else falls
+  // through to the app, which says that there is no such page.
+  if (exposure === "public") {
+    const short: MiddlewareHandler<AppEnv> = async (c, next) => {
+      const alias = c.req.param("alias") ?? "";
+      if (!ALIAS.test(alias) || isReservedSegment(alias)) return next();
+      const k = await conferenceByAlias(deps.db, alias);
+      if (!k) return next();
+      const lang = visitorLanguage(c.req.header("accept-language"), k.config.defaultLanguage);
+      // The language depends on who asks: nothing on the way keeps the answer for another.
+      c.header("Cache-Control", "no-store");
+      c.header("Vary", "Accept-Language");
+      return c.redirect(`/${lang}/c/${k.slug}${new URL(c.req.url).search}`, 302);
+    };
+    app.get("/:alias", short);
+    app.get("/:alias/", short);
+  }
 
   const dist = deps.env.WEB_DIST;
   if (exposure === "public" && dist) {

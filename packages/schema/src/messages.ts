@@ -21,12 +21,42 @@ import type { DeclineReason } from "./reviewForm";
  * The sign-in email is not here. It is the same for every conference (apps/server/src/mail.ts).
  */
 
-/** The languages the app writes mail in. Each person gets theirs (mailLang() in the server). */
+/** The languages the app writes mail in. Each person gets theirs (mailLanguageFor). */
 export const MAIL_LANGUAGES = ["en", "es", "pt"] as const;
 export type MailLang = (typeof MAIL_LANGUAGES)[number];
 
 export const isMailLanguage = (lang: string): lang is MailLang =>
   (MAIL_LANGUAGES as readonly string[]).includes(lang);
+
+/** "pt-BR" and "PT" are pt; anything the app writes no mail in is null. */
+export function asMailLanguage(lang: string | null | undefined): MailLang | null {
+  const base = (lang ?? "").toLowerCase().split("-")[0] ?? "";
+  return isMailLanguage(base) ? base : null;
+}
+
+/**
+ * The language a person's mail is written in. One order, for every email after an invitation:
+ * 1. the first of the profile's "Languages you work in" that is one of the three: what the
+ *    person said themselves, and the profile page tells them so;
+ * 2. else the language they last used the site in (`siteLanguage`: the page on which they last
+ *    signed in, accepted or confirmed an invitation, or saved their profile; for someone who
+ *    has never used the site, the language of an invitation to them);
+ * 3. else the conference's main language, if it is one of the three;
+ * 4. else English.
+ * So someone who lists Portuguese first and reads the site in English is written to in
+ * Portuguese, as before; someone whose profile names none of the three is written to in the
+ * language they use the site in, and no longer in the conference's.
+ */
+export function mailLanguageFor(
+  person: { languages?: readonly string[]; siteLanguage?: string | null } | null | undefined,
+  fallback: string,
+): MailLang {
+  for (const listed of person?.languages ?? []) {
+    const lang = asMailLanguage(listed);
+    if (lang) return lang;
+  }
+  return asMailLanguage(person?.siteLanguage) ?? asMailLanguage(fallback) ?? "en";
+}
 
 /**
  * The languages an email's wording is offered in at a conference: all three, whatever the
@@ -545,7 +575,8 @@ export type InvitationAnswer = "confirmed" | "declined" | "left";
  * Spanish, "tu propuesta"; in Portuguese, "a sua proposta"), so each brings its own preposition.
  */
 export const ANSWER_WORDS: Record<MailLang, Record<InvitationAnswer, string>> = {
-  en: { confirmed: "confirmed", declined: "declined", left: "left" },
+  // "Ana confirmed your proposal" read as if she had approved it: she confirmed taking part.
+  en: { confirmed: "confirmed taking part in", declined: "declined to take part in", left: "left" },
   es: {
     confirmed: "confirmó su participación en",
     declined: "rechazó participar en",

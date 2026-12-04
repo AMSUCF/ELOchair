@@ -36,6 +36,10 @@ import { Refusal } from "../routes/common";
  *   2. the conference's roles lock (lockRoles): shared to act as a chair or as a reviewer,
  *      exclusive to change who holds a role (removing a reviewer's role releases their
  *      assignments under it, and keeps those whose review was sent);
+ *   2b. the addresses lock (lockAddresses in repo.ts), by what stores a configuration that
+ *      may claim an address (a conference's slug when it is made, its short addresses): one
+ *      key for the whole site. It is asked for before any conference's row and never while
+ *      one is held, and its holders ask for no roles lock and no proposal's row afterwards;
  *   3. the conference's row: shared by a write (shareConference), for update by a configuration
  *      save or a phase move (lockConference, movePhase);
  *   4. the locks that count a day's invitations: the sender's, then the address's. A list of

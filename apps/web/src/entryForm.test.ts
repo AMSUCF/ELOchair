@@ -2,6 +2,7 @@ import { entryRevision } from "@elochair/schema/pure";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
+  ACCOUNT_PARTS,
   afterSaving,
   afterTyping,
   BIO_PREVIEW,
@@ -21,6 +22,7 @@ import {
   entryTextsToEnd,
   entryValuesOf,
   formWith,
+  fromAccount,
   keepingTyped,
   keptEntryPeople,
   keptOf,
@@ -728,5 +730,77 @@ describe("the first lines of a bio, for a card", () => {
       }),
       { numRuns: 500 },
     );
+  });
+});
+
+/*
+ * "Use what my account says" (the user tests of 2026-12-04, problem 4): a profile filled in
+ * after a draft was started reached no card, and someone who confirmed got their name on their
+ * card and neither their affiliation nor their bio.
+ */
+describe("what a person's own account gives their own card", () => {
+  const account = {
+    displayName: "  Ana Testa-Uno ",
+    affiliation: "Universidad Inventada",
+    bios: { en: "Writes about attention.", es: "Escribe sobre la atenci\u00F3n.", pt: "  " },
+  };
+  const nothing: EntryForm = { name: "", affiliation: "", bio: "", link: "" };
+  const at = { language: "es", defaultLanguage: "en" };
+
+  it("fills every part the card lacks: the name, the affiliation, and the bio in the proposal's language", () => {
+    expect(fromAccount(account, nothing, at)).toEqual({
+      fills: {
+        name: "Ana Testa-Uno",
+        affiliation: "Universidad Inventada",
+        bio: "Escribe sobre la atenci\u00F3n.",
+      },
+      empty: ["name", "affiliation", "bio"],
+    });
+  });
+
+  it("takes the nearest bio: the proposal's language, else the conference's, else the first by code", () => {
+    const bio = (bios: Record<string, string>, language: string, defaultLanguage = "en") =>
+      fromAccount({ ...account, bios }, nothing, { language, defaultLanguage }).fills.bio;
+    expect(bio(account.bios, "en")).toBe("Writes about attention.");
+    // Portuguese is there and says nothing: the conference's main language.
+    expect(bio(account.bios, "pt")).toBe("Writes about attention.");
+    expect(bio(account.bios, "pt", "es")).toBe("Escribe sobre la atenci\u00F3n.");
+    // Neither: the first there is, by the language's code.
+    expect(bio({ pt: "Escreve.", fr: "\u00C9crit." }, "en")).toBe("\u00C9crit.");
+    expect(bio({}, "en")).toBeUndefined();
+  });
+
+  it("never replaces what the card says: only the empty parts are filled", () => {
+    const card: EntryForm = {
+      name: "A. Testa",
+      affiliation: "",
+      bio: "The bio this proposal has.",
+      link: "https://example.org/ana",
+    };
+    expect(fromAccount(account, card, at)).toEqual({
+      fills: { affiliation: "Universidad Inventada" },
+      empty: ["affiliation"],
+    });
+    // A card that lacks nothing is offered nothing, and no link ever comes from an account.
+    const whole = { ...card, affiliation: "Elsewhere" };
+    expect(fromAccount(account, whole, at)).toEqual({ fills: {}, empty: [] });
+    expect(fromAccount(account, { ...nothing, link: "" }, at).fills).not.toHaveProperty("link");
+  });
+
+  it("gives nothing where the account has nothing for what is empty", () => {
+    const bare = { displayName: null, affiliation: " ", bios: {} };
+    expect(fromAccount(bare, nothing, at)).toEqual({
+      fills: {},
+      empty: ["name", "affiliation", "bio"],
+    });
+    // What it gives goes into the form as text that was typed: a save is still the person's.
+    const { fills } = fromAccount(account, nothing, at);
+    let draft = NOTHING_TYPED;
+    for (const part of ACCOUNT_PARTS) {
+      if (fills[part] !== undefined) draft = afterTyping(draft, nothing, part, fills[part]);
+    }
+    expect(draft.typed).toEqual(fills);
+    expect(draft.base).toBe(revisionOf(nothing));
+    expect(entryChanged(nothing, formWith(nothing, draft.typed))).toBe(true);
   });
 });

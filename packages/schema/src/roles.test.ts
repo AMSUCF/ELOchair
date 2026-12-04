@@ -333,20 +333,25 @@ describe("how many people a proposal has of how many its format takes", () => {
 describe("a format's names for its roles on the settings screen", () => {
   const offered = stageOneSettings(config).filter((s) => s.id === "type.role.label");
 
-  it("are offered for each role the format lists, in the conference's languages", () => {
+  it("are offered for each role the format lists, in every language a name can be shown in", () => {
+    // The conference's own two languages, then Portuguese, the third the site is offered in.
     expect(offered.map((s) => s.path)).toEqual([
       "submissionTypes.piece.roles.lead.label.en",
       "submissionTypes.piece.roles.lead.label.es",
+      "submissionTypes.piece.roles.lead.label.pt",
       "submissionTypes.piece.roles.coauthor.label.en",
       "submissionTypes.piece.roles.coauthor.label.es",
+      "submissionTypes.piece.roles.coauthor.label.pt",
       "submissionTypes.round_table.roles.moderator.label.en",
       "submissionTypes.round_table.roles.moderator.label.es",
+      "submissionTypes.round_table.roles.moderator.label.pt",
       "submissionTypes.round_table.roles.panelist.label.en",
       "submissionTypes.round_table.roles.panelist.label.es",
+      "submissionTypes.round_table.roles.panelist.label.pt",
     ]);
     expect(offered[0]).toMatchObject({ kind: "text", optional: false, value: "Lead artist" });
     // Not written in that language yet: offered all the same, with nothing in it.
-    expect(offered[5]?.value).toBeUndefined();
+    expect(offered.find((s) => s.path.endsWith("moderator.label.es"))?.value).toBeUndefined();
   });
 
   it("are not offered for a format without a list: giving it one has no screen", () => {

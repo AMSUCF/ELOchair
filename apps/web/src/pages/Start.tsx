@@ -1,19 +1,32 @@
 import type { ConferenceConfig, SubmissionType } from "@elochair/schema";
-import { localize, offersRole, rolesOffered, startingRole } from "@elochair/schema/pure";
+import { LIMITS, localize, offersRole, rolesOffered, startingRole } from "@elochair/schema/pure";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
-import { api, type ConferenceDetail, type Me, type MySubmission, type Role } from "../api";
+import {
+  api,
+  type ConferenceDetail,
+  type Issue,
+  type Me,
+  type MySubmission,
+  type Profile,
+  type Role,
+} from "../api";
 import { hasMinimum } from "../format";
 import { startingFormat } from "../formats";
-import { ErrorSummary } from "../forms";
+import { cleanName, describedBy, ErrorSummary, FieldError } from "../forms";
 import { LANG_NAMES, useT } from "../i18n";
+import { baseQuestionKey, beforeColon, profileRefusals } from "../issues";
 import { modeKey } from "../labels";
 import { capSentence, roleName, startPeopleSentence } from "../roles";
+import { menuChanged } from "../session";
 import { nobodySignedIn, SignInForm, useHere } from "../signIn";
 import { Localized, PageHeading } from "../ui";
 import { useApi } from "../useApi";
+import { useUnsaved } from "../useUnsaved";
 
 const MODES = ["in_person", "online", "undecided"] as const;
+/** Where the browser keeps a name typed on the start form and not saved yet (unsaved.ts). */
+const START_NAME = "start-name";
 
 export function StartPage() {
   const { slug } = useParams();
@@ -68,7 +81,7 @@ export function StartPage() {
       </>
     );
   }
-  return <StartForm config={c} slug={slug ?? ""} />;
+  return <StartForm config={c} slug={slug ?? ""} account={me.data.person} />;
 }
 
 /**
@@ -103,7 +116,16 @@ function StartTop({
   );
 }
 
-function StartForm({ config: c, slug }: { config: ConferenceConfig; slug: string }) {
+function StartForm({
+  config: c,
+  slug,
+  account,
+}: {
+  config: ConferenceConfig;
+  slug: string;
+  /** Whoever is signed in, as their account has them. */
+  account: Profile | null;
+}) {
   const { lang, t } = useT();
   const navigate = useNavigate();
   const types = c.submissionTypes;
@@ -119,9 +141,25 @@ function StartForm({ config: c, slug }: { config: ConferenceConfig; slug: string
   /** The role the person chose; none yet means the format's first (spec 05, §1.1). */
   const [chosenRole, setChosenRole] = useState<Role | null>(null);
   const [busy, setBusy] = useState(false);
-  const [issues, setIssues] = useState<{ path: string; code: string }[]>([]);
+  const [issues, setIssues] = useState<Issue[]>([]);
   const [error, setError] = useState("");
   const [closed, setClosed] = useState(false);
+  // Someone whose account has no name yet is asked for it here, once: a proposal's card for
+  // its owner starts from the account, and a proposal whose owner has no name cannot be
+  // submitted. It is saved to the account first, as "Your account" saves it, and the proposal
+  // that is then started takes it (the user tests of 2026-12-04, problem 4).
+  const asksName = account !== null && !account.displayName?.trim();
+  // What is typed into it is real writing: kept in this browser under the signed-in person,
+  // like every other form's (unsaved.ts), so that a reload or a tab the phone closed does
+  // not lose it. It goes once the name is saved, and with a sign-out; nobody else is shown it.
+  const { found, keep } = useUnsaved(asksName ? account.id : null, START_NAME);
+  const [name, setName] = useState(() =>
+    typeof found?.values.name === "string" ? found.values.name.slice(0, LIMITS.name) : "",
+  );
+  const [named, setNamed] = useState(Boolean(account?.displayName?.trim()));
+  useEffect(() => {
+    if (asksName) keep(!named && name ? { name } : {}, null);
+  }, [keep, asksName, named, name]);
   const hybrid = c.modality === "hybrid";
   const type = types.find((x) => x.key === typeKey);
   const choosing = !type || changing;
@@ -159,13 +197,39 @@ function StartForm({ config: c, slug }: { config: ConferenceConfig; slug: string
 
   async function start(e: FormEvent) {
     e.preventDefault();
-    if (hybrid && !mode) {
-      setIssues([{ path: "participationMode", code: "required" }]);
+    const missing: Issue[] = [];
+    if (asksName && !named && !cleanName(name)) {
+      missing.push({ path: "displayName", code: "profile_name_required" });
+    }
+    if (hybrid && !mode) missing.push({ path: "participationMode", code: "required" });
+    if (missing.length) {
+      setIssues(missing);
       return;
     }
     if (busy) return;
     setBusy(true);
     setError("");
+    setIssues([]);
+    if (asksName && !named && account) {
+      // The name, and nothing else: whatever else the account says stays as it is saved, also
+      // what was saved in another tab since this page was shown the account.
+      const saved = await api<Profile>("/api/me/profile/name", {
+        method: "PUT",
+        body: { displayName: cleanName(name) },
+      });
+      if (!saved.ok) {
+        setBusy(false);
+        const body = saved.body as { issues?: { path: string }[] } | null;
+        const refused = profileRefusals(body?.issues ?? []).filter((i) => i.path === "displayName");
+        if (refused.length) setIssues(refused);
+        else setError(saved.status === 0 ? t("verifyNetwork") : t("errorGeneric"));
+        return;
+      }
+      // Saved: it is not sent again if starting the proposal has to be tried twice, and the
+      // frame, which shows the name, asks for it again.
+      setNamed(true);
+      menuChanged();
+    }
     const res = await api<MySubmission>(`/api/conferences/${slug}/submissions`, {
       method: "POST",
       body: { typeKey, language, ownRole, ...(mode ? { participationMode: mode } : {}) },
@@ -244,7 +308,14 @@ function StartForm({ config: c, slug }: { config: ConferenceConfig; slug: string
     <>
       <StartTop config={c} />
       <form onSubmit={start} className="stack wide" noValidate>
-        <ErrorSummary issues={issues} title={t("editErrors")} />
+        <ErrorSummary
+          issues={issues}
+          title={t("formErrors")}
+          where={(_, issue) => {
+            const key = baseQuestionKey(issue);
+            return key && beforeColon(t(key));
+          }}
+        />
         {/* The format that is chosen, and the way to another. The others are not on the page:
           the rest of the form follows at once. */}
         <fieldset className="format-chosen">
@@ -279,6 +350,27 @@ function StartForm({ config: c, slug }: { config: ConferenceConfig; slug: string
           )}
         </fieldset>
         <p>{t("startIntro")}</p>
+        {asksName && (
+          <>
+            <label htmlFor="field-displayName">{`${t("profileName")} *`}</label>
+            <p className="meta" id="start-name-help">
+              {t("startNameHelp")}
+            </p>
+            <input
+              id="field-displayName"
+              value={name}
+              maxLength={LIMITS.name}
+              autoComplete="name"
+              aria-required="true"
+              // Saved already (starting the proposal is being tried again): it is changed
+              // on the proposal or under "Your account" from here on.
+              readOnly={named}
+              aria-describedby={describedBy("displayName", issues, "start-name-help")}
+              onChange={(e) => setName(e.target.value)}
+            />
+            <FieldError path="displayName" issues={issues} />
+          </>
+        )}
         <label htmlFor="field-language">{t("startLanguage")}</label>
         <select id="field-language" value={language} onChange={(e) => setLanguage(e.target.value)}>
           {c.languages.map((l) => (

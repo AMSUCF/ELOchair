@@ -13,6 +13,8 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   startSignInFirst: "Entra para empezar una propuesta.",
   startFormatChosen: "Formato elegido:",
   startLanguage: "Idioma del resumen",
+  startNameHelp:
+    "Tu cuenta aún no tiene nombre. Se guarda en tu cuenta y se pone en esta propuesta; después puedes cambiarlo en cualquiera de las dos.",
   startMode: "¿Cómo piensas participar?",
   startOwnRole: "Tu rol en esta propuesta",
   startPeopleRange:
@@ -93,6 +95,15 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
     "Una sola biografía, en el idioma en que la escribas, de {max} palabras como máximo.",
   entryLink: "Enlace a un portafolio o sitio web (opcional)",
   entryLinkHelp: "Una sola dirección web que empiece por https://",
+  entryBioOver:
+    "Esta biografía tiene {count} palabras: {over} más que las {max} que el congreso permite ahora. Acórtala con «Editar nombre, biografía y enlace», aquí.",
+  entryUseAccount: "Usar lo que dice mi cuenta",
+  entryUseAccountHelp:
+    "Aquí falta algo. «Usar lo que dice mi cuenta» rellena lo que está vacío (tu nombre, tu institución, tu biografía) con lo que dice tu cuenta, y no sustituye nada de lo que ya está escrito aquí. Lo lees antes de guardarlo.",
+  entryAccountFilled:
+    "Lo que estaba vacío aquí se ha rellenado con lo que dice tu cuenta. Léelo y pulsa Guardar.",
+  entryAccountNothing:
+    "Tu cuenta no tiene nada para lo que está vacío aquí. Escríbelo aquí, o añádelo antes en «Tu cuenta».",
   entrySave: "Guardar",
   entryCancel: "Cancelar",
   entryNoChanges: "No hay cambios que guardar.",
@@ -124,6 +135,8 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
     "Esta propuesta cambió en otro lugar y se ha vuelto a cargar. Lo que escribiste sigue en el formulario: revísalo y guarda de nuevo.",
   peopleNeedsMore:
     "Esta propuesta tiene {count} de las {min} personas que necesita. Añade {missing} más antes de enviarla.",
+  peopleNeedsMoreSubmitted:
+    "Esta propuesta tiene {count} de las {min} personas que necesita. Sigue enviada, y quienes presiden la ven como incompleta: añade {missing} más.",
   peopleOfMax: "Esta propuesta tiene {count} de las {max} personas que puede tener.",
   peopleFull: "Esta propuesta ya tiene las {max} personas que puede tener.",
   peopleOnlyOne: "Este formato es para una sola persona.",
@@ -139,6 +152,9 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
     "Ninguna cuenta usa todavía esta dirección. Recibirá una invitación por correo, y creará su cuenta al aceptarla.",
   addressCheck_test_person:
     "Es uno de los usuarios de prueba de este congreso. No se envía ningún correo: la invitación se guarda en la página «Usuarios de prueba».",
+  addressCheckYou: "Esta es tu propia dirección: ya estás en esta propuesta.",
+  addressCheckConfirmed: "Esta persona ya está en esta propuesta, y ha confirmado.",
+  addressCheckInvited: "Esta persona ya está en esta propuesta: su invitación espera respuesta.",
   addressCheckInvalid: "Escribe primero una dirección de correo completa, como nombre@example.org.",
   addressCheckLimited:
     "Demasiadas comprobaciones por ahora. Inténtalo dentro de unos minutos; puedes enviar la invitación sin comprobar.",
@@ -191,10 +207,13 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   unsavedDiscard: "Descartar los cambios sin guardar",
   unsavedDiscarded: "Cambios sin guardar descartados.",
   editAgreements: "Antes de enviar, lee y acepta:",
+  invAgreements: "Antes de confirmar, lee y acepta:",
   editAgree: "Acepto: {title}",
   editRead: "Leer",
   editErrors: "Corrige lo siguiente antes de enviar:",
+  formErrors: "Corrige lo siguiente:",
   editReadOnly: "Solo quien creó la propuesta puede editarla.",
+  editWithdrawn: "Esta propuesta se retiró. Aquí se puede leer, y ya no se puede cambiar.",
   editReadOnlyCoauthor:
     "Solo quien creó la propuesta puede editarla. En Personas puedes corregir lo que imprimirá sobre ti.",
   editInviteeIntro: "Te han invitado a participar en esta propuesta.",
@@ -206,6 +225,8 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   editConfirm: "Confirmar mi participación",
   editDecline: "Rechazar",
   editDeadline: "Los envíos cierran el {date}.",
+  editDeadlinePast: "Los envíos cerraron el {date}.",
+  editDeadlineYours: "tu hora: {when}",
   editDeadlineSoon: "Los envíos cierran en {hours} horas.",
   editYes: "Sí",
   editNo: "No",
@@ -351,6 +372,8 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
     "Esta propuesta ya está enviada y este cambio la dejaría incompleta, así que no se cambió nada. El formulario dice qué faltaría.",
   filesNoConnection:
     "No se pudo llegar al sitio, así que no se hizo nada: la conexión se perdió por el camino. Revisa tu conexión e inténtalo de nuevo.",
+  filesBeforeSite:
+    "El servidor que está delante del sitio rechazó este archivo antes de que llegara al sitio, por ser demasiado grande para él. Prueba con una imagen más pequeña, y dile a {email} qué tamaño tenía.",
   filesUnreachable:
     "El sitio no responde en este momento, así que no se hizo nada. Inténtalo de nuevo dentro de unos minutos.",
   filesDailyLimit:
@@ -360,6 +383,25 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   filesFailed:
     "Algo falló en el sitio, no en tu imagen, y no se hizo nada. Inténtalo de nuevo dentro de unos minutos; si vuelve a pasar, escribe a {email}.",
   issue_generic: "Revisa este valor.",
+  // La misma frase que tiene la ficha de una persona para su enlace (entryLinkInvalid).
+  issue_wrong_kind_url:
+    "Escribe una sola dirección web completa que empiece por https://, como https://example.org/portafolio, sin nombre de usuario ni contraseña.",
+  issue_wrong_kind_number: "Escribe un número.",
+  issue_unknown_option: "Elige una de las respuestas que se ofrecen.",
+  issue_unknown_track: "Elige uno de los ejes del congreso, o ninguno.",
+  issue_unknown_topic: "Elige entre los temas del congreso.",
+  issue_unknown_type: "Elige uno de los formatos del congreso.",
+  issue_profile_name_required: "Escribe tu nombre.",
+  issue_profile_name_invalid:
+    "Este nombre no se puede guardar así. Usa una sola línea con al menos una letra o un número, como máximo {max} caracteres, sin caracteres de formato ocultos.",
+  issue_profile_affiliation_invalid:
+    "Esta institución no se puede guardar así. Usa una sola línea con al menos una letra o un número, como máximo {max} caracteres, sin caracteres de formato ocultos.",
+  issue_profile_pronouns_invalid:
+    "Estos pronombres no se pueden guardar así. Usa una sola línea con al menos una letra, como máximo {max} caracteres, sin caracteres de formato ocultos.",
+  issue_profile_orcid:
+    "Un identificador ORCID son cuatro grupos de cuatro cifras separados por guiones, como 0000-0002-1825-0097. El último carácter puede ser una X.",
+  issue_profile_bio_invalid:
+    "Esta biografía no se puede guardar así. Usa texto sin formato, de {max} caracteres como máximo.",
   issue_choose_country: "Elige un país de la lista o deja el campo vacío.",
   issue_choose_language:
     "Elige un idioma de la lista, o escribe su nombre o su código ISO 639 y pulsa Añadir. Para no añadir ninguno, vacía el campo.",
@@ -380,6 +422,8 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
     "Empieza a escribir y elige un idioma de la lista, o escribe su nombre y pulsa Añadir. Un idioma que no esté en la lista se puede añadir con su código ISO 639, como nah. Puedes añadir hasta {max}.",
   profileLanguagesFull:
     "Has elegido {max} idiomas, el máximo de un perfil. Quita uno para añadir otro.",
+  profileLanguagesMail:
+    "Los correos que recibes se escriben en el primero de los idiomas de esta lista que sea español, inglés o portugués. Si ninguno de ellos está en la lista, se escriben en el idioma en que usaste este sitio por última vez.",
   profileLanguagesChosen: "Idiomas que has elegido",
   profileAdd: "Añadir",
   profileLanguageAdd: "Añadir idioma",
@@ -449,6 +493,9 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   manageListChanged:
     "La lista cambió desde que se cargó. Recarga la página para verla como está ahora.",
   manageExcluded: "{n} que no puedes gestionar (propias o en conflicto)",
+  manageShortAddress: "Dirección corta: {address}",
+  manageCountsNote:
+    "«Propuestas recibidas» cuenta todas las propuestas que se enviaron, también las que se retiraron después. En consideración ahora: {submitted}; la lista de Envíos se abre con estas. Los «borradores en curso» son propuestas que se empezaron y nunca se enviaron.",
   manageDrafts: "{n} borradores en curso",
   manageIncomplete: "{n} incompletas",
   managePending: "{n} con invitaciones pendientes",

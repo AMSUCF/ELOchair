@@ -45,21 +45,38 @@ export function ErrorSummary({
   issues,
   title,
   where,
+  focusOn,
 }: {
   issues: Issue[];
   title: string;
   /**
-   * On a long form: the name of the value at a path, said before its message. A name that is
-   * shown in another language than the page's comes marked with it (`Localized`).
+   * The name of the value an issue is about, said before its message ("Clarity: This is
+   * required."): two values with the same problem are otherwise two lines of the same words.
+   * A name that is shown in another language than the page's comes marked with it
+   * (`Localized`). Nothing for an issue whose message names its value already.
    */
-  where?: (path: string) => ReactNode;
+  where?: (path: string, issue: Issue) => ReactNode;
+  /**
+   * What makes the list take the focus when it changes: by default the issues themselves. A
+   * page that only takes a line out of the list (a problem that is over) hands in what it
+   * was told, which has not changed, so that the focus stays where the person is working.
+   */
+  focusOn?: unknown;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const text = useIssueText();
+  const told = focusOn ?? issues;
+  const any = useRef(false);
+  any.current = issues.length > 0;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new list is what takes the focus
   useEffect(() => {
-    if (issues.length) ref.current?.focus();
-  }, [issues]);
+    if (any.current) ref.current?.focus();
+  }, [told]);
   if (!issues.length) return null;
+  // One line for each thing to fix: a value that broke two rules with one sentence is said once.
+  const lines = issues.filter(
+    (i, at) => issues.findIndex((o) => o.path === i.path && text(o) === text(i)) === at,
+  );
   return (
     <div
       className="error-summary"
@@ -70,8 +87,8 @@ export function ErrorSummary({
     >
       <h2 id="error-summary-title">{title}</h2>
       <ul>
-        {issues.map((i) => {
-          const name = where?.(i.path);
+        {lines.map((i) => {
+          const name = where?.(i.path, i);
           return (
             <li key={`${i.path}-${i.code}`}>
               <a
@@ -107,7 +124,8 @@ export function FieldError({ path, issues }: { path: string; issues: Issue[] }) 
   if (!mine.length) return null;
   return (
     <p className="field-error" id={`${fieldId(path)}-error`}>
-      {mine.map(text).join(" ")}
+      {/* Each sentence once: two rules broken at once may share one. */}
+      {[...new Set(mine.map(text))].join(" ")}
     </p>
   );
 }

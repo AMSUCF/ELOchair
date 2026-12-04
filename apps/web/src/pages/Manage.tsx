@@ -118,6 +118,13 @@ export function ManagePage() {
         <Localized text={config.title} fallback={config.defaultLanguage} />
       </p>
       <ManageMenu slug={slug} me={who} />
+      {/* The conference's short addresses (`aliases` in its configuration): each leads to its
+          page, in the visitor's language. They are changed by importing a configuration. */}
+      {(config.aliases ?? []).map((alias) => (
+        <p className="meta" key={alias}>
+          {t("manageShortAddress", { address: `${window.location.origin}/${alias}` })}
+        </p>
+      ))}
       {/* The phase is the chairs' to move (the chair and admin roles and site admins, who are
           one group). A track chair is told which it is. */}
       <PhaseControl
@@ -139,6 +146,8 @@ export function ManagePage() {
           <li className="notice">{t("manageNoChair", { n: o.withoutAvailableChair })}</li>
         )}
       </ul>
+      {/* What the first two figures count, and why the list may show fewer than the first. */}
+      <p className="meta">{t("manageCountsNote", { submitted: o.byStatus.submitted ?? 0 })}</p>
     </>
   );
 }

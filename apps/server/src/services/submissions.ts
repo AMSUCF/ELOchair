@@ -8,7 +8,12 @@ import {
   submissionAccess,
   type Viewer,
 } from "@elochair/policy";
-import { presenterCapReport, type SubmissionQuery, type SubmissionStatus } from "@elochair/schema";
+import {
+  presenterCapReport,
+  type SubmissionQuery,
+  type SubmissionStatus,
+  searchFold,
+} from "@elochair/schema";
 import { eq } from "drizzle-orm";
 import { type CursorCodec, internalCursors, type PagePosition } from "../cursor";
 import type { Db } from "../db/client";
@@ -153,7 +158,10 @@ export async function querySubmissions(
   const after = query.cursor ? cursors.open(query.cursor, context) : null;
   if (query.cursor && !after) throw new CursorRefused("cursor");
 
-  const q = query.q?.toLocaleLowerCase();
+  // Titles are searched without accents and capitals (searchFold): "ecras" finds "ecr\u00E3s".
+  // On the projected title, like every filter here: a search never reads what the person
+  // asking is not shown.
+  const q = query.q ? searchFold(query.q) : undefined;
   const matches = projected.filter((p) => {
     const status = "status" in p ? p.status : undefined;
     if (query.status && (!status || !(query.status as string[]).includes(status))) return false;
@@ -179,7 +187,7 @@ export async function querySubmissions(
         status !== undefined && LIVE_STATUSES.includes(status) && p.issueCodes.length > 0;
       if (incomplete !== query.incomplete) return false;
     }
-    if (q && !("title" in p && p.title.toLocaleLowerCase().includes(q))) return false;
+    if (q && !("title" in p && searchFold(p.title).includes(q))) return false;
     return true;
   });
 

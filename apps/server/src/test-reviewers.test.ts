@@ -265,9 +265,12 @@ describe("test reviewers", () => {
     );
     await w.back(cookies.chair);
     await w.act(cookies.chair, tp("reviewer1.artistic").id);
-    expect((await call(t.public, "GET", "/api/me", { cookie: cookies.chair })).json.roles).toEqual([
-      { conference: K, role: "reviewer", scope: [ARTISTIC] },
-    ]);
+    expect(
+      (await call(t.public, "GET", "/api/me", { cookie: cookies.chair })).json.roles,
+    ).toMatchObject([{ conference: K, role: "reviewer", scope: [ARTISTIC] }]);
+    expect(
+      (await call(t.public, "GET", "/api/me", { cookie: cookies.chair })).json.roles,
+    ).toHaveLength(1);
     await w.back(cookies.chair);
     // The People page lists the conference's people, and none of them: not even with those
     // rows, which the app never writes, is a test person one of the people the chairs manage.
