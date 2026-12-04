@@ -79,7 +79,7 @@ export const assignmentsEn = {
   reviewersTakes_not_under_consideration:
     "This proposal takes no new reviewers: it was withdrawn, or its decision was sent to the authors. You can still remove a reviewer it has.",
   reviewersTestDoes:
-    "This is a test proposal: only the test reviewers of its committee can be assigned to it. One you assign here can read it from then on, {how}, and review it in whatever phase the conference is. To be that reviewer, press “View as” on the page “Test users”. The email a reviewer would get is kept there, and sent to nobody.",
+    "This is a test proposal: only the test reviewers of its committee can be assigned to it. One you assign here can read it from then on, {how}, and review it in whatever phase the conference is. To be that reviewer, press “View as” on the page “Test users”. The email a reviewer would get about it is kept there, and sent to nobody. It appears there when a reviewer would get it: with a reviewer's usual choice, “{daily}”, once it is {hour}:00 on the conference's clock; within a minute if, viewing as that test reviewer, you choose “{each}” under “Your account”.",
   reviewersTestNoCandidates:
     "No other test reviewer of this committee can be assigned to this proposal.",
   reviewersNoCandidates:

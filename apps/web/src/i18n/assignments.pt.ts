@@ -71,7 +71,7 @@ export const assignmentsPt: Record<keyof typeof assignmentsEn, string> = {
   reviewersTakes_not_under_consideration:
     "Esta proposta já não admite novas atribuições: foi retirada, ou a sua decisão já foi enviada às pessoas autoras. Ainda pode retirar quem a tem atribuída.",
   reviewersTestDoes:
-    "Esta é uma proposta de teste: só lhe podem ser atribuídas as pessoas revisoras de teste da sua comissão. Quem atribuir aqui poderá lê-la a partir desse momento, {how}, e revê-la em qualquer fase do congresso. Para ser essa pessoa, prima «Ver como» na página «Utilizadores de teste». O email que receberia fica guardado aí, e não é enviado a ninguém.",
+    "Esta é uma proposta de teste: só lhe podem ser atribuídas as pessoas revisoras de teste da sua comissão. Quem atribuir aqui poderá lê-la a partir desse momento, {how}, e revê-la em qualquer fase do congresso. Para ser essa pessoa, prima «Ver como» na página «Utilizadores de teste». O email que receberia sobre ela fica guardado aí, e não é enviado a ninguém. Aparece aí quando o receberia: com a escolha habitual, «{daily}», quando forem {hour}:00 no relógio do congresso; dentro de um minuto se, a ver como essa pessoa, escolher «{each}» em «A sua conta».",
   reviewersTestNoCandidates:
     "Não é possível atribuir a esta proposta mais nenhuma pessoa revisora de teste desta comissão.",
   reviewersNoCandidates:

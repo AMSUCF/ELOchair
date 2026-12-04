@@ -144,3 +144,32 @@ describe("what the settings screen says of each email", () => {
     );
   });
 });
+
+/*
+ * A test proposal's page says where the email to an assigned test reviewer is kept, and when
+ * it appears there (the live pass of 2026-12-04, item 17): by a reviewer's usual choice it is
+ * one summary a day, so nothing is kept in the moment the reviewer is assigned.
+ */
+describe("what a test proposal's page says of the test reviewer's email", () => {
+  it("says when it appears, with the hour and the two choices by their own names, in each language", async () => {
+    const { LANGS, translate } = await import("./i18n");
+    const { REVIEW_EMAILS } = await import("@elochair/schema/pure");
+    for (const lang of LANGS) {
+      const daily = translate(lang, "emailsDaily");
+      const each = translate(lang, "emailsEach");
+      const said = translate(lang, "reviewersTestDoes", {
+        how: "(how)",
+        daily,
+        each,
+        hour: REVIEW_EMAILS.dailyHour,
+      });
+      expect(said, lang).not.toMatch(/[{}]/);
+      expect(said).toContain(`${REVIEW_EMAILS.dailyHour}:00`);
+      expect(said).toContain(daily);
+      expect(said).toContain(each);
+    }
+    expect(
+      translate("en", "reviewersTestDoes", { how: "", daily: "D", each: "E", hour: 8 }),
+    ).toContain("It appears there when a reviewer would get it");
+  });
+});

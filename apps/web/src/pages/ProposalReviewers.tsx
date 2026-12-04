@@ -1,5 +1,10 @@
 import type { ConferenceConfig, ReviewPool } from "@elochair/schema";
-import { effectiveBlindMode, localize, reviewersCanRead } from "@elochair/schema/pure";
+import {
+  effectiveBlindMode,
+  localize,
+  REVIEW_EMAILS,
+  reviewersCanRead,
+} from "@elochair/schema/pure";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import {
@@ -305,7 +310,16 @@ export function ProposalReviewersSection({
     <section className="reviewers" aria-labelledby="reviewers">
       {heading}
       {test ? (
-        <p>{t("reviewersTestDoes", { how })}</p>
+        // When the email appears is said too: by a reviewer's usual choice it is one summary
+        // a day, so that nothing is kept in the moment (the live pass of 2026-12-04, item 17).
+        <p>
+          {t("reviewersTestDoes", {
+            how,
+            daily: t("emailsDaily"),
+            each: t("emailsEach"),
+            hour: REVIEW_EMAILS.dailyHour,
+          })}
+        </p>
       ) : (
         <p>
           {t(reviewersCanRead(phase) ? "reviewersDoes_now" : "reviewersDoes_before", { how })}{" "}
