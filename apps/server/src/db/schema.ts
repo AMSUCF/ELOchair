@@ -76,12 +76,24 @@ export const conferences = pgTable(
      * chairs do not know. Null for a conference that has never been in such a phase.
      */
     reviewBeganAt: ts("review_began_at"),
+    /**
+     * A practice conference (spec 07): the conference it was copied from. Null for every
+     * other conference. Written once, by the command that makes a practice conference
+     * (services/practice.ts), and by nothing else: it is no setting, and no save of a
+     * configuration can carry it. The conference it names cannot be deleted while it does,
+     * so that a practice conference never becomes a real one by losing it.
+     */
+    practiceOf: uuid("practice_of").references((): AnyPgColumn => conferences.id, {
+      onDelete: "restrict",
+    }),
   },
   (t) => [
     check(
       "conferences_phase_check",
       sql`${t.phase} in ('draft','cfp_open','reviewing','deciding','confirming','scheduling','published','archived')`,
     ),
+    // Never a practice conference of itself.
+    check("conferences_practice_of_check", sql`${t.practiceOf} <> ${t.id}`),
   ],
 );
 

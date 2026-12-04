@@ -15,6 +15,7 @@ import {
   submissionAccess,
 } from "./access";
 import { reviewerPools } from "./people";
+import { isPractice } from "./practice";
 import { renderSubmission, type SubmissionRecord } from "./projections";
 import { hasRole, isTestPersonOf, type PersonViewer, type Viewer } from "./viewer";
 
@@ -214,6 +215,8 @@ export type MyReviews = {
     title: LocalizedText;
     timezone: string;
     defaultLanguage: string;
+    /** A practice conference (spec 07): its list is marked. Left out of every other. */
+    practice?: true;
   };
   /** The conference is in review: reviews can be written. Later, they are read. */
   open: boolean;
@@ -240,7 +243,13 @@ const RANK: Record<OwnReviewStatus, number> = { draft: 0, not_started: 1, sent: 
  */
 export function projectMyReviews(
   viewer: Viewer,
-  conference: { id: string; slug: string; phase: string; config: ConferenceConfig },
+  conference: {
+    id: string;
+    slug: string;
+    phase: string;
+    config: ConferenceConfig;
+    practiceOf?: string | null;
+  },
   records: readonly SubmissionRecord[],
   reviews: readonly Review[],
 ): MyReviews | null {
@@ -290,6 +299,7 @@ export function projectMyReviews(
       title: { ...config.title },
       timezone: config.timezone,
       defaultLanguage: config.defaultLanguage,
+      ...(isPractice(conference) ? { practice: true as const } : {}),
     },
     open: testReviewer || reviewsOpen(conference.phase),
     reviewsDue: config.deadlines.reviewsDue ?? null,

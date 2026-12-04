@@ -9,6 +9,7 @@ import {
   roleInvitationState,
 } from "@elochair/schema";
 import { isReviewable, type SubmissionContext, submissionAccess } from "./access";
+import { isPractice } from "./practice";
 import { isConferenceChair, type PersonViewer, type Viewer } from "./viewer";
 
 /*
@@ -449,7 +450,8 @@ export function projectInvitedList(
 /** What the invitation page shows whoever holds the link. Nothing a chair typed but the address. */
 export type RoleInvitationView = {
   view: "role_invitation";
-  conference: { slug: string; title: LocalizedText };
+  /** `practice`: the invitation is to a practice conference (spec 07), and says so. */
+  conference: { slug: string; title: LocalizedText; practice?: true };
   role: InvitableRole;
   /** The review pools a reviewer is invited to, as the conference names them. */
   pools: { key: string; name: LocalizedText }[];
@@ -485,7 +487,7 @@ export function invitedPools(
 export function projectRoleInvitation(
   viewer: Viewer,
   inv: RoleInvitation,
-  conference: { slug: string; config: ConferenceConfig },
+  conference: { slug: string; config: ConferenceConfig; practiceOf?: string | null },
   invitee: Pick<Person, "displayName"> | undefined,
   now: Date,
 ): RoleInvitationView | null {
@@ -495,7 +497,11 @@ export function projectRoleInvitation(
   if (inv.role === "reviewer" && pools.length === 0) return null;
   return {
     view: "role_invitation",
-    conference: { slug: conference.slug, title: { ...conference.config.title } },
+    conference: {
+      slug: conference.slug,
+      title: { ...conference.config.title },
+      ...(isPractice(conference) ? { practice: true as const } : {}),
+    },
     role: inv.role,
     pools: inv.role === "reviewer" ? pools : [],
     email: inv.invitedEmail,

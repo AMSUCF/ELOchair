@@ -1566,6 +1566,23 @@ async function personThen(db: Db, email: string, profile: PersonThen): Promise<s
   return row?.id ?? "";
 }
 
+/**
+ * A conference in such a database, by the columns the table had then, for the same reason:
+ * the table has gained a column since (`practice_of`, spec 07).
+ */
+async function conferenceThen(db: Db, slug: string, config: unknown): Promise<{ id: string }> {
+  await db.execute(sql`
+    insert into conferences (slug, phase, config)
+    values (${slug}, 'cfp_open', ${JSON.stringify(config)}::jsonb)
+  `);
+  const [row] = await db
+    .select({ id: conferences.id })
+    .from(conferences)
+    .where(eq(conferences.slug, slug));
+  if (!row) throw new Error("the conference was not written");
+  return row;
+}
+
 describe("moving over: the migration", () => {
   it("gives everyone who is on a proposal that day an entry that says what the proposal showed of them, and whoever declined none", async () => {
     // A database as it was before the entries: every migration up to the one before them.
@@ -1599,10 +1616,7 @@ describe("moving over: the migration", () => {
     expect((none as unknown as { rows: unknown[] }).rows).toEqual([]);
 
     const config = theCall("moving-call");
-    const [k] = await db
-      .insert(conferences)
-      .values({ slug: "moving-call", phase: "cfp_open", config })
-      .returning({ id: conferences.id });
+    const k = await conferenceThen(db, "moving-call", config);
     const person = (email: string, profile: PersonThen = {}) => personThen(db, email, profile);
     const owner = await person("mv-owner@example.org", {
       displayName: "Olga Owner",
@@ -1809,7 +1823,7 @@ describe("test people and test proposals (spec 04)", () => {
     const config = (await saveConference(t.db, theCall(K))).config;
     const counts = await resetTestData(
       t.db,
-      { id: k.id, slug: k.slug, phase: k.phase, config, reviewBeganAt: null },
+      { id: k.id, slug: k.slug, phase: k.phase, config, reviewBeganAt: null, practiceOf: null },
       "system",
     );
     expect(counts.proposals).toBeGreaterThanOrEqual(1);
@@ -2028,10 +2042,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
       try {
         await old.migrate();
         const db = old.db;
-        const [k] = await db
-          .insert(conferences)
-          .values({ slug: "moving-pg", phase: "cfp_open", config: theCall("moving-pg") })
-          .returning({ id: conferences.id });
+        const k = await conferenceThen(db, "moving-pg", theCall("moving-pg"));
         const person = (email: string, profile: PersonThen = {}) => personThen(db, email, profile);
         const owner = await person("mv-pg-owner@example.org", {
           displayName: "Olga Owner",

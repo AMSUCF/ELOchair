@@ -8,6 +8,7 @@ export * from "./files";
 export * from "./notifications";
 export * from "./page";
 export * from "./people";
+export * from "./practice";
 export * from "./projections";
 export * from "./reviews";
 export * from "./viewer";

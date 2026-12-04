@@ -76,6 +76,7 @@ import {
   mailLang,
   receivedMessage,
   withdrawnMessage,
+  wordingOf,
 } from "../templates";
 import { idParam, person, RateLimited, Refusal, writer } from "./common";
 
@@ -170,6 +171,8 @@ export const submissionRoutes = new Hono<AppEnv>()
       phase: k.phase,
       config: k.config,
       callOpen: isCallOpen(k.config, k.phase, deps.now()),
+      // A proposal in a practice conference (spec 07): its page says so.
+      ...(k.practiceOf ? { practice: true as const } : {}),
     });
   })
 
@@ -325,7 +328,7 @@ export const submissionRoutes = new Hono<AppEnv>()
             await mail(
               "draft_deleted",
               draftDeletedMessage(
-                conference.config,
+                wordingOf(conference),
                 lang,
                 to,
                 mailContext(conference, rec, lang, origin),
@@ -405,7 +408,7 @@ export const submissionRoutes = new Hono<AppEnv>()
           const lang = personLang(p, conference);
           await mail(
             "submission_received",
-            receivedMessage(config, lang, p.email, {
+            receivedMessage(wordingOf(conference), lang, p.email, {
               ...mailContext(conference, rec, lang, origin),
               title: rec.submission.title,
               deadline: formatDeadline(config.deadlines.submissionsClose, config.timezone, lang),
@@ -496,10 +499,10 @@ export const submissionRoutes = new Hono<AppEnv>()
           await mail(
             "submission_withdrawn",
             invitee
-              ? invitationWithdrawnMessage(conference.config, lang, to, {
+              ? invitationWithdrawnMessage(wordingOf(conference), lang, to, {
                   conference: ctx.conference,
                 })
-              : withdrawnMessage(conference.config, lang, to, {
+              : withdrawnMessage(wordingOf(conference), lang, to, {
                   ...ctx,
                   title: rec.submission.title,
                 }),
@@ -638,7 +641,7 @@ export const submissionRoutes = new Hono<AppEnv>()
         const ctx = mailContext(conference, rec, input.lang, origin);
         await mail(
           "invitation",
-          invitationMessage(conference.config, input.lang, email, {
+          invitationMessage(wordingOf(conference), input.lang, email, {
             ownerName: ownerName(rec),
             conference: ctx.conference,
             format: ctx.format,
@@ -993,7 +996,7 @@ export const submissionRoutes = new Hono<AppEnv>()
         const ctx = mailContext(conference, rec, lang, origin);
         await mail(
           "invitation",
-          invitationMessage(conference.config, lang, mine.invitedEmail, {
+          invitationMessage(wordingOf(conference), lang, mine.invitedEmail, {
             ownerName: ownerName(rec),
             conference: ctx.conference,
             format: ctx.format,
@@ -1055,7 +1058,7 @@ export const submissionRoutes = new Hono<AppEnv>()
           const mine = rec.contributions.find((x) => x.personId === viewer.personId);
           await mail(
             "invitation_answered",
-            answeredMessage(conference.config, lang, owner.email, {
+            answeredMessage(wordingOf(conference), lang, owner.email, {
               conference: ctx.conference,
               // As in the confirm and decline notices: the name the proposal had for them,
               // which the owner has read on its page, else the address they invited.

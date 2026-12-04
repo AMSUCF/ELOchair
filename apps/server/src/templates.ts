@@ -24,6 +24,7 @@ import {
   messageText,
   type Person,
   plainText,
+  practiceMail,
   ROLE_WORDS,
   reasonList,
   removeStrayInvisible,
@@ -79,10 +80,22 @@ import type { MailMessage } from "./mail";
 export type { MailLang };
 
 /**
- * What these functions read of a conference's configuration: its own wording of the emails.
- * Every call passes the configuration in force, so that no mail is built without it.
+ * What these functions read of a conference: its own wording of the emails, from the
+ * configuration in force, and whether it is a practice conference (spec 07). Every call
+ * passes both, so that no mail about a conference is built without its wording, and none
+ * without saying which kind of conference it is about: `practice` is not optional, and a
+ * configuration alone is no `Wording`. `wordingOf` makes one of a conference as it is read.
  */
-export type Wording = Pick<ConferenceConfig, "messages">;
+export type Wording = Pick<ConferenceConfig, "messages"> & { practice: boolean };
+
+/** The wording of a conference's mail, of the conference as the database holds it. */
+export const wordingOf = (conference: {
+  config: Pick<ConferenceConfig, "messages">;
+  practiceOf: string | null;
+}): Wording => ({
+  messages: conference.config.messages,
+  practice: conference.practiceOf !== null,
+});
 
 /**
  * The language of a person's mail: what their profile lists first of the three, else the
@@ -201,6 +214,10 @@ export function mailedText(
  * reader's language (the conference's own where it has one, else the standard text), with the
  * values put in. `values` holds every placeholder of the message and nothing else, each already
  * cleaned by the caller.
+ *
+ * A message about a practice conference (spec 07) says so before anything else: a mark at
+ * the start of its subject and one line at the start of its body, in the reader's language
+ * (practiceMail). The chairs' own wording follows, as for any conference.
  */
 function message<K extends MailMessageKey>(
   wording: Wording,
@@ -211,7 +228,8 @@ function message<K extends MailMessageKey>(
 ): MailMessage {
   const filled = (part: MessagePart) =>
     fillMessage(key, part, messageText(wording.messages, key, part, lang), values);
-  return { to, subject: filled("subject"), text: filled("body") };
+  const mail = { to, subject: filled("subject"), text: filled("body") };
+  return wording.practice ? practiceMail(lang, mail) : mail;
 }
 
 export function invitationMessage(

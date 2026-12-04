@@ -1,0 +1,3 @@
+ALTER TABLE "conferences" ADD COLUMN "practice_of" uuid;--> statement-breakpoint
+ALTER TABLE "conferences" ADD CONSTRAINT "conferences_practice_of_conferences_id_fk" FOREIGN KEY ("practice_of") REFERENCES "public"."conferences"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "conferences" ADD CONSTRAINT "conferences_practice_of_check" CHECK ("conferences"."practice_of" <> "conferences"."id");

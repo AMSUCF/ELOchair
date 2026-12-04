@@ -43,6 +43,9 @@ import { call, makeTestApp, ORIGIN, personId, signIn, type TestApp } from "./tes
 const TO = "reader@example.org";
 
 /** One of the thirteen functions, called with a captured case's input. */
+/** The standard wording, of a conference that is no practice conference. */
+const PLAIN: Wording = { practice: false };
+
 function send(wording: Wording, c: MessageBefore): MailMessage {
   const v = (name: string) => c.input[name] ?? "";
   /** What the four emails of the review phase have in common. */
@@ -138,7 +141,7 @@ describe("a conference that customizes nothing", () => {
     expect(untouched).not.toHaveProperty("messages");
     expect(MESSAGES_BEFORE.length).toBeGreaterThan(50);
     for (const c of MESSAGES_BEFORE) {
-      for (const wording of [{}, untouched]) {
+      for (const wording of [PLAIN, { ...untouched, practice: false }]) {
         expect(send(wording, c), `${c.key} ${c.lang} ${JSON.stringify(c.input)}`).toEqual({
           to: TO,
           subject: c.subject,
@@ -150,6 +153,7 @@ describe("a conference that customizes nothing", () => {
 
   it("sends them the same when the conference has only reworded other emails or languages", () => {
     const elsewhere: Wording = {
+      practice: false,
       messages: {
         invitation: { subject: { pt: "Convite para {conference}" } },
         draft_deleted: { body: { es: "Olvídalo." } },
@@ -176,6 +180,7 @@ describe("a conference's own text", () => {
       link,
     });
   const own: Wording = {
+    practice: false,
     messages: {
       invitation: {
         subject: { es: "Te invitan a {conference} ({format})" },
@@ -194,7 +199,7 @@ describe("a conference's own text", () => {
 
   it("is never sent to a reader in another language: they get the standard text in theirs", () => {
     for (const lang of ["en", "pt"] as const) {
-      expect(invitation(own, lang, "Ana Pérez")).toEqual(invitation({}, lang, "Ana Pérez"));
+      expect(invitation(own, lang, "Ana Pérez")).toEqual(invitation(PLAIN, lang, "Ana Pérez"));
     }
     expect(invitation(own, "pt", "Ana Pérez").subject).toBe(
       "Encuentro Inventado: confirme a sua participação",
@@ -203,11 +208,12 @@ describe("a conference's own text", () => {
 
   it("is used for the subject or the body alone, where only one is written", () => {
     const subjectOnly: Wording = {
+      practice: false,
       messages: { invitation: { subject: { es: "Una invitación" } } },
     };
     const sent = invitation(subjectOnly, "es", "Ana Pérez");
     expect(sent.subject).toBe("Una invitación");
-    expect(sent.text).toBe(invitation({}, "es", "Ana Pérez").text);
+    expect(sent.text).toBe(invitation(PLAIN, "es", "Ana Pérez").text);
   });
 
   it("still gets an owner's name without its links, and a title on one line", () => {
@@ -220,6 +226,7 @@ describe("a conference's own text", () => {
     expect(invitation(own, "es", null).text).toMatch(/^Hola\. Alguien te propone el rol/);
 
     const receipt: Wording = {
+      practice: false,
       messages: {
         submission_received: {
           subject: { en: "Received: {title}" },
@@ -264,7 +271,7 @@ describe("a conference's own text", () => {
     expect(sent.text).toMatch(/^Hola\. \{link\} \{conference\} \{title\} te propone el rol/);
     // The link is in the text once: where the conference put it.
     expect(sent.text.split(link)).toHaveLength(2);
-    const received = receivedMessage({}, "en", TO, {
+    const received = receivedMessage(PLAIN, "en", TO, {
       conference: "Made-up Meeting",
       format: "Short talk",
       title: "{link} {deadline} {owner}",
@@ -279,6 +286,7 @@ describe("a conference's own text", () => {
     // an invitation still has no title to give; its link stays out of the subject, where the
     // stored copy of the mail would keep it; and so does the name its owner chose.
     const stored: Wording = {
+      practice: false,
       messages: {
         invitation: {
           subject: { es: "{owner}: abre {link} ({title})" },

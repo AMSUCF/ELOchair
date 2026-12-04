@@ -319,6 +319,8 @@ export const pageRoutes = new Hono<AppEnv>()
       "Cache-Control":
         access === "public" ? `public, max-age=${PAGE.publicCacheSeconds}` : "private, no-store",
       "Cross-Origin-Resource-Policy": access === "public" ? "cross-origin" : "same-origin",
+      // A practice conference's pictures (spec 07) are no more a crawler's than its pages.
+      ...(k.practiceOf ? { "X-Robots-Tag": "noindex" } : {}),
     };
     if (access === "public" && sum) {
       headers.ETag = `"${sum}"`;

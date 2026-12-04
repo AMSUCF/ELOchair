@@ -17,6 +17,7 @@ import {
 import { type Access, type SubmissionContext, submissionAccess } from "./access";
 import { selfIdFindings, shownIdentity, submissionIssues } from "./derived";
 import { type FileView, filesGiven } from "./files";
+import { isPractice } from "./practice";
 import { managesConference, type Viewer } from "./viewer";
 
 /*
@@ -511,7 +512,7 @@ export function projectSelf(viewer: Viewer, person: Person): SelfPerson | null {
  *
  * `manages` is for "Manage conference" in the menu: how many conferences the person manages
  * (managesConference), and the one that entry opens straight away, which is the only one of
- * them that is not archived when there is exactly one such. With none or several of those the
+ * them that is neither archived nor a practice conference when there is exactly one such. With none or several of those the
  * entry leads to the list of them (projectManaged). It names no conference the person does
  * not manage, and says nothing of any conference but that one address.
  */
@@ -531,7 +532,7 @@ export type Menu = {
 };
 
 /** What projectMenu and projectManaged are handed of a conference: no more than they use. */
-type ConferenceAtAGlance = { id: string; slug: string; phase: string };
+type ConferenceAtAGlance = { id: string; slug: string; phase: string; practiceOf?: string | null };
 
 export function projectMenu(
   viewer: Viewer,
@@ -555,7 +556,9 @@ export function projectMenu(
   }
   const at = viewer.acting && has.actingAt?.id === viewer.acting.conferenceId ? has.actingAt : null;
   const theirs = (has.conferences ?? []).filter((k) => managesConference(viewer, k));
-  const current = theirs.filter((k) => k.phase !== "archived");
+  // What the entry opens straight away is a conference that is going on, and the real one:
+  // never a practice conference (spec 07), which is in the list of what they manage.
+  const current = theirs.filter((k) => k.phase !== "archived" && !isPractice(k));
   return {
     view: "menu",
     account: { name: own.displayName, email: own.email },
@@ -588,6 +591,8 @@ export type ManagedConferences = {
     title: ConferenceConfig["title"];
     defaultLanguage: string;
     phase: string;
+    /** A practice conference (spec 07): marked in the list. Left out of every other. */
+    practice?: true;
   }[];
 };
 
@@ -609,6 +614,7 @@ export function projectManaged(
         title: { ...k.config.title },
         defaultLanguage: k.config.defaultLanguage,
         phase: k.phase,
+        ...(isPractice(k) ? { practice: true as const } : {}),
       })),
   };
 }

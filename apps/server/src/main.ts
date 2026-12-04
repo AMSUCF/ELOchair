@@ -25,6 +25,7 @@ import { moveOverEntries } from "./services/entries";
 import { openFileStore } from "./services/fileStore";
 import { recordMissingHashes } from "./services/files";
 import { runNotifications } from "./services/notifications";
+import { copyConference, NotCopied } from "./services/practice";
 
 const env = loadEnv();
 // Where the files people add to proposals are kept (spec 05, §1.5). A directory that was
@@ -116,6 +117,20 @@ if (env.SEED_ON_START) {
     now: new Date(),
     chairEmails: ["chair@example.org", "admin@example.org"],
   });
+  // A practice conference (spec 07): the open test call's hidden copy, made as the command
+  // makes one, and brought up to date with it at every start (the call's dates move with
+  // the day). What someone tried in it meanwhile may keep it from being brought up to date:
+  // it is then left as it is, and the log says why.
+  await copyConference(database.db, files, {
+    from: "elo2027-open",
+    to: "elo2027-open-practice",
+    alias: "practice",
+    now: new Date(),
+    by: "seed",
+  }).catch((err: unknown) => {
+    if (!(err instanceof NotCopied)) throw err;
+    console.error(err.message);
+  });
   // A conference whose own page is ELO 2027's call (spec 06), with its pictures: only where
   // this server keeps files. Made once: what a chair then does to its page stays.
   // The seeded admin runs it, and not the seeded chair: the browser tests count the
@@ -124,7 +139,7 @@ if (env.SEED_ON_START) {
     await seedCallPage(database.db, files, { now: new Date(), chairEmails: ["admin@example.org"] });
   }
   console.log(
-    "seeded elo2026, elo2027, the synthetic sandbox, an empty conference in review (phase-room), a small one whose chair also reviews (chair-reviews), a small one whose decisions are being made (decisions-room) and an open test call (elo2027-open); sign in as chair@example.org",
+    "seeded elo2026, elo2027, the synthetic sandbox, an empty conference in review (phase-room), a small one whose chair also reviews (chair-reviews), a small one whose decisions are being made (decisions-room) an open test call (elo2027-open) and its practice copy (elo2027-open-practice); sign in as chair@example.org",
   );
 }
 

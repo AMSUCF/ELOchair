@@ -39,6 +39,7 @@ import { everAssigned } from "./services/assignments";
 import { type FileStore, openFileStore } from "./services/fileStore";
 import { checkFiles } from "./services/files";
 import { loadPageSeed, PageNotLoaded } from "./services/pageSeed";
+import { copyConference, NotCopied } from "./services/practice";
 import { fieldsRevealed, submittedWorkGains } from "./services/settings";
 import { resetTestData } from "./services/testPeople";
 
@@ -72,6 +73,17 @@ const HELP = `ELOchair command line. Usage: npm run cli -- <command> [options]
                                             only the draft is written, and a chair publishes
                                             it; a page the chairs have changed since the last
                                             load is left alone unless --overwrite is given
+  copy-conference <from> <to> [--alias NAME] [--title "TEXT"]
+                                            make <to> as a PRACTICE conference of <from>: a
+                                            hidden copy with <from>'s configuration, phase,
+                                            page and look, chaired by <from>'s chairs, that
+                                            says on every screen and in every email that it
+                                            is not the real one; nothing anyone sent to <from>
+                                            is copied. Where <to> is a practice conference of
+                                            <from> already, its configuration, page and look
+                                            are brought up to date and nothing else is
+                                            changed. --alias gives it a short address, --title
+                                            a title (else <from>'s, with "(practice)")
   check-files                               read every file people added to proposals, and
                                             every picture of a conference's page, back from the
                                             disk and hold it to the SHA-256 in its row; says
@@ -199,6 +211,8 @@ function parseCli(argv: string[]) {
       reason: { type: "string" },
       scope: { type: "string" },
       page: { type: "string" },
+      alias: { type: "string" },
+      title: { type: "string" },
       publish: { type: "boolean" },
       overwrite: { type: "boolean" },
       tier: { type: "string" },
@@ -532,6 +546,47 @@ async function runCommand(
             ? `${k.slug}: loaded the page "${name}" (${loaded.sections} sections; ${loaded.pictures.stored} pictures stored, ${loaded.pictures.reused} already there) as ${loaded.published ? "its draft and its public page" : "its draft: nothing is public until a chair publishes it (Manage conference, Conference page), or run the command again with --publish"}`
             : `${k.slug}: the page "${name}" is there already, to the letter; nothing was changed`,
         );
+        break;
+      }
+      case "copy-conference": {
+        // A practice conference (spec 07): made from a conference, or brought up to date.
+        const [from, to] = [arg(0, "from"), arg(1, "to")];
+        const copied = await copyConference(db, fileStore(), {
+          from,
+          to,
+          alias: values.alias?.trim() || undefined,
+          title: values.title?.trim() || undefined,
+          now: now(),
+          by,
+        }).catch((err: unknown) => {
+          if (err instanceof NotCopied) fail(err.message);
+          throw err;
+        });
+        const wrote = Object.entries(copied.changed)
+          .filter(([, changed]) => changed)
+          .map(([what]) => (what === "config" ? "configuration" : what));
+        const pictures = `${copied.pictures.stored} pictures stored, ${copied.pictures.reused} already there`;
+        if (copied.created) {
+          out.log(
+            `made ${to}, a practice conference of ${from} (phase ${copied.phase}): its configuration, page and look (${pictures}); ${copied.roles} ${copied.roles === 1 ? "person chairs" : "people chair"} it, as at ${from}. No proposal, person or review was copied.`,
+          );
+          out.log(
+            copied.aliases.length > 0
+              ? `its short address: /${copied.aliases.join(", /")}`
+              : "it has no short address (--alias gives it one): it is reached at its own address",
+          );
+        } else if (wrote.length > 0) {
+          out.log(
+            `${to}: brought up to date from ${from}: its ${wrote.join(", ")} (${pictures}). Its phase, its people and what was sent there were not touched.`,
+          );
+        } else {
+          out.log(`${to} is up to date with ${from}; nothing was changed`);
+        }
+        if (!copied.dressedAlike) {
+          out.log(
+            `${to} does not wear what ${from} wears: a practice copy named ${from}-practice does`,
+          );
+        }
         break;
       }
       case "check-files": {

@@ -10,6 +10,16 @@ describe("dressedAs", () => {
     expect(dressedAs("elo2027-open")).toBe("elo2027");
   });
 
+  it("dresses a practice copy that is named after its source as its source (spec 07), and no other name that only resembles one", () => {
+    expect(dressedAs("elo2027-practice")).toBe("elo2027");
+    expect(dressedAs("elo2027-open-practice")).toBe("elo2027");
+    expect(dressedAs("elo2026-practice")).toBeUndefined();
+    expect(dressedAs("practice")).toBeUndefined();
+    expect(dressedAs("-practice")).toBeUndefined();
+    expect(dressedAs("elo2027-practice-2")).toBeUndefined();
+    expect(dressedAs("elo2027practice")).toBeUndefined();
+  });
+
   it("is undefined for conferences with no distinct identity, including unknown slugs", () => {
     expect(dressedAs("elo2026")).toBeUndefined();
     expect(dressedAs("nope")).toBeUndefined();

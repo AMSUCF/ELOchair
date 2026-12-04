@@ -53,7 +53,7 @@ import {
 } from "../repo";
 import { RateLimited, Refusal } from "../routes/common";
 import { hashToken, newToken } from "../secrets";
-import { chairInvitationMessage, reviewerInvitationMessage } from "../templates";
+import { chairInvitationMessage, reviewerInvitationMessage, wordingOf } from "../templates";
 import { releaseAssignments } from "./assignments";
 import { lockRoles, stillChair } from "./roles";
 
@@ -327,9 +327,12 @@ function invitationMail(
   // The token travels in the fragment, which browsers send to no server.
   const link = `${origin}/${inv.lang}/role-invitation#token=${token}`;
   if (inv.role === "chair") {
-    return chairInvitationMessage(config, inv.lang, inv.invitedEmail, { conference: title, link });
+    return chairInvitationMessage(wordingOf(conference), inv.lang, inv.invitedEmail, {
+      conference: title,
+      link,
+    });
   }
-  return reviewerInvitationMessage(config, inv.lang, inv.invitedEmail, {
+  return reviewerInvitationMessage(wordingOf(conference), inv.lang, inv.invitedEmail, {
     conference: title,
     committees: invitedPools(inv, config).map((p) =>
       localize(p.name, inv.lang, config.defaultLanguage),

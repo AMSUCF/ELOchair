@@ -1,4 +1,10 @@
-import { projectManaged, projectMenu, projectSelf, projectSubmission } from "@elochair/policy";
+import {
+  isPractice,
+  projectManaged,
+  projectMenu,
+  projectSelf,
+  projectSubmission,
+} from "@elochair/policy";
 import {
   AnswerInvitationInput,
   isCallOpen,
@@ -71,6 +77,8 @@ async function mine(c: Context<AppEnv>, statuses: ("invited" | "confirmed")[]) {
             k.config.rules.presenterCap && capCount !== null
               ? { count: capCount, max: k.config.rules.presenterCap.max }
               : null,
+          // What is of a practice conference is marked among a person's own (spec 07).
+          ...(isPractice(k) ? { practice: true as const } : {}),
         },
         submission,
       });
@@ -117,6 +125,7 @@ export const meRoutes = new Hono<AppEnv>()
           conference: slugs.get(g.conferenceId) ?? null,
           role: g.role,
           scope: g.scope,
+          ...(byId.get(g.conferenceId)?.practiceOf ? { practice: true as const } : {}),
           ...(config
             ? {
                 title: config.title,
@@ -173,7 +182,12 @@ export const meRoutes = new Hono<AppEnv>()
       viewer.grants.some((g) => ["admin", "chair", "track_chair"].includes(g.role));
     const all = mayManage
       ? await db
-          .select({ id: conferences.id, slug: conferences.slug, phase: conferences.phase })
+          .select({
+            id: conferences.id,
+            slug: conferences.slug,
+            phase: conferences.phase,
+            practiceOf: conferences.practiceOf,
+          })
           .from(conferences)
       : [];
     return c.json(
