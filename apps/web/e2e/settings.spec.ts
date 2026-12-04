@@ -407,7 +407,7 @@ test.describe("conference settings", () => {
     // The header's entry is for the list, which is not this page.
     await expect(entry).not.toHaveAttribute("aria-current", "page");
 
-    // The menu, under the conference's name: seven pages and, for someone who manages more
+    // The menu, under the conference's name: eight pages and, for someone who manages more
     // than one conference, the way to the list. In the order they are seen, each tall enough.
     const PAGES = [
       ["Manage conference", "manage", "Manage conference"],
@@ -416,6 +416,8 @@ test.describe("conference settings", () => {
       ["Decisions", "decisions", "Decisions"],
       ["People", "people", "People"],
       ["Settings", "settings", "Conference settings"],
+      // The conference's own page (spec 06), which has a test of its own below.
+      ["Conference page", "page", "Conference page"],
       // The conference's test people (spec 04), which has a test of its own below.
       ["Test users", "test-users", "Test users"],
     ] as const;

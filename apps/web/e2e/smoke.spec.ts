@@ -616,6 +616,9 @@ test("a page that needs someone signed in has the sign-in form on it, and asks f
       why: "Sign in to see the conferences you manage.",
     },
     { path: "/en/c/sandbox/settings", heading: "Conference settings", why: chairs },
+    // The editor of the conference's own page, and the preview of its draft (spec 06).
+    { path: "/en/c/sandbox/page", heading: "Conference page", why: chairs },
+    { path: "/en/c/sandbox/page/preview", heading: "Preview of the draft", why: chairs },
     { path: "/en/c/sandbox/people", heading: "People", why: chairs },
     { path: "/en/c/sandbox/assignments", heading: "Assignments", why: chairs },
     { path: "/en/c/sandbox/decisions", heading: "Decisions", why: chairs },
