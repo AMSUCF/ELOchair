@@ -3504,6 +3504,8 @@ test("a chair finds the submissions, opens one and downloads both CSV files", as
   // The overview counts what was sent in; only the list's status line says what is shown.
   await page.goto("/en/c/sandbox/manage");
   await expect(page.getByText(/^Proposals received: \d+$/)).toBeVisible();
+  // The conference's short address, as its chairs can hand it out.
+  await expect(page.getByText(/^Short address: http:\/\/localhost:\d+\/sbx$/)).toBeVisible();
   await expect(page.getByText(/\d+ shown$/)).toHaveCount(0);
   await page.goto("/en/c/sandbox/submissions");
   const listed = ((await (await firstPage).json()) as { items: { id: string }[] }).items;

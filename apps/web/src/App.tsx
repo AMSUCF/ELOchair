@@ -76,7 +76,11 @@ export function App() {
 
 function Layout() {
   const { lang } = useParams();
-  if (!isLang(lang)) return <Navigate to={`/${detectLang()}/`} replace />;
+  const { pathname, search, hash } = useLocation();
+  // An address under no language: the same address under the visitor's. A page's address
+  // typed without its language then leads to that page, and one that names no page (a short
+  // address no conference has) to "We could not find that page", with what was typed in view.
+  if (!isLang(lang)) return <Navigate to={`/${detectLang()}${pathname}${search}${hash}`} replace />;
   return (
     <LangContext.Provider value={lang}>
       <Shell />

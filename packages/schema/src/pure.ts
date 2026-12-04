@@ -1,4 +1,11 @@
 export { AFTER_SIGN_IN_MAX, afterSignIn } from "./afterSignIn";
+export {
+  ALIAS,
+  aliasConflicts,
+  isReservedSegment,
+  RESERVED_SEGMENTS,
+  visitorLanguage,
+} from "./aliases";
 export { type CallState, callState, isCallOpen } from "./call";
 /**
  * Zod-free entry point for browser code: `import { localize } from "@elochair/schema/pure"`.

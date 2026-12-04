@@ -1,4 +1,5 @@
 export * from "./afterSignIn";
+export * from "./aliases";
 export * from "./call";
 export * from "./cap";
 export * as conferences from "./conferences";

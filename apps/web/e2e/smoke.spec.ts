@@ -954,9 +954,47 @@ test("an address that names no page says so, in each language, and leads to the 
   await page.goto("/en/sign-in");
   await expect(page.getByLabel("Email address")).toBeVisible();
   await expect(heading).toHaveCount(0);
-  // An address under no language still leads to the front page, as before.
+  // An address under no language is the same address under the visitor's: one that names no
+  // page says so, with what was typed in view. (It led to the front page without a word.)
   await page.goto("/nothing-at-all");
-  await expect(page).toHaveURL(/\/en\/$/);
+  await expect(page).toHaveURL(/\/en\/nothing-at-all$/);
+  await expect(heading).toBeVisible();
+  // And a page's own address without its language leads to that page.
+  await page.goto("/c/elo2026");
+  await expect(page).toHaveURL(/\/en\/c\/elo2026$/);
+  await expect(heading).toHaveCount(0);
+});
+
+test("a conference's short address leads to its page, from the server, and keeps what was asked", async ({
+  page,
+}) => {
+  // The sandbox has the short address "sbx" (its configuration's `aliases`). The server
+  // answers it with a redirect, before any script runs, to the conference's page in the
+  // language the browser asks for (English here), and whatever follows a "?" goes along.
+  const answer = await page.request.get("/sbx", { maxRedirects: 0 });
+  expect(answer.status()).toBe(302);
+  expect(answer.headers().location).toBe("/en/c/sandbox");
+  const spanish = await page.request.get("/sbx/?from=poster", {
+    maxRedirects: 0,
+    headers: { "accept-language": "es-CO,es;q=0.9" },
+  });
+  expect(spanish.headers().location).toBe("/es/c/sandbox?from=poster");
+  await page.goto("/sbx?from=poster");
+  await expect(page).toHaveURL(/\/en\/c\/sandbox\?from=poster$/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Sandbox: synthetic ELO 2026-shaped data" }),
+  ).toBeVisible();
+  // A single word that no conference has is no page: the app says so.
+  await page.goto("/nobody-has-this");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "We could not find that page" }),
+  ).toBeVisible();
+  // The app's own words are never looked up as one: the front page is the front page.
+  await page.goto("/en");
+  await expect(page).toHaveURL(/\/en\/?$/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "We could not find that page" }),
+  ).toHaveCount(0);
 });
 
 test("someone who manages one conference is taken to it; the list is for several", async ({

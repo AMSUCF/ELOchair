@@ -1,6 +1,9 @@
 import type { PersonViewer, SubmissionRecord, Tier } from "@elochair/policy";
 import {
+  type Addressed,
+  type AliasConflict,
   type Assignment,
+  aliasConflicts,
   asMailLanguage,
   CONFERENCE_PHASES,
   ConferenceConfig,
@@ -130,12 +133,59 @@ export async function markReviewBegun(db: Db, now: Date): Promise<number> {
 }
 
 /** Create a conference only if its slug is new. Returns null when it already exists. */
+/** A short address of a configuration is another conference's, or a conference's slug. */
+export class AliasTaken extends Error {
+  constructor(readonly conflicts: AliasConflict[]) {
+    super(`short address not free: ${conflicts.map((c) => `"${c.alias}" (${c.code})`).join(", ")}`);
+  }
+}
+
+/** The short addresses a stored configuration lists, read as they are stored. */
+const storedAliases = (config: unknown): string[] => {
+  const listed = (config as { aliases?: unknown } | null)?.aliases;
+  return Array.isArray(listed) ? listed.filter((a): a is string => typeof a === "string") : [];
+};
+
+/**
+ * Every conference's slug and short addresses, as stored: what a new short address is held
+ * to. Read from the rows as they are, without the configurations' schema: a conference whose
+ * stored configuration no longer parses still has its slug and its short addresses, and does
+ * not keep the others from being stored or found.
+ */
+export async function conferenceAddresses(db: Db): Promise<Addressed[]> {
+  const rows = await db
+    .select({ slug: conferences.slug, config: conferences.config })
+    .from(conferences)
+    .orderBy(conferences.slug);
+  return rows.map((r) => ({ slug: r.slug, aliases: storedAliases(r.config) }));
+}
+
+/**
+ * A configuration's short addresses against the conferences there are (aliasConflicts in
+ * packages/schema): none is another conference's, and none is a conference's slug. Asked by
+ * everything that stores a configuration: the two functions below, for a seed and an import,
+ * and the settings save through its review (reviewConfig), which names the value.
+ */
+async function aliasesFree(db: Db, config: ConferenceConfig): Promise<void> {
+  if (config.aliases.length === 0) return;
+  const conflicts = aliasConflicts(config, await conferenceAddresses(db));
+  if (conflicts.length > 0) throw new AliasTaken(conflicts);
+}
+
+/** The conference a short address leads to, if it is one that everyone can see. */
+export async function conferenceByAlias(db: Db, alias: string): Promise<ConferenceRow | null> {
+  const holder = (await conferenceAddresses(db)).find((k) => k.aliases?.includes(alias));
+  const found = holder ? await getConference(db, holder.slug) : null;
+  return found && found.phase !== "draft" ? found : null;
+}
+
 export async function createConferenceIfMissing(
   db: Db,
   input: unknown,
   phase: string,
 ): Promise<ConferenceRow | null> {
   const config = ConferenceConfig.parse(input);
+  await aliasesFree(db, config);
   const [row] = await db
     .insert(conferences)
     .values({
@@ -165,6 +215,7 @@ export async function saveConference(
   phase?: string,
 ): Promise<ConferenceRow> {
   const config = ConferenceConfig.parse(input);
+  await aliasesFree(db, config);
   const now = new Date();
   const into = phase !== undefined && reviewersCanRead(phase);
   const [row] = await db

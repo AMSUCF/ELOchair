@@ -41,6 +41,8 @@ const paperRoles: Roles = [
  */
 export const elo2027: ConferenceConfigInput = {
   slug: "elo2027",
+  // The short address: the site's address followed by "elo27" leads to the conference's page.
+  aliases: ["elo27"],
   year: 2027,
   placeholder: true,
   title: { en: "ELO 2027", es: "ELO 2027", pt: "ELO 2027" },

@@ -473,6 +473,7 @@ export const submissionEn = {
   manageListChanged:
     "The list has changed since it was loaded. Reload the page to see it as it is now.",
   manageExcluded: "{n} you cannot manage (your own or conflicted)",
+  manageShortAddress: "Short address: {address}",
   manageCountsNote:
     "“Proposals received” counts every proposal that was sent in, including those withdrawn since. Under consideration now: {submitted}; the Submissions list opens on these. “Drafts in progress” are proposals that were started and never sent in.",
   manageDrafts: "{n} drafts in progress",

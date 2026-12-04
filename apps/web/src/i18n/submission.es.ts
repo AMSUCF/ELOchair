@@ -486,6 +486,7 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   manageListChanged:
     "La lista cambió desde que se cargó. Recarga la página para verla como está ahora.",
   manageExcluded: "{n} que no puedes gestionar (propias o en conflicto)",
+  manageShortAddress: "Dirección corta: {address}",
   manageCountsNote:
     "«Propuestas recibidas» cuenta todas las propuestas que se enviaron, también las que se retiraron después. En consideración ahora: {submitted}; la lista de Envíos se abre con estas. Los «borradores en curso» son propuestas que se empezaron y nunca se enviaron.",
   manageDrafts: "{n} borradores en curso",

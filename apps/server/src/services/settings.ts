@@ -8,6 +8,8 @@ import {
   submissionIssues,
 } from "@elochair/policy";
 import {
+  type Addressed,
+  aliasConflicts,
   bioOverLimit,
   ConferenceConfig,
   type ConfigChange,
@@ -595,6 +597,12 @@ export function reviewConfig(args: {
   input: unknown;
   base: string | null;
   now: Date;
+  /**
+   * Every conference's slug and short addresses (conferenceAddresses in repo.ts): a short
+   * address of this configuration that another conference has, or that is a conference's
+   * slug, is refused at that value. Left out, nothing is held against them.
+   */
+  addresses?: readonly Addressed[];
 }): { review: ConfigReview; next: ConferenceConfig | null } {
   const { viewer, conference, records, everAssigned, sentReviews, input, base, now } = args;
   const token = configToken(conference.config);
@@ -616,6 +624,14 @@ export function reviewConfig(args: {
   const before = conference.config;
   review.changes = configChanges(before, next);
   review.issues = [
+    ...aliasConflicts(next, args.addresses ?? []).map((c) => ({
+      path: `aliases.${c.index}`,
+      code: c.code,
+      message:
+        c.code === "alias_taken"
+          ? "another conference has this short address"
+          : "a short address cannot be a conference's slug",
+    })),
     ...namesRevealed(before, next, records, everAssigned),
     ...fieldsRevealed(before, next, records, everAssigned),
     ...agreementsReworded(before, next),

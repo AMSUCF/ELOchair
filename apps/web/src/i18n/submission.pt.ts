@@ -484,6 +484,7 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   manageListChanged:
     "A lista mudou desde que foi carregada. Recarregue a página para a ver como está agora.",
   manageExcluded: "{n} que não pode gerir (próprias ou em conflito)",
+  manageShortAddress: "Endereço curto: {address}",
   manageCountsNote:
     "«Propostas recebidas» conta todas as propostas que foram submetidas, incluindo as que foram retiradas depois. Em apreciação agora: {submitted}; a lista de Submissões abre com estas. Os «rascunhos em curso» são propostas que foram começadas e nunca submetidas.",
   manageDrafts: "{n} rascunhos em curso",

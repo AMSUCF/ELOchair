@@ -118,6 +118,13 @@ export function ManagePage() {
         <Localized text={config.title} fallback={config.defaultLanguage} />
       </p>
       <ManageMenu slug={slug} me={who} />
+      {/* The conference's short addresses (`aliases` in its configuration): each leads to its
+          page, in the visitor's language. They are changed by importing a configuration. */}
+      {(config.aliases ?? []).map((alias) => (
+        <p className="meta" key={alias}>
+          {t("manageShortAddress", { address: `${window.location.origin}/${alias}` })}
+        </p>
+      ))}
       {/* The phase is the chairs' to move (the chair and admin roles and site admins, who are
           one group). A track chair is told which it is. */}
       <PhaseControl
