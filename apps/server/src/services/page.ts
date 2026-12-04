@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 import type { PageImage, PageRecord, PersonViewer } from "@elochair/policy";
 import {
+  ConferenceLook,
   ConferencePage,
   EMPTY_PAGE,
   type FileKind,
   PAGE,
   pageImageIds,
   pageProblems,
+  publishProblems,
 } from "@elochair/schema";
 import { and, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
 import { audit } from "../audit";
@@ -59,6 +61,14 @@ export function readStoredPage(stored: unknown): ConferencePage | null {
   const parsed = ConferencePage.safeParse(stored);
   return parsed.success ? parsed.data : null;
 }
+
+/**
+ * Whether something is stored as a page and cannot be read as one by this version: a page a
+ * later version of the app wrote. It is somebody's page all the same: its pictures are kept,
+ * and the `load-page` command takes it for the chairs' own.
+ */
+export const isUnreadablePage = (stored: unknown): boolean =>
+  stored !== null && stored !== undefined && readStoredPage(stored) === null;
 
 const toImage = (r: ImageRow): PageImage => ({
   id: r.id,
@@ -114,12 +124,27 @@ export async function loadPageRecord(
  * one that is kept, whether or not a page uses it.
  */
 async function logoOf(db: Db, conferenceId: string): Promise<string | null> {
+  return (await storedLook(db, conferenceId)).logo;
+}
+
+/**
+ * A conference's look as it is stored: its logo, and whether this version can read it. One
+ * it cannot read is a later version's, after going back to this one: it is shown as no look,
+ * and it is somebody's look all the same (letGoUnusedImages).
+ */
+async function storedLook(
+  db: Db,
+  conferenceId: string,
+): Promise<{ logo: string | null; unreadable: boolean }> {
   const [row] = await db
     .select({ look: conferenceLooks.look })
     .from(conferenceLooks)
     .where(eq(conferenceLooks.conferenceId, conferenceId));
   const logo = (row?.look as { logo?: unknown } | undefined)?.logo;
-  return typeof logo === "string" ? logo : null;
+  return {
+    logo: typeof logo === "string" ? logo : null,
+    unreadable: row !== undefined && !ConferenceLook.safeParse(row.look ?? {}).success,
+  };
 }
 
 /** The published page alone, for what needs no picture of it (the document's title). */
@@ -227,21 +252,28 @@ async function heldImages(tx: Db, conferenceId: string): Promise<Set<string>> {
  * published page, not the one before it. A picture that was added within the last day stays
  * (PAGE.unplacedHours): it may be on a form that is not saved yet. The row goes now and the
  * file a day later, as a proposal's does (FileStore.markRemoved). Run inside the transaction
- * that changed the page, with the row as it will be.
+ * that changed the page, with the pages of the row as they will be stored.
+ *
+ * **While a stored page cannot be read, nothing is let go.** A page that a later version of
+ * the app wrote (a kind of section this one does not know) reads as no page here, after going
+ * back to this version; which pictures it uses cannot be told, so none is taken for unused.
+ * Going forward again, that page has its pictures.
  */
 export async function letGoUnusedImages(
   tx: Db,
   store: FileStore | null,
   conferenceId: string,
-  pages: (ConferencePage | null)[],
+  stored: readonly unknown[],
   now: Date,
 ): Promise<number> {
-  // What a page uses, and the logo of the conference's look.
-  const logo = await logoOf(tx, conferenceId);
+  if (stored.some(isUnreadablePage)) return 0;
+  // The logo of the conference's look is a picture in use.
+  const look = await storedLook(tx, conferenceId);
+  const pages = stored.map(readStoredPage);
   const used = [
     ...new Set([
       ...pages.flatMap((page) => (page ? pageImageIds(page) : [])),
-      ...(logo ? [logo] : []),
+      ...(look.logo ? [look.logo] : []),
     ]),
   ];
   const old = new Date(now.getTime() - PAGE.unplacedHours * 60 * 60 * 1000);
@@ -295,13 +327,7 @@ async function change(
     requireVersion(row, version);
     const next = { ...row, ...(await apply(tx, row, actor)), version: row.version + 1 };
     await writePage(tx, k.id, next);
-    await letGoUnusedImages(
-      tx,
-      files,
-      k.id,
-      [next.draft, next.published, next.previous].map(readStoredPage),
-      now,
-    );
+    await letGoUnusedImages(tx, files, k.id, [next.draft, next.published, next.previous], now);
   });
 }
 
@@ -339,6 +365,10 @@ export async function publishPage(c: Change): Promise<void> {
     if (!draft) throw new Refusal(422, "invalid_page", { problems: [] });
     // Against the settings as they are now: a format or a language may have gone since.
     requireFits(draft, c.k, await heldImages(tx, c.k.id));
+    // The page takes the place of what the conference showed: it has its top, and a way to
+    // start a proposal, or it is not published (spec 06, §1.5). Which is missing is said.
+    const missing = publishProblems(draft);
+    if (missing.length > 0) throw new Refusal(422, "page_incomplete", { missing });
     const published = readStoredPage(row.published);
     if (published && canonical(published) === canonical(draft)) {
       throw new Refusal(409, "unchanged");

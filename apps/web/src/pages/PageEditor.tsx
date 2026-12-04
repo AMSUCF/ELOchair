@@ -2,6 +2,8 @@ import type { ConferencePage, PageSection, PageSectionKind } from "@elochair/sch
 import {
   localize,
   pageImageIds,
+  publishNotes,
+  publishProblems,
   SETTINGS_SECTION_KINDS,
   textLanguagesFor,
 } from "@elochair/schema/pure";
@@ -18,13 +20,25 @@ import {
 import { fieldId, RestoredNotice } from "../forms";
 import { LANG_NAMES, LANGS, type MessageKey, useT } from "../i18n";
 import { ManageMenu } from "../manage";
-import { KindChoice, kindShortKey, Lines, Problems, SectionFields } from "../pageEditorParts";
 import {
+  KindChoice,
+  kindShortKey,
+  Lines,
+  Problems,
+  SectionFields,
+  Underneath,
+} from "../pageEditorParts";
+import {
+  buttonsLeadingTo,
   emptyForm,
   type FormProblem,
+  formDifferences,
   fromForm,
+  incompleteKey,
   pageChanges,
+  refusalWords,
   type SectionForm,
+  sameForm,
   sameShape,
   sectionName,
   type Typed,
@@ -44,8 +58,17 @@ import { useUnsaved } from "../useUnsaved";
  *
  * Every change is saved in the draft at once and is public only when it is published. A save
  * names the version of the page it was made on: where another chair has changed the page
- * meanwhile, nothing is overwritten, and the page says so.
+ * meanwhile, nothing is overwritten, and the page says so. Once the page is loaded as it is
+ * now, a form that is open is held against what is saved now (useTyped): where the same thing
+ * was saved by someone else, the chair is shown both and chooses before anything is replaced.
  */
+
+/** Which form is open: a section's, by its anchor, or a new section's, of a kind. */
+type Open =
+  | { anchor: string }
+  /** `again`: what was typed in a section that someone else removed meanwhile. */
+  | { kind: PageSectionKind; again?: SectionForm }
+  | null;
 
 type Asking = "publish" | "restore" | "reset" | { remove: string } | null;
 
@@ -62,7 +85,7 @@ function useSectionNames(main: string) {
 
 export function PageEditorPage() {
   const { slug = "" } = useParams();
-  const { t } = useT();
+  const { lang, t } = useT();
   const conf = useApi<ConferenceDetail>(`/api/conferences/${slug}`);
   const me = useApi<Me>("/api/me");
   const at = `/api/conferences/${slug}/page`;
@@ -72,7 +95,9 @@ export function PageEditorPage() {
    * where the page is read again with its sections in another order, the form stays with its
    * section, and with what was typed in it.
    */
-  const [open, setOpen] = useState<{ anchor: string } | { kind: PageSectionKind } | null>(null);
+  const [open, setOpen] = useState<Open>(null);
+  /** What is typed and not saved in the form that is open; null where nothing is. */
+  const typedIn = useRef<SectionForm | null>(null);
   const [adding, setAdding] = useState<PageSectionKind>("text");
   const [asking, setAsking] = useState<Asking>(null);
   const [busy, setBusy] = useState(false);
@@ -86,8 +111,10 @@ export function PageEditorPage() {
   const focusAfter = useRef<string | null>(null);
 
   const load = useCallback(async () => {
-    setAnswer(await api<PageDraft>(`${at}/draft`));
+    const res = await api<PageDraft>(`${at}/draft`);
+    setAnswer(res);
     setAdded([]);
+    return res;
   }, [at]);
   useEffect(() => {
     setAnswer(null);
@@ -97,8 +124,10 @@ export function PageEditorPage() {
     const to = focusAfter.current;
     if (!to) return;
     focusAfter.current = null;
-    if (to === "status") statusRef.current?.focus();
-    else document.querySelector<HTMLElement>(`[data-focus="${to}"]`)?.focus();
+    // To a control, or to what is said where the control is not there.
+    const control =
+      to === "status" ? null : document.querySelector<HTMLElement>(`[data-focus="${to}"]`);
+    (control ?? statusRef.current)?.focus();
   });
 
   const main = conf?.ok ? conf.data.config.defaultLanguage : "en";
@@ -151,18 +180,11 @@ export function PageEditorPage() {
       setStale(false);
       return true;
     }
-    if (res.status === 409 && res.error === "stale") {
+    const why = refusalWords(res);
+    if (why === "stale") {
       setStale(true);
       focusAfter.current = "stale";
-    } else if (res.status === 422 && Array.isArray(res.body?.problems)) {
-      const problems = res.body.problems as { code: string }[];
-      say(
-        t("pageEditorRefused", {
-          n: problems.length,
-          codes: [...new Set(problems.map((p) => p.code))].join(", "),
-        }),
-      );
-    } else say(t(res.status === 403 ? "pageEditorNoAccess" : "pageEditorFailed"));
+    } else say(t(why.key, why.vars));
     return false;
   }
   const saveDraft = (page: ConferencePage) => send("draft", { page });
@@ -203,6 +225,30 @@ export function PageEditorPage() {
     }
   }
 
+  /** The page as it is now, after someone else changed it; the form that is open stays open. */
+  async function reload() {
+    const was =
+      open !== null && "anchor" in open
+        ? draft.sections.find((s) => s.anchor === open.anchor)
+        : undefined;
+    const res = await load();
+    setStale(false);
+    if (res.ok && was && !res.data.draft.sections.some((s) => s.anchor === was.anchor)) {
+      // The section whose form is open is no longer on the page. What was typed in it is
+      // not lost: it is the beginning of a new section, which saving puts back.
+      const left = typedIn.current;
+      setOpen(left ? { kind: left.kind, again: left } : null);
+      say(t(left ? "pageSectionGone" : "pageSectionGoneEmpty", { name: nameOf(was) }));
+      return;
+    }
+    // To the form's own notice where the same thing was saved meanwhile, else to this line.
+    say(t("pageReloaded"), "underneath");
+  }
+
+  const missing = publishProblems(draft);
+  const buttonWords = (words: Record<string, string> | undefined) =>
+    (words ? localize(words, lang, main) : "") || t("pageKindShort_button");
+
   /** The top of the page stays at the top: nothing moves above it, and it does not move. */
   const fixed = (index: number) => draft.sections[index]?.kind === "hero";
   const once = draft.sections.map((s) => s.kind).filter((k) => SETTINGS_SECTION_KINDS.includes(k));
@@ -210,7 +256,7 @@ export function PageEditorPage() {
     draft.sections
       .filter((s) => s.anchor !== anchor)
       .map((s) => ({ anchor: s.anchor, name: nameOf(s) }));
-  const editorOf = (target: { anchor: string } | { kind: PageSectionKind }) => {
+  const editorOf = (target: NonNullable<Open>) => {
     const found =
       "anchor" in target ? draft.sections.findIndex((s) => s.anchor === target.anchor) : -1;
     const index = found === -1 ? null : found;
@@ -231,6 +277,10 @@ export function PageEditorPage() {
         images={images}
         anchors={others(section?.anchor ?? null)}
         busy={busy}
+        initial={"again" in target ? target.again : undefined}
+        onTyped={(typed) => {
+          typedIn.current = typed;
+        }}
         onPictureAdded={(image) => setAdded((was) => [...was, image])}
         onCancel={() => {
           setOpen(null);
@@ -277,15 +327,7 @@ export function PageEditorPage() {
       {stale && (
         <div className="notice stack wide" role="alert">
           <p>{t("pageStale")}</p>
-          <button
-            type="button"
-            className="secondary"
-            data-focus="stale"
-            onClick={async () => {
-              await load();
-              setStale(false);
-            }}
-          >
+          <button type="button" className="secondary" data-focus="stale" onClick={reload}>
             {t("pageStaleReload")}
           </button>
         </div>
@@ -296,7 +338,24 @@ export function PageEditorPage() {
         <p>
           {t(!view.published ? "pageStateNone" : differs ? "pageStateDiffers" : "pageStateSame")}
         </p>
-        {asking === "publish" ? (
+        {asking === "publish" && missing.length > 0 ? (
+          <div className="notice stack wide">
+            <p>{t(incompleteKey(missing))}</p>
+            <p className="actions">
+              <button
+                type="button"
+                className="secondary"
+                data-focus="confirm"
+                onClick={() => {
+                  setAsking(null);
+                  focusAfter.current = "publish";
+                }}
+              >
+                {t("pageEditorClose")}
+              </button>
+            </p>
+          </div>
+        ) : asking === "publish" ? (
           <div className="notice stack wide">
             {!view.published && (
               <p>{t(draft.sections.length > 0 ? "pagePublishFirst" : "pagePublishEmpty")}</p>
@@ -314,6 +373,12 @@ export function PageEditorPage() {
                 </ul>
               </>
             )}
+            {/* What a call usually shows and this page does not: said, and the chairs' to decide. */}
+            {publishNotes(draft).map((note) => (
+              <p key={note} className="page-publish-note">
+                {t(`pagePublishNote_${note}`)}
+              </p>
+            ))}
             <p className="actions">
               <button
                 type="button"
@@ -354,6 +419,7 @@ export function PageEditorPage() {
             <button
               type="button"
               disabled={!differs || busy}
+              data-focus="publish"
               onClick={() => {
                 setAsking("publish");
                 focusAfter.current = "confirm";
@@ -398,6 +464,7 @@ export function PageEditorPage() {
             const name = nameOf(section);
             const editing = open !== null && "anchor" in open && open.anchor === section.anchor;
             const removing = typeof asking === "object" && asking?.remove === section.anchor;
+            const leading = removing ? buttonsLeadingTo(draft, section.anchor) : [];
             return (
               <li key={section.anchor} className="card">
                 <h3>
@@ -411,6 +478,50 @@ export function PageEditorPage() {
                 </p>
                 {editing ? (
                   editorOf({ anchor: section.anchor })
+                ) : removing && leading.length > 0 ? (
+                  // A button of the page leads here: it would lead nowhere. Which button,
+                  // where it is, and what to do, before anything is sent.
+                  <div className="notice stack wide">
+                    <p>{t("pageEditorRemoveLed", { name })}</p>
+                    <ul className="page-changes">
+                      {leading.map((led) => (
+                        <li key={`${led.in.anchor}:${JSON.stringify(led.button)}`}>
+                          {t("pageEditorRemoveLedBy", {
+                            button: buttonWords(led.button.label),
+                            section: nameOf(led.in),
+                          })}
+                        </li>
+                      ))}
+                    </ul>
+                    <p>{t("pageEditorRemoveLedDo")}</p>
+                    <p className="actions">
+                      {[...new Map(leading.map((led) => [led.in.anchor, led.in])).values()].map(
+                        (inside, n) => (
+                          <button
+                            type="button"
+                            key={inside.anchor}
+                            data-focus={n === 0 ? "confirm" : undefined}
+                            onClick={() => {
+                              setAsking(null);
+                              setOpen({ anchor: inside.anchor });
+                            }}
+                          >
+                            {t("pageEditorRemoveLedEdit", { section: nameOf(inside) })}
+                          </button>
+                        ),
+                      )}
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => {
+                          setAsking(null);
+                          focusAfter.current = `${section.anchor}:remove`;
+                        }}
+                      >
+                        {t("pageEditorClose")}
+                      </button>
+                    </p>
+                  </div>
                 ) : removing ? (
                   <div className="notice stack wide">
                     <p>{t("pageEditorRemoveAsk", { name })}</p>
@@ -466,6 +577,7 @@ export function PageEditorPage() {
                     <button
                       type="button"
                       className="secondary"
+                      data-focus={`${section.anchor}:remove`}
                       disabled={open !== null}
                       onClick={() => {
                         setAsking({ remove: section.anchor });
@@ -514,7 +626,9 @@ export function PageEditorPage() {
       </section>
 
       <ShareForm
-        key={`share-${view.version}`}
+        slug={slug}
+        personId={personId}
+        version={view.version}
         draft={draft}
         langs={langs}
         main={main}
@@ -522,7 +636,9 @@ export function PageEditorPage() {
         busy={busy}
         onSave={async (share) => {
           const { description: _d, preview: _p, ...rest } = draft;
-          if (await saveDraft({ ...rest, ...share })) say(t("pageEditorSaved"));
+          const saved = await saveDraft({ ...rest, ...share });
+          if (saved) say(t("pageEditorSaved"));
+          return saved;
         }}
       />
 
@@ -532,9 +648,105 @@ export function PageEditorPage() {
 }
 
 /**
- * The form of one section. What is typed and not saved is kept in this browser like every
- * form's writing (useUnsaved), under the section's own address on the page, and put back on
- * the next visit with a line that says so.
+ * A form of the page, beside what is saved (`now`). What is typed and not saved is kept in
+ * this browser like every form's writing (useUnsaved), together with what it was typed over,
+ * and put back on the next visit.
+ *
+ * What is saved can change while the form is open, or between two visits: another chair saved
+ * the same thing. Then:
+ *
+ * - nothing was typed here, or what was typed is what is saved now: the form follows;
+ * - the two differ (`differences`): nothing is replaced until the chair has chosen, to go on
+ *   with their own text (`keepMine`: a save then replaces what is saved now, knowingly) or to
+ *   take what is saved now (`takeSaved`).
+ */
+function useTyped<F extends object>({
+  personId,
+  scope,
+  version,
+  now,
+  fits,
+  initial,
+  same = sameForm,
+}: {
+  personId: string | null;
+  scope: string;
+  version: number;
+  now: F;
+  /** Whether what an earlier visit left can be put back in this form. */
+  fits: (left: unknown) => boolean;
+  /** What the form begins with where that is not what is saved: text carried over to it. */
+  initial?: F;
+  same?: (a: F, b: F) => boolean;
+}) {
+  const { found, keep, drop } = useUnsaved(personId, scope);
+  const [start] = useState(() => {
+    const read = (value: unknown): F | null => {
+      try {
+        const left: unknown = typeof value === "string" ? JSON.parse(value) : null;
+        return left !== null && fits(left) ? (left as F) : null;
+      } catch {
+        return null;
+      }
+    };
+    const left = initial ? null : read(found?.values.form);
+    // What it was typed over. Where that is not what is saved now, someone saved since.
+    return { left, base: (left ? read(found?.values.base) : null) ?? now };
+  });
+  const [base, setBase] = useState<F>(start.base);
+  const [form, setForm] = useState<F>(start.left ?? initial ?? now);
+  const [fromBefore, setFromBefore] = useState(start.left !== null);
+  const moved = !same(now, base);
+  const typed = !same(form, base);
+  const underneath = moved && typed && !same(form, now);
+  useEffect(() => {
+    if (!moved || underneath) return;
+    setBase(now);
+    if (typed) {
+      drop();
+      setFromBefore(false);
+    } else setForm(now);
+  }, [moved, underneath, typed, now, drop]);
+  const write = (next: F, over: F) => {
+    if (same(next, over)) drop();
+    else keep({ form: JSON.stringify(next), base: JSON.stringify(over) }, version);
+  };
+  // Text that was carried over is kept like text that was typed here.
+  const carried = useRef(initial ?? null);
+  useEffect(() => {
+    if (!carried.current) return;
+    keep({ form: JSON.stringify(carried.current), base: JSON.stringify(start.base) }, version);
+    carried.current = null;
+  }, [keep, start, version]);
+  const settle = () => {
+    setForm(now);
+    setBase(now);
+    setFromBefore(false);
+    drop();
+  };
+  return {
+    form,
+    typed,
+    fromBefore,
+    /** The boxes where what is saved now differs from what was typed: a choice is owed. */
+    differences: underneath ? formDifferences(now, form) : [],
+    change(next: F) {
+      setForm(next);
+      write(next, base);
+    },
+    keepMine() {
+      setBase(now);
+      write(form, now);
+    },
+    takeSaved: settle,
+    discard: settle,
+    drop,
+  };
+}
+
+/**
+ * The form of one section. What is typed and not saved is kept under the section's own
+ * address on the page, and put back on the next visit with a line that says so (useTyped).
  */
 function SectionEditor({
   slug,
@@ -551,6 +763,8 @@ function SectionEditor({
   onSave,
   onCancel,
   onPictureAdded,
+  initial,
+  onTyped,
 }: {
   slug: string;
   personId: string | null;
@@ -566,48 +780,52 @@ function SectionEditor({
   onSave: (section: PageSection) => Promise<boolean>;
   onCancel: () => void;
   onPictureAdded: (image: PageImageView) => void;
+  /** What was typed in a section that is no longer on the page: this new one begins with it. */
+  initial?: SectionForm;
+  /** What is typed here and not saved, each time it changes; null where nothing is. */
+  onTyped: (typed: SectionForm | null) => void;
 }) {
   const { t } = useT();
   const scope = `page:${slug}:${section ? section.anchor : `new:${kind}`}`;
-  const { found, keep, drop } = useUnsaved(personId, scope);
-  const [{ saved, restored }] = useState(() => {
-    const base = section
-      ? toForm(section, langs)
-      : emptyForm(
-          kind,
-          langs,
-          anchors.map((a) => a.anchor),
-        );
+  // A new section begins empty, with an anchor that was free when its form was opened.
+  const [blank] = useState(() =>
+    emptyForm(
+      kind,
+      langs,
+      anchors.map((a) => a.anchor),
+    ),
+  );
+  // The section as it is saved now: it changes under the form when the page is read again.
+  const now = useMemo(() => (section ? toForm(section, langs) : blank), [section, langs, blank]);
+  const kept = useTyped<SectionForm>({
+    personId,
+    scope,
+    version,
+    now,
+    initial,
     // What an earlier visit left, if it is still a form of this section's shape.
-    let left: unknown = null;
-    try {
-      left = typeof found?.values.form === "string" ? JSON.parse(found.values.form) : null;
-    } catch {
-      left = null;
-    }
-    const usable =
-      left !== null && sameShape(left, base) && (left as SectionForm).kind === base.kind;
-    return { saved: base, restored: usable ? (left as SectionForm) : null };
+    fits: (left) => sameShape(left, now) && (left as SectionForm).kind === now.kind,
   });
-  const [form, setForm] = useState<SectionForm>(restored ?? saved);
-  const [fromBefore, setFromBefore] = useState(restored !== null);
+  const { form, change, drop } = kept;
+  const waits = kept.differences.length > 0;
   const [problems, setProblems] = useState<FormProblem[]>([]);
   const [said, setSaid] = useState("");
   const top = useRef<HTMLFormElement>(null);
 
-  const change = (next: SectionForm) => {
-    setForm(next);
-    // Kept as typed, on the version of the page it was typed on. A form that is as it was
-    // saved keeps nothing.
-    if (JSON.stringify(next) === JSON.stringify(saved)) drop();
-    else keep({ form: JSON.stringify(next) }, version);
-  };
-  // The form takes the focus when it opens: its first control.
+  // The form takes the focus when it opens: its first control. Where it opens with text
+  // from an earlier visit over a section someone saved since, what tells them so comes first.
   useEffect(() => {
-    top.current?.querySelector<HTMLElement>("input, textarea, select")?.focus();
+    top.current
+      ?.querySelector<HTMLElement>('[data-focus="underneath"], input, textarea, select')
+      ?.focus();
   }, []);
+  useEffect(() => {
+    onTyped(kept.typed ? form : null);
+  });
 
   async function save() {
+    // Nothing is replaced while the chair has not chosen between the two.
+    if (waits) return;
     const made = fromForm(form, {
       main,
       others: anchors.map((a) => a.anchor),
@@ -642,12 +860,21 @@ function SectionEditor({
       }}
     >
       <RestoredNotice
-        shown={fromBefore}
+        shown={kept.fromBefore}
         text={t("pageFormRestored")}
         onDiscard={() => {
-          drop();
-          setForm(saved);
-          setFromBefore(false);
+          kept.discard();
+          setProblems([]);
+        }}
+      />
+      <Underneath
+        id={`underneath-${form.anchor}`}
+        kind={form.kind}
+        differences={kept.differences}
+        images={images}
+        onKeep={kept.keepMine}
+        onTake={() => {
+          kept.takeSaved();
           setProblems([]);
         }}
       />
@@ -667,7 +894,7 @@ function SectionEditor({
         {said}
       </p>
       <p className="actions">
-        <button type="submit" disabled={busy}>
+        <button type="submit" disabled={busy || waits}>
           {t("pageFormSave")}
         </button>
         <button
@@ -685,8 +912,25 @@ function SectionEditor({
   );
 }
 
-/** What a shared link and a search engine are told: one sentence, and a picture of the page. */
+type ShareValues = { description: Typed; preview: string };
+/** Spaces around a sentence are not part of it: what is saved has none. */
+const tidyShare = (share: ShareValues): ShareValues => ({
+  description: Object.fromEntries(
+    Object.entries(share.description).map(([lang, words]) => [lang, words.trim()]),
+  ),
+  preview: share.preview,
+});
+const sameShare = (a: ShareValues, b: ShareValues) => sameForm(tidyShare(a), tidyShare(b));
+
+/**
+ * What a shared link and a search engine are told: one sentence, and a picture of the page.
+ * What is typed here and not saved is kept the way the section forms keep theirs (useTyped):
+ * it stays while sections are saved, moved and removed, and is put back on the next visit.
+ */
 function ShareForm({
+  slug,
+  personId,
+  version,
   draft,
   langs,
   main,
@@ -694,31 +938,53 @@ function ShareForm({
   busy,
   onSave,
 }: {
+  slug: string;
+  personId: string | null;
+  version: number;
   draft: ConferencePage;
   langs: readonly string[];
   main: string;
   images: readonly PageImageView[];
   busy: boolean;
-  onSave: (share: { description?: Record<string, string>; preview?: string }) => Promise<void>;
+  onSave: (share: { description?: Record<string, string>; preview?: string }) => Promise<boolean>;
 }) {
   const { t } = useT();
-  const [description, setDescription] = useState<Typed>(() =>
-    Object.fromEntries(langs.map((l) => [l, draft.description?.[l] ?? ""])),
+  const now = useMemo<ShareValues>(
+    () => ({
+      description: Object.fromEntries(langs.map((l) => [l, draft.description?.[l] ?? ""])),
+      preview: draft.preview ?? "",
+    }),
+    [draft.description, draft.preview, langs],
   );
-  const [preview, setPreview] = useState(draft.preview ?? "");
+  const kept = useTyped<ShareValues>({
+    personId,
+    scope: `page:${slug}:share`,
+    version,
+    now,
+    fits: (left) => sameShape(left, now),
+    same: sameShare,
+  });
+  const { description, preview } = kept.form;
+  const waits = kept.differences.length > 0;
   const [problems, setProblems] = useState<FormProblem[]>([]);
   // A picture the page shows, or the one already chosen.
-  const used = new Set([...pageImageIds({ sections: draft.sections }), draft.preview ?? ""]);
+  const used = new Set([
+    ...pageImageIds({ sections: draft.sections }),
+    draft.preview ?? "",
+    preview,
+  ]);
   const offered = images.filter((image) => used.has(image.id));
   return (
     <section aria-labelledby="page-share">
       <h2 id="page-share">{t("pageShareTitle")}</h2>
       <p className="meta">{t("pageShareHint")}</p>
       <form
-        className="stack wide"
+        className="stack wide page-share-form"
         noValidate
         onSubmit={async (e) => {
           e.preventDefault();
+          // Nothing is replaced while the chair has not chosen between the two.
+          if (waits) return;
           const written = Object.fromEntries(
             Object.entries(description)
               .map(([l, words]) => [l, words.trim()] as const)
@@ -729,20 +995,39 @@ function ShareForm({
             return setProblems([{ path: `description.${main}`, code: "main_language" }]);
           }
           setProblems([]);
-          await onSave({
+          const saved = await onSave({
             ...(some ? { description: written } : {}),
             ...(preview ? { preview } : {}),
           });
+          if (saved) kept.drop();
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && e.target instanceof HTMLInputElement) e.preventDefault();
         }}
       >
+        <RestoredNotice
+          shown={kept.fromBefore}
+          text={t("pageFormRestored")}
+          onDiscard={() => {
+            kept.discard();
+            setProblems([]);
+          }}
+        />
+        <Underneath
+          id="underneath-share"
+          differences={kept.differences}
+          images={images}
+          onKeep={kept.keepMine}
+          onTake={() => {
+            kept.takeSaved();
+            setProblems([]);
+          }}
+        />
         <Lines
           path="description"
           legend={t("pageFieldDescription")}
           value={description}
-          onChange={setDescription}
+          onChange={(next) => kept.change({ description: next, preview })}
           langs={langs}
           main={main}
           problems={problems}
@@ -752,7 +1037,7 @@ function ShareForm({
           <select
             id="page-share-picture"
             value={preview}
-            onChange={(e) => setPreview(e.target.value)}
+            onChange={(e) => kept.change({ description, preview: e.target.value })}
           >
             <option value="">{t("pagePictureNone")}</option>
             {offered.map((image) => (
@@ -764,7 +1049,7 @@ function ShareForm({
           <Problems path="preview" problems={problems} />
         </div>
         <p className="actions">
-          <button type="submit" className="secondary" disabled={busy}>
+          <button type="submit" className="secondary" disabled={busy || waits}>
             {t("pageShareSave")}
           </button>
         </p>

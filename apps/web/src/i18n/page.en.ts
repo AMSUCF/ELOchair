@@ -26,6 +26,42 @@ export const pageEn = {
   pageEditorSaved: "Saved in the draft. It is not public until you publish.",
   pageEditorFailed: "That could not be saved. Nothing was changed; try again in a moment.",
   pageEditorRefused: "The page was not saved: the server found {n} problems in it ({codes}).",
+  pageEditorNotTaken:
+    "The page was not saved: the server did not take it as it is ({where}). Nothing was changed, and saving the same again will get the same answer.",
+  pageIncomplete_hero:
+    "This page cannot be published yet: add the section “Top of the page”, which carries the page’s heading.",
+  pageIncomplete_start:
+    "This page cannot be published yet: add a way to start a proposal, either the section “Formats” or a button that leads to the start of a proposal.",
+  pageIncomplete_hero_start:
+    "This page cannot be published yet: add the section “Top of the page”, and a way to start a proposal (the section “Formats”, or a button that leads to the start of a proposal).",
+  pagePublishNote_dates: "This page does not show the deadlines.",
+  pagePublishNote_contact: "This page does not show how to write to the organizers.",
+  pageEditorRemoveLed: "“{name}” cannot be removed yet: a button of the page leads to it.",
+  pageEditorRemoveLedBy: "The button “{button}”, in “{section}”.",
+  pageEditorRemoveLedDo:
+    "Change where that button leads, or remove the button, and then remove this section.",
+  pageEditorRemoveLedEdit: "Edit “{section}”",
+  pageEditorClose: "Close",
+  pageReloaded: "The page is as it is now.",
+  pageSectionGone:
+    "“{name}” was removed from the page by someone else while you were editing it. What you typed is below, as a new section: save it to put the section back, at the end of the page.",
+  pageSectionGoneEmpty: "“{name}” was removed from the page by someone else while you had it open.",
+  pageUnderneathTitle: "Someone else saved this while you were editing it",
+  pageUnderneath:
+    "Nothing has been replaced. These are the boxes where what is saved now differs from what you typed. Choose which to go on with before you save.",
+  pageUnderneathSaved: "Saved now",
+  pageUnderneathYours: "What you typed",
+  pageUnderneathKeep: "Go on with what I typed",
+  pageUnderneathKeepHint: "Saving will then replace what is saved now in these boxes.",
+  pageUnderneathTake: "Use what is saved now",
+  pageUnderneathTakeHint: "What you typed here is dropped.",
+  pageUnderneathKept: "You go on with what you typed. Nothing is replaced until you save.",
+  pageUnderneathTaken: "The boxes now hold what is saved.",
+  pageDiffNothing: "(nothing)",
+  pageDiffYes: "Yes",
+  pageDiffNo: "No",
+  pageDiffPicture: "A picture: {name}",
+  pageDiffPictureGone: "A picture that is no longer among the conference’s",
   pageEditorToFix: "There are {n} things to put right in this section. Each is said at its field.",
   pageEditorAdd: "Add a section",
   pageEditorAddKind: "Kind of section",
@@ -157,6 +193,8 @@ export const pageEn = {
   pageProblem_anchor_taken: "Another section of the page has this address. Choose another.",
   pageProblem_link:
     "“{address}” cannot be a link. A link is a whole address that begins with https://, or mailto: and an email address.",
+  pageProblem_link_brackets:
+    "“{address}” cannot be read as one address: a “)” in it ends the link too early. Inside an address, write “)” as %29 and “(” as %28.",
   pageProblem_items_differ:
     "This language has a different number of items from the main language. Write one line for each item, or leave this box empty.",
   pageProblem_folded_heading:

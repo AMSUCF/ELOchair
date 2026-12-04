@@ -25,6 +25,42 @@ export const pageEs: Record<keyof typeof pageEn, string> = {
   pageEditorSaved: "Guardado en el borrador. No es público hasta que publiques.",
   pageEditorFailed: "No se pudo guardar. No se cambió nada; inténtalo de nuevo en un momento.",
   pageEditorRefused: "La página no se guardó: el servidor encontró {n} problemas ({codes}).",
+  pageEditorNotTaken:
+    "La página no se guardó: el servidor no la aceptó tal como está ({where}). No se cambió nada, y guardar lo mismo otra vez dará la misma respuesta.",
+  pageIncomplete_hero:
+    "Esta página aún no se puede publicar: añade la sección «Encabezado», que lleva el título de la página.",
+  pageIncomplete_start:
+    "Esta página aún no se puede publicar: añade una forma de empezar una propuesta, ya sea la sección «Formatos» o un botón que lleve al inicio de una propuesta.",
+  pageIncomplete_hero_start:
+    "Esta página aún no se puede publicar: añade la sección «Encabezado», y una forma de empezar una propuesta (la sección «Formatos», o un botón que lleve al inicio de una propuesta).",
+  pagePublishNote_dates: "Esta página no muestra las fechas límite.",
+  pagePublishNote_contact: "Esta página no dice cómo escribir a la organización.",
+  pageEditorRemoveLed: "«{name}» aún no se puede quitar: un botón de la página lleva a ella.",
+  pageEditorRemoveLedBy: "El botón «{button}», en «{section}».",
+  pageEditorRemoveLedDo:
+    "Cambia adónde lleva ese botón, o quita el botón, y después quita esta sección.",
+  pageEditorRemoveLedEdit: "Editar «{section}»",
+  pageEditorClose: "Cerrar",
+  pageReloaded: "La página está como está ahora.",
+  pageSectionGone:
+    "Otra persona quitó «{name}» de la página mientras la editabas. Lo que escribiste está abajo, como una sección nueva: guárdala para volver a poner la sección, al final de la página.",
+  pageSectionGoneEmpty: "Otra persona quitó «{name}» de la página mientras la tenías abierta.",
+  pageUnderneathTitle: "Otra persona guardó esto mientras lo editabas",
+  pageUnderneath:
+    "No se ha reemplazado nada. Estas son las casillas en las que lo guardado ahora difiere de lo que escribiste. Elige con cuál seguir antes de guardar.",
+  pageUnderneathSaved: "Guardado ahora",
+  pageUnderneathYours: "Lo que escribiste",
+  pageUnderneathKeep: "Seguir con lo que escribí",
+  pageUnderneathKeepHint: "Al guardar se reemplazará lo que está guardado ahora en estas casillas.",
+  pageUnderneathTake: "Usar lo que está guardado ahora",
+  pageUnderneathTakeHint: "Lo que escribiste aquí se descarta.",
+  pageUnderneathKept: "Sigues con lo que escribiste. No se reemplaza nada hasta que guardes.",
+  pageUnderneathTaken: "Las casillas tienen ahora lo que está guardado.",
+  pageDiffNothing: "(nada)",
+  pageDiffYes: "Sí",
+  pageDiffNo: "No",
+  pageDiffPicture: "Una imagen: {name}",
+  pageDiffPictureGone: "Una imagen que ya no está entre las del congreso",
   pageEditorToFix: "Hay {n} cosas que corregir en esta sección. Cada una se indica en su campo.",
   pageEditorAdd: "Añadir una sección",
   pageEditorAddKind: "Tipo de sección",
@@ -157,6 +193,8 @@ export const pageEs: Record<keyof typeof pageEn, string> = {
   pageProblem_anchor_taken: "Otra sección de la página tiene esta dirección. Elige otra.",
   pageProblem_link:
     "«{address}» no puede ser un enlace. Un enlace es una dirección completa que empieza por https://, o mailto: y una dirección de correo.",
+  pageProblem_link_brackets:
+    "«{address}» no se puede leer como una sola dirección: un «)» dentro de ella cierra el enlace antes de tiempo. Dentro de una dirección, escribe «)» como %29 y «(» como %28.",
   pageProblem_items_differ:
     "Este idioma tiene un número de elementos distinto del idioma principal. Escribe una línea por elemento o deja esta casilla vacía.",
   pageProblem_folded_heading:

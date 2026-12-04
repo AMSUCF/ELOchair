@@ -5,7 +5,7 @@ import {
   type LookBase,
   pageImageIds,
 } from "@elochair/schema";
-import { actingPerson, isConferenceChair, type PersonViewer, type Viewer } from "./viewer";
+import { actingPerson, isConferenceChair, type PersonViewer, PUBLIC, type Viewer } from "./viewer";
 
 /*
  * Who reads and writes a conference's own page (spec 06).
@@ -20,10 +20,13 @@ import { actingPerson, isConferenceChair, type PersonViewer, type Viewer } from 
  * - **The draft**, the page that was published before, and everything about who changed what
  *   are for the same chairs, in person, and nobody else: an agent is given the published page
  *   only.
- * - **A picture** is given to everyone only while the published page uses it, or the
- *   conference's look has it as its logo, and then to anyone who may see the conference. A
- *   chair in person is also given the pictures no published page uses: the draft's, the
- *   previous page's, and one that was just added and is not placed yet.
+ * - **A picture** is public only while a public conference shows it to everyone: its
+ *   published page uses it, or its look has it as its logo. Only then is the answer the same
+ *   for everyone, and only then may it be kept by a browser or by anything on the way. A chair
+ *   in person is also given the pictures no published page uses (the draft's, the previous
+ *   page's, one that was just added and is not placed yet), and whoever may see a draft
+ *   conference the pictures of its page: each as an answer of their own, which nothing keeps
+ *   (pageImageAccess).
  * - **The look** (spec 06, step 3) is read by everyone who may see the conference, and changed
  *   by the same chairs, in person.
  */
@@ -155,21 +158,30 @@ export function projectPageDraft(viewer: Viewer, rec: PageRecord): PageDraftView
 
 /**
  * How a viewer is given one picture of a conference's page:
- * - `public`: the published page uses it and the viewer may see the conference. The answer is
- *   the same for everyone, and may be kept by a browser and by whatever is on the way.
- * - `chair`: no published page uses it, and the viewer is a chair of the conference in
- *   person. The answer is theirs alone and is kept by nothing.
+ * - `public`: what someone with no session is given: the published page uses the picture, and
+ *   the conference is public. The answer is then the same for everyone who asks, and only
+ *   then may a browser, or whatever is on the way, keep it and show it to someone else.
+ * - `private`: given to whoever asks, as their own answer, which is kept by nothing:
+ *   - to a chair of the conference in person, every picture the conference holds (the
+ *     draft's, the previous page's, one that was just added and is not placed yet);
+ *   - to whoever may see a conference that is still a draft (its chairs, their agents for it,
+ *     its test people), the pictures its published page uses.
  * - `none`: everyone else, and a picture that is not this conference's.
+ *
+ * Never `public` because of who asks: a picture of a draft conference that its chair is shown
+ * must not be found in a cache by someone who is not.
  */
-export type PageImageAccess = "public" | "chair" | "none";
+export type PageImageAccess = "public" | "private" | "none";
 export function pageImageAccess(viewer: Viewer, rec: PageRecord, imageId: string): PageImageAccess {
   if (!rec.images.some((i) => i.id === imageId)) return "none";
-  // Public: a picture the published page uses, and the logo of the conference's look, which
-  // is in the header of its pages for everyone.
-  const published =
+  // Shown to everyone who may see the conference: a picture the published page uses, and
+  // the logo of the conference's look, which is in the header of its pages.
+  const shown =
     (rec.published ? pageImageIds(rec.published).includes(imageId) : false) || rec.logo === imageId;
-  if (published && seesConference(viewer, rec.conference)) return "public";
-  return canEditPage(viewer, rec.conference.id) ? "chair" : "none";
+  // Decided as for someone with no session, whoever is asking.
+  if (shown && seesConference(PUBLIC, rec.conference)) return "public";
+  if (canEditPage(viewer, rec.conference.id)) return "private";
+  return shown && seesConference(viewer, rec.conference) ? "private" : "none";
 }
 
 /** A conference's look as the server holds it. */

@@ -205,7 +205,7 @@ describe("who is given a picture of a conference's page", () => {
       for (const [name, viewer] of others)
         expect(pageImageAccess(viewer, record(), id), name).toBe("none");
       for (const [name, viewer] of chairs)
-        expect(pageImageAccess(viewer, record(), id), name).toBe("chair");
+        expect(pageImageAccess(viewer, record(), id), name).toBe("private");
     }
   });
 
@@ -216,7 +216,46 @@ describe("who is given a picture of a conference's page", () => {
     const draft = record("draft");
     expect(pageImageAccess({ kind: "public" }, draft, PUBLISHED)).toBe("none");
     expect(pageImageAccess(granted("reviewer"), draft, PUBLISHED)).toBe("none");
-    expect(pageImageAccess(granted("chair"), draft, PUBLISHED)).toBe("public");
+  });
+
+  it("calls a picture public only where someone with no session is given it: on a conference that is still a draft, whoever may see it is given its page's pictures as their own answer, never as one to be kept for others", () => {
+    const draft = record("draft");
+    // Its chairs, in person; their agents for it; its test people, and a chair acting as one.
+    for (const [name, viewer] of [...others, ...chairs]) {
+      const sees = seesConference(viewer, draft.conference);
+      expect(pageImageAccess(viewer, draft, PUBLISHED), name).toBe(sees ? "private" : "none");
+    }
+    expect(pageImageAccess(person([], { testOf: HERE }), draft, PUBLISHED)).toBe("private");
+    expect(
+      pageImageAccess(
+        person([], { testOf: HERE, acting: { by: "the-chair", conferenceId: HERE } }),
+        draft,
+        PUBLISHED,
+      ),
+    ).toBe("private");
+    expect(pageImageAccess(agent(granted("chair"), "M"), draft, PUBLISHED)).toBe("private");
+    // A test person and an agent are given what the page shows, and nothing a chair alone is.
+    for (const id of [DRAFTED, BEFORE, UNPLACED]) {
+      expect(pageImageAccess(person([], { testOf: HERE }), draft, id)).toBe("none");
+      expect(pageImageAccess(agent(granted("chair"), "M"), draft, id)).toBe("none");
+    }
+  });
+
+  it("never answers anyone as public what it would refuse someone with no session, whoever asks, whatever the phase and whichever picture", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...others, ...chairs),
+        fc.constantFrom("draft", "cfp_open", "reviewing", "published", "archived"),
+        fc.constantFrom(PUBLISHED, DRAFTED, BEFORE, UNPLACED, ELSEWHERE_PICTURE),
+        ([, viewer], phase, id) => {
+          const rec = record(phase);
+          const given = pageImageAccess(viewer, rec, id);
+          const toNobody = pageImageAccess({ kind: "public" }, rec, id);
+          // Public is one answer for everyone; and what everyone is given, nobody is refused.
+          return (given === "public") === (toNobody === "public");
+        },
+      ),
+    );
   });
 
   it("stops giving out a picture the moment the published page no longer uses it", () => {

@@ -1,7 +1,13 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ConferenceConfigInput, conferencePages, conferences, PAGE } from "@elochair/schema";
+import {
+  type ConferenceConfigInput,
+  conferencePages,
+  conferences,
+  PAGE,
+  type PageSeed,
+} from "@elochair/schema";
 import { and, eq, like } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runCli } from "./cli";
@@ -24,6 +30,7 @@ import {
 } from "./repo";
 import { type FileStore, openFileStore, smallNameOf } from "./services/fileStore";
 import { checkFiles } from "./services/files";
+import { loadPageSeed } from "./services/pageSeed";
 import { HIDDEN, jpegWithHiddenDetails, plainPicture } from "./test-images";
 import { call, makeTestApp, ORIGIN, personId, signIn, type TestApp } from "./testkit";
 
@@ -123,7 +130,14 @@ const shown = async (who: Asker = {}, slug = K) => api(who, "GET", pageOf(slug))
 async function upload(
   who: Asker,
   bytes: Uint8Array,
-  opts: { description?: string | null; slug?: string; contentType?: string; query?: string } = {},
+  opts: {
+    description?: string | null;
+    slug?: string;
+    contentType?: string;
+    query?: string;
+    /** Another app than the one most of this file drives (the one on Postgres). */
+    app?: TestApp;
+  } = {},
 ) {
   const headers: Record<string, string> = {
     origin: ORIGIN,
@@ -134,7 +148,8 @@ async function upload(
   if (opts.description !== null) {
     headers["x-file-description"] = encodeURIComponent(opts.description ?? "A made-up picture");
   }
-  const res = await (who.internal ? t.internal : t.public).request(
+  const app = opts.app ?? t;
+  const res = await (who.internal ? app.internal : app.public).request(
     new Request(`http://local${pageOf(opts.slug ?? K)}/images${opts.query ?? ""}`, {
       method: "POST",
       headers,
@@ -469,6 +484,44 @@ describe("the draft and the published page", () => {
     });
   });
 
+  it("publishes only a page that has its top and a way to start a proposal, says which is missing, and publishes one without the deadlines or the contact line", async () => {
+    const before = JSON.stringify((await shown()).json);
+    const text = { kind: "text", anchor: "call", body: body("ONLY-WORDS") };
+    const hero = (buttons: unknown[]) => ({ kind: "hero", anchor: "top", buttons });
+    const tried = async (sections: unknown[]) => {
+      // A draft may be anything on the way: it is the publish that is held to this.
+      const saved = await save({ sections });
+      expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+      return act("publish");
+    };
+    const none = await tried([text]);
+    expect(none).toMatchObject({
+      status: 422,
+      json: { error: "page_incomplete", missing: ["hero", "start"] },
+    });
+    const noStart = await tried([hero([]), text]);
+    expect(noStart).toMatchObject({
+      status: 422,
+      json: { error: "page_incomplete", missing: ["start"] },
+    });
+    const noTop = await tried([text, { kind: "formats", anchor: "submit" }]);
+    expect(noTop).toMatchObject({
+      status: 422,
+      json: { error: "page_incomplete", missing: ["hero"] },
+    });
+    // Nothing of the three was published.
+    expect(JSON.stringify((await shown()).json)).toBe(before);
+    expect(JSON.stringify((await shown()).json)).not.toContain("ONLY-WORDS");
+
+    // A top and one button that starts a proposal: no formats, no dates, no contact line.
+    const enough = await tried([hero([{ to: "start" }]), text]);
+    expect(enough.status, JSON.stringify(enough.json)).toBe(200);
+    expect(JSON.stringify((await shown()).json)).toContain("ONLY-WORDS");
+    // And the page the other tests expect is public again.
+    expect((await save(pageWith("DRAFTED-WORDS-THREE"))).status).toBe(200);
+    expect((await act("publish")).status).toBe(200);
+  });
+
   it("leaves a chair who was removed meanwhile with nothing changed", async () => {
     const { conferenceRoles } = await import("./db/schema");
     const before = await draftOf();
@@ -614,6 +667,72 @@ describe("the pictures of a conference's page", () => {
     expect((await picture({}, placed.toUpperCase())).status).toBe(200);
   });
 
+  it("keeps the pictures of a conference that is still a draft out of every cache: its chairs, and a chair acting as a test person, are given the page's pictures as their own answer, and someone with no session none", async () => {
+    const png = await plainPicture("png", { width: 20, height: 10 }, "#445566");
+    const up = await upload({ cookie: cookies.chair }, png, { slug: HIDDEN_K });
+    expect(up.status, JSON.stringify(up.json)).toBe(201);
+    const id = up.json.id as string;
+    expect(
+      (await save(pageWith("HIDDEN-WORDS", id), { cookie: cookies.chair }, HIDDEN_K)).status,
+    ).toBe(200);
+    const published = await api({ cookie: cookies.chair }, "POST", `${pageOf(HIDDEN_K)}/publish`, {
+      version: (await draftOf(HIDDEN_K)).version,
+    });
+    expect(published.status, JSON.stringify(published.json)).toBe(200);
+
+    // The page is published, and the conference is not public: nobody without a session is
+    // given the picture, so no answer about it may be kept for anybody.
+    for (const who of [
+      {},
+      { cookie: cookies.stranger },
+      { cookie: cookies.reviewer },
+      { cookie: cookies.track },
+    ]) {
+      expect((await picture(who, id, { slug: HIDDEN_K })).status).toBe(404);
+    }
+    const kept = (given: Awaited<ReturnType<typeof picture>>, name: string) => {
+      expect(given.status, name).toBe(200);
+      expect(given.headers.get("cache-control"), name).toBe("private, no-store");
+      expect(given.headers.get("cross-origin-resource-policy"), name).toBe("same-origin");
+      expect(given.headers.get("etag"), name).toBeNull();
+    };
+    for (const who of ["chair", "admin", "site"] as const) {
+      kept(await picture({ cookie: cookies[who] }, id, { slug: HIDDEN_K }), who);
+      kept(
+        await picture({ cookie: cookies[who] }, id, { slug: HIDDEN_K, query: "?size=small" }),
+        who,
+      );
+      // Asked "if changed", it is answered whole: nothing of it was to be kept.
+      const again = await picture({ cookie: cookies[who] }, id, {
+        slug: HIDDEN_K,
+        headers: { "if-none-match": '"anything"' },
+      });
+      expect(again.status, who).toBe(200);
+    }
+
+    // A chair views the conference as one of its test people (spec 04): they are shown its
+    // page, picture and all, and that answer is theirs alone too.
+    const hidden = await getConference(t.db, HIDDEN_K);
+    const acting = await findOrCreatePerson(t.db, address("acting"));
+    await grantRole(t.db, { conferenceId: hidden?.id ?? "", personId: acting.id, role: "chair" });
+    const cookie = await signIn(t, address("acting"));
+    const people = await api({ cookie }, "GET", `/api/conferences/${HIDDEN_K}/test-people`);
+    const author = (people.json.people as { id: string; kind: string }[]).find(
+      (p) => p.kind === "author",
+    );
+    const began = await api(
+      { cookie },
+      "POST",
+      `/api/conferences/${HIDDEN_K}/test-people/${author?.id}/act`,
+      {},
+    );
+    expect(began.status, JSON.stringify(began.json)).toBe(200);
+    expect((await api({ cookie }, "GET", `${pageOf(HIDDEN_K)}/draft`)).status).toBe(403);
+    expect(JSON.stringify((await shown({ cookie }, HIDDEN_K)).json)).toContain("HIDDEN-WORDS");
+    kept(await picture({ cookie }, id, { slug: HIDDEN_K }), "a chair acting as a test person");
+    expect((await api({ cookie }, "POST", "/api/me/acting/end", {})).status).toBe(204);
+  });
+
   it("stops giving a picture out when the published page no longer uses it, and lets it go a day after no page does", async () => {
     const unplaced = await added();
     expect((await save(pageWith("WITHOUT-THE-PICTURE"))).status).toBe(200);
@@ -652,6 +771,66 @@ describe("the pictures of a conference's page", () => {
     t.setNow(NOW);
   });
 
+  it("lets go of no picture while a stored page of the conference cannot be read: one a newer version wrote, after going back to this one", async () => {
+    // A conference of its own, with a published page that shows a picture.
+    const slug = "page-newer";
+    const k = await saveConference(t.db, theCall(slug), "cfp_open");
+    await grantRole(t.db, { conferenceId: k.id, personId: ids.chair, role: "chair" });
+    const chair = { cookie: await signIn(t, address("chair")) };
+    const up = await upload(
+      chair,
+      await plainPicture("png", { width: 12, height: 12 }, "#335577"),
+      { slug },
+    );
+    const id = up.json.id as string;
+    expect((await save(pageWith("NEWER-WORDS", id), chair, slug)).status).toBe(200);
+    const first = await api(chair, "POST", `${pageOf(slug)}/publish`, {
+      version: (await draftOf(slug, chair)).version,
+    });
+    expect(first.status, JSON.stringify(first.json)).toBe(200);
+    const rowOf = async () =>
+      (await t.db.select().from(pageImages).where(eq(pageImages.id, id)))[0];
+    // What a later version of the app might have stored: a kind of section this version
+    // does not know, which uses the picture.
+    const newer = {
+      sections: [{ kind: "carousel", anchor: "moving", pictures: [{ id, alt: { en: "x" } }] }],
+    };
+
+    for (const column of ["published", "previous"] as const) {
+      await t.db
+        .update(pageTable)
+        .set({
+          published: column === "published" ? newer : null,
+          previous: column === "previous" ? newer : null,
+        })
+        .where(eq(pageTable.conferenceId, k.id));
+      // This version shows the conference as one without a page of its own, and fails nothing.
+      if (column === "published")
+        expect((await shown({}, slug)).json).toEqual({ page: null, pictures: {} });
+      // Days later a chair saves a draft that does not use the picture. No page that can be
+      // read uses it; one that cannot be read may: nothing is let go.
+      t.setNow(new Date(NOW.getTime() + 72 * HOUR));
+      expect(
+        (await save(pageWith(`A-DRAFT-WITHOUT-IT-${column}`), chair, slug)).status,
+        column,
+      ).toBe(200);
+      t.setNow(NOW);
+      expect(await rowOf(), column).toBeDefined();
+      // And what was stored is still stored, to the letter, for the version that can read it.
+      const [row] = await t.db.select().from(pageTable).where(eq(pageTable.conferenceId, k.id));
+      expect(row?.[column], column).toEqual(newer);
+    }
+    // Once every stored page can be read again, a picture nothing uses goes as before.
+    await t.db
+      .update(pageTable)
+      .set({ published: null, previous: null })
+      .where(eq(pageTable.conferenceId, k.id));
+    t.setNow(new Date(NOW.getTime() + 72 * HOUR));
+    expect((await save(pageWith("ALL-READABLE-AGAIN"), chair, slug)).status).toBe(200);
+    t.setNow(NOW);
+    expect(await rowOf()).toBeUndefined();
+  });
+
   it("is read back by check-files like every stored file", async () => {
     const [row] = await t.db.select().from(pageImages).where(eq(pageImages.id, placed));
     expect((await checkFiles(t.db, store)).wrong).toEqual([]);
@@ -671,8 +850,10 @@ describe("the front address and what a shared link is told", () => {
   it("says in the list of conferences that the site is about no single conference while two are public", async () => {
     const res = await api({}, "GET", "/api/conferences");
     expect(res.json.single).toBeNull();
+    // (The conference of the pictures' test above is public too.)
     expect(res.json.conferences.map((k: { slug: string }) => k.slug).sort()).toEqual([
       K,
+      "page-newer",
       "page-other",
     ]);
   });
@@ -918,6 +1099,78 @@ describe("loading the page the repository holds into a conference that exists", 
     expect(logged).toHaveLength(2);
     expect(logged[1]?.details).toMatchObject({ by: "an-operator", published: true, sections: 16 });
     expect(logged[1]?.actorKind).toBe("system");
+  });
+
+  it("holds a page it would make public to what a chair's publish is held to: its top, and a way to start a proposal", async () => {
+    const k = await getConference(cli.db, "elo2027");
+    const store = cli.deps.files;
+    if (!k || !store) throw new Error("the conference and its files are there");
+    const before = await rowOf("elo2027");
+    const seed: PageSeed = {
+      page: {
+        sections: [
+          {
+            kind: "text",
+            anchor: "call",
+            body: { en: [{ type: "p", runs: [{ text: "ONLY-WORDS" }] }] },
+          },
+        ],
+      },
+      pictures: [],
+    };
+    const opts = { assets: files, overwrite: true, now: NOW, by: "a-test" };
+    await expect(loadPageSeed(cli.db, store, k, seed, { ...opts, publish: true })).rejects.toThrow(
+      /cannot be published as it is: it has no top of the page \(its first section\) and no way to start a proposal/,
+    );
+    expect(await rowOf("elo2027")).toEqual(before);
+  });
+
+  it("takes a stored page it cannot read for the chairs' own: it stops and says so, and with --overwrite keeps what was public, as it is stored, as the page before", async () => {
+    await saveConference(
+      cli.db,
+      { ...conferences.elo2027, slug: "elo2027-newer", aliases: [] },
+      "cfp_open",
+    );
+    const k = await getConference(cli.db, "elo2027-newer");
+    // What a later version of the app stored, and this one cannot read.
+    const newerDraft = {
+      sections: [{ kind: "carousel", anchor: "moving", speed: 3 }],
+      note: "THE-CHAIRS-DRAFT",
+    };
+    const newerPublic = {
+      sections: [{ kind: "carousel", anchor: "moving", speed: 2 }],
+      note: "THE-CHAIRS-PUBLIC-PAGE",
+    };
+    await cli.db.insert(pageTable).values({
+      conferenceId: k?.id ?? "",
+      version: 5,
+      draft: newerDraft,
+      published: newerPublic,
+      publishedAt: NOW,
+    });
+    const before = await rowOf("elo2027-newer");
+
+    for (const flags of [[], ["--publish"]]) {
+      expect(await run(["elo2027-newer", "--page", "elo2027", ...flags]), flags.join(" ")).toBe(1);
+      expect(out.join("\n")).toContain("its draft and its public page");
+      expect(out.join("\n")).toContain("cannot be read by this version of the app");
+      expect(out.join("\n")).toContain("--overwrite");
+      expect(await rowOf("elo2027-newer")).toEqual(before);
+    }
+    expect(
+      await cli.db
+        .select()
+        .from(pageImages)
+        .where(eq(pageImages.conferenceId, k?.id ?? "")),
+    ).toEqual([]);
+
+    expect(await run(["elo2027-newer", "--page", "elo2027", "--publish", "--overwrite"])).toBe(0);
+    const row = await rowOf("elo2027-newer");
+    expect(sectionsOf(row?.published)).toBe(16);
+    // What the chairs had published is the page before, exactly as it was stored: the
+    // version that can read it brings it back.
+    expect(row?.previous).toEqual(newerPublic);
+    expect(row?.previousPublishedAt).toEqual(before?.publishedAt);
   });
 
   it("never replaces a page the chairs have changed since without being told to, and keeps what was public when it is", async () => {
@@ -1224,6 +1477,37 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
         expect(rows.every((r) => !JSON.stringify(r.draft).includes("A-REMOVED"))).toBe(true);
       }
       expect((await put(chairs.two, k.slug, rows[0]?.version ?? 1, "AFTERWARDS")).status).toBe(403);
+    });
+
+    it("two chairs each add a picture when the conference holds one fewer than it may: one is taken, and the other is told that the page holds all it can", async () => {
+      const k = await conference();
+      // All but one of the pictures a conference's page may hold: rows are enough here.
+      await pg.db.insert(pageImages).values(
+        Array.from({ length: PAGE.maxImages - 1 }, (_, i) => ({
+          conferenceId: k.id,
+          kind: "png",
+          bytes: 1,
+          width: 1,
+          height: 1,
+          description: "One of many",
+          storageName: `${(BigInt(run) * 1000n + BigInt(n) * 100n + BigInt(i)).toString(16).padStart(32, "0")}.png`,
+          sha256: "a".repeat(64),
+        })),
+      );
+      const png = await plainPicture("png", { width: 8, height: 8 }, "#123456");
+      const both = await Promise.all([
+        upload({ cookie: chairs.one }, png, { slug: k.slug, app: pg }),
+        upload({ cookie: chairs.two }, png, { slug: k.slug, app: pg }),
+      ]);
+      expect(both.map((r) => r.status).sort()).toEqual([201, 409]);
+      expect(both.find((r) => r.status === 409)?.json).toEqual({
+        error: "too_many_pictures",
+        max: PAGE.maxImages,
+      });
+      const held = await pg.db.select().from(pageImages).where(eq(pageImages.conferenceId, k.id));
+      expect(held).toHaveLength(PAGE.maxImages);
+      // The picture that was not taken left no file behind.
+      expect(readdirSync(files).filter((name) => !name.includes("-small"))).toHaveLength(1);
     });
 
     it("the migration's tables hold their own rules on Postgres: a picture's name is the app's own, and a page's version begins at one", async () => {

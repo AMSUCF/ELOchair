@@ -1,6 +1,13 @@
 import type { ConferencePage, PageButton, PageSection, PageSectionKind } from "@elochair/schema";
-import { anchorProblem, PAGE, type PageLinkProblem, pageLinkProblem } from "@elochair/schema/pure";
-import { readBody, readItems, writeBody, writeItems } from "./pageText";
+import {
+  anchorProblem,
+  PAGE,
+  type PublishProblem,
+  pageButtons,
+  pageLinkProblem,
+} from "@elochair/schema/pure";
+import type { MessageKey } from "./i18n";
+import { readBody, readItems, type TextProblem, writeBody, writeItems } from "./pageText";
 
 /*
  * A section of a conference's page as the editor's form holds it (spec 06, step 2), and the
@@ -67,7 +74,7 @@ export type FormProblem = {
     | "format_unknown"
     | "too_many";
   /** The address that cannot be a link, and why. */
-  link?: { address: string; problem: PageLinkProblem };
+  link?: TextProblem;
 };
 
 /** A text per language as boxes: each language of the form, "" where there is no text. */
@@ -522,6 +529,194 @@ export function sameShape(found: unknown, now: unknown): boolean {
     );
   }
   return typeof found === typeof now;
+}
+
+/** Every value of a form by where it is ("heading.en", "cards.0.lines.1.amount"), as text. */
+function flat(value: unknown, path: string, into: Map<string, string>): void {
+  const at = (key: string | number) => (path ? `${path}.${key}` : `${key}`);
+  if (Array.isArray(value)) {
+    for (const [i, item] of value.entries()) flat(item, at(i), into);
+  } else if (value !== null && typeof value === "object") {
+    for (const [key, inner] of Object.entries(value)) flat(inner, at(key), into);
+  } else into.set(path, String(value ?? ""));
+}
+
+/** Where a path stands among others: its parts in order, numbers as numbers. */
+const pathOrder = (a: string, b: string) =>
+  a.localeCompare(b, "en", { numeric: true, sensitivity: "base" });
+
+/**
+ * Where two forms of one section differ, field by field: what one holds (`saved`: the section
+ * as it is saved now) and what the other holds (`yours`: what was typed). A field only one of
+ * them has (a line that was added, a person who was removed) is empty on the other side. For
+ * a chair whose section someone else saved meanwhile: they are shown both before anything is
+ * replaced.
+ */
+export function formDifferences(
+  saved: object,
+  yours: object,
+): { path: string; saved: string; yours: string }[] {
+  const [a, b] = [new Map<string, string>(), new Map<string, string>()];
+  flat(saved, "", a);
+  flat(yours, "", b);
+  return [...new Set([...a.keys(), ...b.keys()])]
+    .sort(pathOrder)
+    .map((path) => ({ path, saved: a.get(path) ?? "", yours: b.get(path) ?? "" }))
+    .filter((d) => d.saved !== d.yours);
+}
+
+/** Whether two forms hold the same, value for value. */
+export const sameForm = (a: object, b: object): boolean => formDifferences(a, b).length === 0;
+
+/** What each box of a form is called, by the last name of its path. */
+const FIELD_WORDS: Record<string, MessageKey> = {
+  anchor: "pageFieldAnchor",
+  menu: "pageFieldMenu",
+  heading: "pageFieldHeading",
+  part: "pageFieldPart",
+  note: "pageFieldNote",
+  buttons: "pageFieldButtons",
+  to: "pageFieldButtonTo",
+  format: "pageFieldFormat",
+  section: "pageFieldSection",
+  href: "pageFieldAddress",
+  label: "pageFieldLabel",
+  body: "pageFieldBody",
+  items: "pageFieldItems",
+  numbered: "pageFieldNumbered",
+  folded: "pageFieldFolded",
+  image: "pageFieldPicture",
+  alt: "pageFieldAlt",
+  caption: "pageFieldCaption",
+  name: "pageFieldName",
+  cards: "pageFieldCards",
+  title: "pageFieldCardTitle",
+  lines: "pageFieldLines",
+  text: "pageFieldLineText",
+  amount: "pageFieldAmount",
+  people: "pageFieldPeople",
+  role: "pageFieldRole",
+  links: "pageFieldLinks",
+  extra: "pageFieldExtra",
+  on: "pageFieldDay",
+  shown: "pageFieldShown",
+  description: "pageFieldDescription",
+  preview: "pageFieldPreviewPicture",
+};
+/** The same name inside another is another box: a button's words, a card's small label. */
+const FIELD_WORDS_IN: Record<string, Record<string, MessageKey>> = {
+  buttons: { label: "pageFieldButtonLabel" },
+  button: { label: "pageFieldButtonLabel" },
+  cards: { label: "pageFieldCardLabel" },
+  links: { label: "pageFieldLinkLabel" },
+  extra: { label: "pageFieldWhat" },
+  people: { image: "pageFieldPersonPicture" },
+  logos: { name: "pageFieldLogoName" },
+};
+
+/** A word of where a box is: what it is called, the number of an item, or a language. */
+export type PathWord = { key: MessageKey } | { item: number } | { lang: string };
+
+/**
+ * Where a box of a form is, in words, from its path: "cards.0.lines.1.text.es" is the cards,
+ * the first, its lines, the second, the line, in Spanish. For telling a chair which of their
+ * boxes differs from what is saved.
+ */
+export function pathWords(path: string, kind?: PageSectionKind): PathWord[] {
+  const words: PathWord[] = [];
+  let inside = "";
+  for (const part of path.split(".")) {
+    if (/^\d+$/.test(part)) {
+      words.push({ item: Number(part) + 1 });
+      continue;
+    }
+    // A row of logos keeps its logos under "items", as a list keeps its items.
+    const name = part === "items" && kind === "logos" ? "logos" : part;
+    const key =
+      name === "logos" ? "pageFieldLogos" : (FIELD_WORDS_IN[inside]?.[name] ?? FIELD_WORDS[name]);
+    if (key) words.push({ key });
+    else if (name !== "button") words.push({ lang: name });
+    if (key || name === "button") inside = name;
+  }
+  return words;
+}
+
+/** What a box holds, as it is told to a chair: its text, or a word for what is not text. */
+export type ValueWord = { text: string } | { key: MessageKey } | { picture: string };
+
+export function valueWord(path: string, value: string): ValueWord {
+  const last = path.split(".").pop() ?? "";
+  if (value === "") return { key: "pageDiffNothing" };
+  if (["part", "numbered", "folded"].includes(last)) {
+    return { key: value === "true" ? "pageDiffYes" : "pageDiffNo" };
+  }
+  if (last === "to" && ["start", "format", "section", "link"].includes(value)) {
+    return { key: `pageButtonTo_${value as PageButton["to"]}` };
+  }
+  if (last === "image" || last === "preview") return { picture: value };
+  return { text: value };
+}
+
+/** The sentence for a page that cannot be published yet, by what it still needs. */
+export const incompleteKey = (missing: readonly PublishProblem[]): MessageKey =>
+  missing.includes("hero")
+    ? missing.includes("start")
+      ? "pageIncomplete_hero_start"
+      : "pageIncomplete_hero"
+    : "pageIncomplete_start";
+
+/**
+ * Why the server did not take a change to the page, as the editor says it. "stale": someone
+ * else changed the page meanwhile, which the editor answers with the page as it is now.
+ *
+ * "Try again in a moment" is said only of what a moment can change: no answer at all, or a
+ * server that failed. A change the server refused will be refused again as it is, so the
+ * sentence says what it named.
+ */
+export function refusalWords(res: {
+  status: number;
+  error: string;
+  issues: readonly { path: string }[];
+  body: Record<string, unknown> | null;
+}): "stale" | { key: MessageKey; vars?: Record<string, string | number> } {
+  if (res.status === 409 && res.error === "stale") return "stale";
+  if (res.status === 422 && Array.isArray(res.body?.problems)) {
+    const problems = res.body.problems as { code: string }[];
+    return {
+      key: "pageEditorRefused",
+      vars: { n: problems.length, codes: [...new Set(problems.map((p) => p.code))].join(", ") },
+    };
+  }
+  if (res.status === 422 && res.error === "page_incomplete" && Array.isArray(res.body?.missing)) {
+    return { key: incompleteKey(res.body.missing as PublishProblem[]) };
+  }
+  if (res.status === 403 || res.status === 404) return { key: "pageEditorNoAccess" };
+  if (res.status === 0 || res.status >= 500 || res.status === 429)
+    return { key: "pageEditorFailed" };
+  const where = [...new Set(res.issues.map((issue) => issue.path))].join(", ");
+  return { key: "pageEditorNotTaken", vars: { where: where || res.error } };
+}
+
+/**
+ * The buttons of a page that lead to one of its sections, each with the section it is in: the
+ * buttons at the top of the page, and the button sections. A section's own button is not
+ * among them. While there is one, the section cannot be removed (a button would lead
+ * nowhere), and the editor says which button it is.
+ */
+export function buttonsLeadingTo(
+  page: Pick<ConferencePage, "sections">,
+  anchor: string,
+): { in: PageSection; button: PageButton }[] {
+  // The page's buttons as the server finds them (pageButtons), each with its section.
+  return pageButtons(page).flatMap(({ path, button }) => {
+    const inside = page.sections[path[1] as number];
+    return inside &&
+      inside.anchor !== anchor &&
+      button.to === "section" &&
+      button.section === anchor
+      ? [{ in: inside, button }]
+      : [];
+  });
 }
 
 /** What a section is called in a list of sections: its heading, else its menu name, else nothing. */

@@ -6294,8 +6294,8 @@ test.describe("conference settings", () => {
     await expect(status).toHaveText(SAVED);
     await expect(sections).toHaveCount(1);
     await expect(sections.first().getByRole("heading", { level: 3 })).toContainText(CALL_HEADING);
-    // Saved in the draft, and not public.
-    expect((await shown()).page).toBeNull();
+    // Saved in the draft, and not public. (An earlier attempt may have left an empty page.)
+    expect((await shown()).page?.sections ?? []).toEqual([]);
     expect((await draftNow()).draft.sections[0]).toMatchObject({
       kind: "text",
       anchor: "text",
@@ -6310,19 +6310,28 @@ test.describe("conference settings", () => {
       buffer: pngOf(48, 32, [40, 110, 80]),
     });
     await form.getByLabel("What the new picture shows").fill("A hall, seen from its door");
+    // The upload takes a while here, and the chair goes on writing meanwhile: what is
+    // written while it is on its way is still there when the picture arrives.
+    const slowUpload = `**/api/conferences/${ROOM}/page/images`;
+    await chair.route(slowUpload, async (route) => {
+      await new Promise((done) => setTimeout(done, 1500));
+      await route.continue();
+    });
     await form.getByRole("button", { name: "Add the picture" }).click();
+    await boxes("Heading")
+      .getByLabel(/^English/)
+      .fill("Where it is held");
     const chosen = form.locator(".page-picture-chosen img");
     await expect(chosen).toHaveAttribute("alt", "A hall, seen from its door");
+    await chair.unroute(slowUpload);
     await expect
       .poll(() => chosen.evaluate((img: HTMLImageElement) => img.naturalWidth))
       .toBeGreaterThan(0);
+    await expect(boxes("Heading").getByLabel(/^English/)).toHaveValue("Where it is held");
     // What was written of it is where its text alternative begins.
     await expect(boxes("What the picture shows").getByLabel(/^English/)).toHaveValue(
       "A hall, seen from its door",
     );
-    await boxes("Heading")
-      .getByLabel(/^English/)
-      .fill("Where it is held");
     await save();
     await expect(status).toHaveText(SAVED);
     await expect(sections).toHaveCount(2);
@@ -6359,12 +6368,32 @@ test.describe("conference settings", () => {
     await expect(chair.getByRole("button", { name: /^Move up: Top of the page/ })).toBeDisabled();
     await expect(chair.getByRole("button", { name: /^Move down: Top of the page/ })).toBeDisabled();
 
+    // What is typed for shared links stays while a section is moved: it is not the page's
+    // to take back.
+    const share = chair.locator(".page-share-form");
+    const sentence = share
+      .getByRole("group", { name: "One sentence about the conference" })
+      .getByLabel(/^English/);
+    const SENTENCE = "A gathering about writing with machines.";
+    await sentence.fill(SENTENCE);
+    await chair.getByRole("button", { name: "Move down: Where it is held" }).click();
+    await expect(status).toHaveText("Where it is held is now number 3 of 3.");
+    await expect(sentence).toHaveValue(SENTENCE);
+    await up.click();
+    await expect(status).toHaveText("Where it is held is now number 2 of 3.");
+    await expect(sentence).toHaveValue(SENTENCE);
+
     // What is typed and not saved is kept, and put back with a line that says so.
     await chair.getByRole("button", { name: `Edit: ${CALL_HEADING}` }).click();
     await boxes("Heading")
       .getByLabel("Português", { exact: true })
       .fill("Uma chamada, por guardar");
     await chair.reload();
+    // So is what was typed for shared links, where it was typed.
+    await expect(sentence).toHaveValue(SENTENCE);
+    await expect(
+      share.getByText("What you typed here and did not save was put back from this device."),
+    ).toBeVisible();
     await chair.getByRole("button", { name: `Edit: ${CALL_HEADING}` }).click();
     await expect(
       form.getByText("What you typed here and did not save was put back from this device."),
@@ -6395,15 +6424,120 @@ test.describe("conference settings", () => {
     ]);
     await chair.getByRole("button", { name: "Load the page as it is now" }).click();
     await expect(chair.getByText("Someone else changed the page")).toHaveCount(0);
+    await expect(status).toHaveText("The page is as it is now.");
+    await expect(status).toBeFocused();
     // The page is as the other chair left it, and the form is still with its section, with
-    // what was typed in it: it is saved on the page as it is now.
+    // what was typed in it. This section is as it was: there is nothing to choose, and it
+    // is saved on the page as it is now.
     await expect(sections.nth(1).getByRole("heading", { level: 3 })).toContainText(CALL_HEADING);
     await expect(boxes("Heading").getByLabel("Português", { exact: true })).toHaveValue(
       "Uma chamada",
     );
+    const underneath = chair.getByRole("region", {
+      name: "Someone else saved this while you were editing it",
+    });
+    await expect(underneath).toHaveCount(0);
     await save();
     await expect(status).toHaveText(SAVED);
     expect((await draftNow()).draft.sections[1]?.heading).toMatchObject({ pt: "Uma chamada" });
+    // What was typed for shared links is still there after a section was saved.
+    await expect(sentence).toHaveValue(SENTENCE);
+
+    // The other chair saves this very section while its form is open with text in it. Once
+    // the page is loaded as it is now, the chair is shown both, box by box, and nothing is
+    // replaced until they have chosen.
+    const theirHeading = async (es: string) => {
+      const now = await draftNow();
+      const page = {
+        ...now.draft,
+        sections: now.draft.sections.map((section) =>
+          section.anchor === "text" ? { ...section, heading: { ...section.heading, es } } : section,
+        ),
+      };
+      expect((await write("draft", "PUT", { version: now.version, page })).status()).toBe(200);
+    };
+    const saveButton = form.getByRole("button", { name: "Save this section in the draft" });
+    await chair.getByRole("button", { name: `Edit: ${CALL_HEADING}` }).click();
+    await boxes("Heading").getByLabel("Português", { exact: true }).fill("Uma chamada aberta");
+    await theirHeading("Convocatoria de la otra persona");
+    await save();
+    await expect(
+      chair.getByRole("alert").filter({ hasText: "Someone else changed the page" }),
+    ).toBeVisible();
+    await chair.getByRole("button", { name: "Load the page as it is now" }).click();
+    await expect(underneath).toBeVisible();
+    await expect(underneath.getByRole("heading")).toBeFocused();
+    await expect(underneath.locator("li > strong")).toHaveText([
+      "Heading \u00b7 Español",
+      "Heading \u00b7 Português",
+    ]);
+    await expect(underneath.locator("dt")).toHaveText([
+      "Saved now",
+      "What you typed",
+      "Saved now",
+      "What you typed",
+    ]);
+    await expect(underneath.locator("dd")).toHaveText([
+      "Convocatoria de la otra persona",
+      "Una convocatoria",
+      "Uma chamada",
+      "Uma chamada aberta",
+    ]);
+    // Nothing can be saved over theirs meanwhile, and nothing was.
+    await expect(saveButton).toBeDisabled();
+    expect((await draftNow()).draft.sections[1]?.heading).toMatchObject({
+      es: "Convocatoria de la otra persona",
+      pt: "Uma chamada",
+    });
+    await expectAccessibleInBothThemes(chair);
+    await expectNoHorizontalScroll(chair);
+    for (const button of await underneath.getByRole("button").all())
+      await expectTouchTarget(button);
+    // "Use what is saved now": the boxes hold what the other chair saved.
+    await underneath.getByRole("button", { name: "Use what is saved now" }).click();
+    await expect(underneath).toHaveCount(0);
+    await expect(form.getByRole("status")).toHaveText("The boxes now hold what is saved.");
+    await expect(form.getByRole("status")).toBeFocused();
+    await expect(boxes("Heading").getByLabel("Español", { exact: true })).toHaveValue(
+      "Convocatoria de la otra persona",
+    );
+    await expect(boxes("Heading").getByLabel("Português", { exact: true })).toHaveValue(
+      "Uma chamada",
+    );
+    await expect(saveButton).toBeEnabled();
+
+    // Once more, and this time the chair goes on with their own text: saving then replaces
+    // what the other chair saved, which they have seen.
+    await boxes("Heading").getByLabel("Português", { exact: true }).fill("Uma chamada aberta");
+    await theirHeading("Otra vez");
+    await save();
+    await chair.getByRole("button", { name: "Load the page as it is now" }).click();
+    await expect(underneath.locator("dd")).toHaveText([
+      "Otra vez",
+      "Convocatoria de la otra persona",
+      "Uma chamada",
+      "Uma chamada aberta",
+    ]);
+    await underneath.getByRole("button", { name: "Go on with what I typed" }).click();
+    await expect(form.getByRole("status")).toHaveText(
+      "You go on with what you typed. Nothing is replaced until you save.",
+    );
+    expect((await draftNow()).draft.sections[1]?.heading).toMatchObject({ es: "Otra vez" });
+    await save();
+    await expect(status).toHaveText(SAVED);
+    expect((await draftNow()).draft.sections[1]?.heading).toMatchObject({
+      en: CALL_HEADING,
+      es: "Convocatoria de la otra persona",
+      pt: "Uma chamada aberta",
+    });
+
+    // The sentence for shared links, saved at last: it was there all along.
+    await expect(sentence).toHaveValue(SENTENCE);
+    await share.getByRole("button", { name: "Save in the draft" }).click();
+    await expect(status).toHaveText(SAVED);
+    expect(
+      ((await draftNow()).draft as { description?: Record<string, string> }).description,
+    ).toEqual({ en: SENTENCE });
 
     // The preview: the draft as a visitor will see it, at a phone's width or a wide
     // screen's, in each language. On a wide screen here, so that the two widths differ.
@@ -6427,7 +6561,9 @@ test.describe("conference settings", () => {
     await chair.getByRole("button", { name: "Wide screen" }).click();
     expect((await box.boundingBox())?.width).toBeGreaterThan(900);
     await chair.getByRole("button", { name: "Español" }).click();
-    await expect(frame.getByRole("heading", { level: 2, name: "Una convocatoria" })).toBeVisible();
+    await expect(
+      frame.getByRole("heading", { level: 2, name: "Convocatoria de la otra persona" }),
+    ).toBeVisible();
     await expectAccessibleInBothThemes(chair);
     await chair.setViewportSize({ width: 390, height: 844 });
     await expectNoHorizontalScroll(chair);
@@ -6437,6 +6573,12 @@ test.describe("conference settings", () => {
     await expect(
       chair.getByText("Publishing makes this draft the conference’s page."),
     ).toBeVisible();
+    // What a call usually shows and this page does not is said in a plain line each, and
+    // is the chairs' to decide: the page is published all the same.
+    await expect(chair.locator(".page-publish-note")).toHaveText([
+      "This page does not show the deadlines.",
+      "This page does not show how to write to the organizers.",
+    ]);
     await expect(chair.getByRole("button", { name: "Publish these changes" })).toBeFocused();
     await chair.getByRole("button", { name: "Publish these changes" }).click();
     await expect(status).toHaveText("Published. The public page is now this draft.");
@@ -6492,8 +6634,94 @@ test.describe("conference settings", () => {
     ).toBeVisible();
     await visitor.context().close();
 
+    // A section that a button leads to cannot be removed: the editor says which button, in
+    // which section, and what to do, and sends nothing. (The draft is as it was before the
+    // page before was brought back: its heading is the reworded one.)
+    const REWORDED = `${CALL_HEADING}, reworded`;
+    await add(/^Button$/);
+    await form.getByLabel("Where the button leads").selectOption({
+      label: "To another section of this page",
+    });
+    await form
+      .getByLabel("Section", { exact: true })
+      .selectOption({ label: `${REWORDED} (#text)` });
+    await boxes("Words on the button")
+      .getByLabel(/^English/)
+      .fill("Read the call");
+    await save();
+    await expect(status).toHaveText(SAVED);
+    await expect(sections).toHaveCount(4);
+    const beforeRemoving = (await draftNow()).version;
+    const refusedSaves: string[] = [];
+    const watch = (request: { method(): string; url(): string }) => {
+      if (request.method() === "PUT" && request.url().endsWith("/page/draft")) {
+        refusedSaves.push(request.url());
+      }
+    };
+    chair.on("request", watch);
+    await chair.getByRole("button", { name: `Remove: ${REWORDED}` }).click();
+    const led = sections.nth(1).locator(".notice");
+    await expect(led).toContainText(
+      `“${REWORDED}” cannot be removed yet: a button of the page leads to it.`,
+    );
+    await expect(led.locator("li")).toHaveText([
+      "The button “Read the call”, in “Button (#button)”.",
+    ]);
+    await expect(led).toContainText(
+      "Change where that button leads, or remove the button, and then remove this section.",
+    );
+    await expect(led.getByRole("button", { name: "Yes, remove it" })).toHaveCount(0);
+    await expect(led.getByRole("button", { name: "Edit “Button (#button)”" })).toBeFocused();
+    await expectAccessibleInBothThemes(chair);
+    await led.getByRole("button", { name: "Close" }).click();
+    await expect(chair.getByRole("button", { name: `Remove: ${REWORDED}` })).toBeFocused();
+    chair.off("request", watch);
+    expect(refusedSaves).toEqual([]);
+    expect((await draftNow()).version).toBe(beforeRemoving);
+
+    // The other chair removes a section while its form is open with text in it. What was
+    // typed is not lost: it is the beginning of a new section, which saving puts back.
+    await chair.getByRole("button", { name: "Edit: Where it is held" }).click();
+    await boxes("Caption under the picture")
+      .getByLabel(/^English/)
+      .fill("A caption that was typed");
+    const withIt = await draftNow();
+    expect(
+      (
+        await write("draft", "PUT", {
+          version: withIt.version,
+          // The rest of the draft as it is: the sentence for shared links stays.
+          page: {
+            ...withIt.draft,
+            sections: withIt.draft.sections.filter((s) => s.anchor !== "picture"),
+          },
+        })
+      ).status(),
+    ).toBe(200);
+    await save();
+    await chair.getByRole("button", { name: "Load the page as it is now" }).click();
+    await expect(status).toHaveText(
+      "“Where it is held” was removed from the page by someone else while you were editing it. What you typed is below, as a new section: save it to put the section back, at the end of the page.",
+    );
+    await expect(sections).toHaveCount(3);
+    await expect(boxes("Caption under the picture").getByLabel(/^English/)).toHaveValue(
+      "A caption that was typed",
+    );
+    await expect(boxes("Heading").getByLabel(/^English/)).toHaveValue("Where it is held");
+    await save();
+    await expect(status).toHaveText(SAVED);
+    expect((await draftNow()).draft.sections.map((s) => s.anchor)).toEqual([
+      "top",
+      "text",
+      "button",
+      "picture",
+    ]);
+
     // The conference is left without a page of its own: every section removed, and that
     // published. A conference with nothing on its page is shown as it always was.
+    await chair.getByRole("button", { name: "Remove: Button (#button)" }).click();
+    await chair.getByRole("button", { name: "Yes, remove it" }).click();
+    await expect(sections).toHaveCount(3);
     for (let left = 3; left > 0; left--) {
       await sections
         .first()
@@ -6501,6 +6729,23 @@ test.describe("conference settings", () => {
         .click();
       await chair.getByRole("button", { name: "Yes, remove it" }).click();
       await expect(sections).toHaveCount(left - 1);
+      if (left === 3) {
+        // Without its top, and with it the only way to start a proposal, the page cannot
+        // be published: one sentence says what to add, and nothing is sent.
+        await chair.getByRole("button", { name: "Publish", exact: true }).click();
+        const incomplete = chair.locator(".page-state .notice");
+        await expect(incomplete).toContainText(
+          "This page cannot be published yet: add the section “Top of the page”, and a way to start a proposal (the section “Formats”, or a button that leads to the start of a proposal).",
+        );
+        await expect(chair.getByRole("button", { name: "Publish these changes" })).toHaveCount(0);
+        await incomplete.getByRole("button", { name: "Close" }).click();
+        await expect(chair.getByRole("button", { name: "Publish", exact: true })).toBeFocused();
+        expect((await shown()).page?.sections.map((s) => s.anchor)).toEqual([
+          "top",
+          "text",
+          "picture",
+        ]);
+      }
     }
     await chair.getByRole("button", { name: "Publish", exact: true }).click();
     await expect(chair.locator(".page-changes li")).toHaveCount(3);
