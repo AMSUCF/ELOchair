@@ -100,7 +100,8 @@ Uses DATABASE_URL, or the development PGlite database in .data/pglite (stop the 
 /** What a command needs from its surroundings; tests pass an in-memory database. */
 export type CliContext = {
   db: Db;
-  env: Pick<Env, "NODE_ENV" | "FILES_DIR">;
+  env: Pick<Env, "NODE_ENV" | "FILES_DIR"> &
+    Partial<Pick<Env, "FILES_MAX_TOTAL_MB" | "FILES_MIN_FREE_MB">>;
   /** Where the pictures of the repository's pages are, where it is not PAGE_ASSETS_DIR. */
   pageAssets?: string;
   migrate: () => Promise<void>;
@@ -258,7 +259,18 @@ async function runCommand(
   const reason = values.reason?.trim() || undefined;
   /** Where proposals' files are kept, as the server has it (FILES_DIR), or null without one. */
   const fileStore = (): FileStore | null =>
-    ctx.env.FILES_DIR ? openFileStore(ctx.env.FILES_DIR).store : null;
+    ctx.env.FILES_DIR
+      ? openFileStore(ctx.env.FILES_DIR, {
+          // What the server may hold and must keep free, where its settings say (they are
+          // the defaults otherwise): a command that stores files is held to them too.
+          ...(ctx.env.FILES_MAX_TOTAL_MB === undefined
+            ? {}
+            : { maxTotalMegabytes: ctx.env.FILES_MAX_TOTAL_MB }),
+          ...(ctx.env.FILES_MIN_FREE_MB === undefined
+            ? {}
+            : { minFreeMegabytes: ctx.env.FILES_MIN_FREE_MB }),
+        }).store
+      : null;
 
   /** Audit a phase move made by the CLI (inside the move's transaction). */
   const auditPhaseChange = (

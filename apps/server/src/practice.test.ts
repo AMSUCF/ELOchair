@@ -26,6 +26,7 @@ import { Budget, RateLimiter } from "./ratelimit";
 import { getConference, grantRole, saveConference } from "./repo";
 import { openFileStore } from "./services/fileStore";
 import { runNotifications } from "./services/notifications";
+import { copyConference } from "./services/practice";
 import { plainPicture } from "./test-images";
 import { call, makeTestApp, ORIGIN, personId, signIn, type TestApp } from "./testkit";
 
@@ -718,6 +719,104 @@ describe("making a practice conference, and bringing it up to date", () => {
     expect((await w.configOf(COPY)).aliases).toEqual(["tryit"]);
     expect(await w.cli(["copy-conference", REAL, COPY, "--alias", "practice"])).toBe(0);
     expect((await w.configOf(COPY)).aliases).toEqual(["practice"]);
+  });
+
+  it("asks the file store for room before it copies a picture, and where there is none refuses with nothing written: no conference, no row, no file", async () => {
+    // The same directory, as a server that may hold nothing more would have it.
+    const full = openFileStore(w.files, { minFreeMegabytes: 0, maxTotalMegabytes: 0 }).store;
+    expect(await full.room()).toBe("store_full");
+    const before = {
+      files: readdirSync(w.files).sort(),
+      conferences: (await w.t.db.select().from(conferences)).length,
+      pictures: (await w.t.db.select().from(pageImages)).length,
+    };
+    await expect(
+      copyConference(w.t.db, full, { from: REAL, to: "prac-no-room", now: NOW, by: "a-test" }),
+    ).rejects.toThrow(/no room for the pictures of prac-real .*store_full.*Nothing was changed/s);
+    expect(readdirSync(w.files).sort()).toEqual(before.files);
+    expect(await w.row("prac-no-room")).toBeUndefined();
+    expect((await w.t.db.select().from(conferences)).length).toBe(before.conferences);
+    expect((await w.t.db.select().from(pageImages)).length).toBe(before.pictures);
+    // What it held for them is given back: the store is asked for nothing afterwards.
+    expect(full.reservedBytes()).toBe(0);
+    expect(w.t.deps.files?.reservedBytes()).toBe(0);
+  });
+
+  it("leaves no file behind when it fails after its pictures were written: all of it, or nothing", async () => {
+    // The look's row is written after the pictures: here the database refuses it.
+    await w.t.db.execute(
+      sql`create function prac_refuse() returns trigger as $$ begin raise exception 'refused for the test'; end $$ language plpgsql`,
+    );
+    await w.t.db.execute(
+      sql`create trigger prac_refuse before insert on conference_looks for each row execute function prac_refuse()`,
+    );
+    const before = readdirSync(w.files).sort();
+    try {
+      await expect(
+        copyConference(w.t.db, w.t.deps.files ?? null, {
+          from: REAL,
+          to: "prac-fails-late",
+          now: NOW,
+          by: "a-test",
+        }),
+      ).rejects.toThrow(/refused for the test|Failed query/);
+    } finally {
+      await w.t.db.execute(sql`drop trigger prac_refuse on conference_looks`);
+      await w.t.db.execute(sql`drop function prac_refuse()`);
+    }
+    expect(await w.row("prac-fails-late")).toBeUndefined();
+    // Every file that was there is there, and no other.
+    expect(readdirSync(w.files).sort()).toEqual(before);
+    expect(w.t.deps.files?.reservedBytes()).toBe(0);
+  });
+
+  it("gives the copy one picture for each picture of the source, each with its own words, also where two are the same file to the byte", async () => {
+    const twins = await saveConference(w.t.db, theCall("prac-twins"), "cfp_open");
+    await grantRole(w.t.db, { conferenceId: twins.id, personId: who.chair.id, role: "chair" });
+    // The same picture added twice, as two things: on the page, and as the logo.
+    const onPage = await w.upload(
+      who.chair.cookie,
+      "prac-twins",
+      "#445566",
+      "A banner over the door",
+    );
+    const asLogo = await w.upload(
+      who.chair.cookie,
+      "prac-twins",
+      "#445566",
+      "The mark of the meeting",
+    );
+    const [a, b] = await w.picturesOf("prac-twins");
+    expect(a?.sha256).toBe(b?.sha256);
+    await w.savePage(who.chair.cookie, "prac-twins", w.pageWith("TWINS", onPage));
+    await w.saveLook(who.chair.cookie, "prac-twins", { logo: asLogo });
+
+    expect(await w.cli(["copy-conference", "prac-twins", "prac-twins-practice"])).toBe(0);
+    expect(w.out[0]).toContain("(2 pictures stored, 0 already there)");
+    const copied = await w.picturesOf("prac-twins-practice");
+    expect(copied.map((p) => p.description).sort()).toEqual([
+      "A banner over the door",
+      "The mark of the meeting",
+    ]);
+    // Each has a file of its own, as in the source.
+    expect(new Set(copied.map((p) => p.storageName)).size).toBe(2);
+    const described = new Map(copied.map((p) => [p.id, p.description]));
+    const look = (await w.lookRow("prac-twins-practice"))?.look as { logo: string };
+    expect(described.get(look.logo)).toBe("The mark of the meeting");
+    const page = JSON.stringify((await w.pageRow("prac-twins-practice"))?.published);
+    const used = copied.find((p) => page.includes(p.id));
+    expect(used?.description).toBe("A banner over the door");
+    expect(page).not.toContain(look.logo);
+    // What everyone is told of the logo is the logo's own text alternative.
+    const shown = await w.api(null, "GET", "/api/conferences/prac-twins-practice/look");
+    expect(shown.json.logo).toMatchObject({
+      id: look.logo,
+      description: "The mark of the meeting",
+    });
+    // And a second run finds both there.
+    expect(await w.cli(["copy-conference", "prac-twins", "prac-twins-practice"])).toBe(0);
+    expect(w.out[0]).toBe("prac-twins-practice is up to date with prac-twins; nothing was changed");
+    expect(await w.picturesOf("prac-twins-practice")).toHaveLength(2);
   });
 
   it("is held to every check a settings save is held to: where what was sent there would no longer be valid, it says what blocks it and changes nothing at all", async () => {

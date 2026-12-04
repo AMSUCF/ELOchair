@@ -1110,7 +1110,9 @@ test.describe("conference settings", () => {
    * `copy-conference` command makes one): nobody signs in for it. What a visitor is shown
    * and is not is in page.spec.ts, where nobody is signed in at all.
    */
-  test("a practice conference is shown to its chair, marked, among the conferences and among what they manage; every screen of it says that it is one, a proposal's form in each language too; and what is theirs in it is marked among their own", async () => {
+  test("a practice conference is shown to its chair, marked, among the conferences and among what they manage; every screen of it says that it is one, a proposal's form in each language too; and what is theirs in it is marked among their own", async ({
+    browser,
+  }) => {
     test.setTimeout(180_000);
     const PRACTICE = "elo2027-open-practice";
     const origin = new URL(chair.url()).origin;
@@ -1252,6 +1254,53 @@ test.describe("conference settings", () => {
       await chair.setViewportSize({ width: 390, height: 844 });
 
       // Among their own proposals it is marked, and no other is.
+      // Someone invited to it reads the invitation by its link, signed in as nobody: the page
+      // says that this is a practice conference, and goes on saying so once they have answered.
+      const invited = `e2e-practice-invitee-${Date.now() % 100_000}@example.org`;
+      const fresh = (await (await chair.request.get(`/api/submissions/${proposal.id}`)).json()) as {
+        version: number;
+      };
+      const invitation = await chair.request.post(`/api/submissions/${proposal.id}/contributors`, {
+        data: {
+          version: fresh.version,
+          email: invited,
+          role: "coauthor",
+          lang: "en",
+          name: "Someone Invited For Practice",
+        },
+        headers: { origin },
+      });
+      expect(invitation.status(), await invitation.text()).toBe(201);
+      const mail = (await (
+        await chair.request.get(`/api/_test/outbox/latest?to=${encodeURIComponent(invited)}`)
+      ).json()) as { subject: string; text: string };
+      expect(mail.subject.startsWith("[Practice] ")).toBe(true);
+      const link = /https?:\/\/\S+#token=\S+/.exec(mail.text)?.[0] ?? "";
+      const invitee = await newPhone(browser);
+      try {
+        await invitee.goto(new URL(link).pathname + new URL(link).hash);
+        const told = invitee.getByRole("complementary", { name: "Practice conference" });
+        const heading = invitee.getByRole("heading", {
+          level: 1,
+          name: "Invitation to a proposal",
+        });
+        await expect(invitee.getByRole("button", { name: "Decline" })).toBeVisible({
+          timeout: 20_000,
+        });
+        await expect(told).toContainText(SAYS);
+        await expect(heading).toHaveAccessibleDescription(/^This is a practice conference/);
+        await invitee.getByRole("button", { name: "Decline" }).click();
+        await expect(
+          invitee.getByText("You declined. You will not be listed on this proposal."),
+        ).toBeVisible();
+        // Answered: the page is still a screen of the practice conference.
+        await expect(told).toContainText(SAYS);
+        await expect(heading).toHaveAccessibleDescription(/^This is a practice conference/);
+        await expectAccessibleInBothThemes(invitee);
+      } finally {
+        await invitee.context().close();
+      }
+
       await chair.goto("/en/my");
       await expect(chair.getByRole("heading", { level: 1 })).toBeVisible();
       const mine = chair
