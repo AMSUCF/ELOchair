@@ -5,13 +5,13 @@ import { expect, type Page, test } from "@playwright/test";
  * A conference's own page (spec 06): the call itself, made of sections its chairs own. The
  * page is public, so nobody signs in here: not once in this file.
  *
- * `elo2027-call` is seeded for it (seedCallPage): ELO 2027's configuration as an open call,
+ * `elo2027-page` is seeded for it (seedCallPage): ELO 2027's configuration as an open call,
  * with the page the repository holds for ELO 2027 published. The tests hold the page to what
  * the server says of that conference and of its page, whatever they hold.
  */
 
 const WCAG = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
-const CALL = "elo2027-call";
+const CALL = "elo2027-page";
 
 type Texts = Record<string, string>;
 type Section = {
@@ -43,6 +43,15 @@ const own = async (page: Page) =>
   (await (await page.request.get(`/api/conferences/${CALL}/page`)).json()) as Own;
 const conference = async (page: Page) =>
   (await (await page.request.get(`/api/conferences/${CALL}`)).json()) as Conference;
+
+/**
+ * Go to a page and wait until it is drawn. The first page a browser draws after it has just
+ * started can take longer than an assertion waits, so the first heading is given time.
+ */
+async function arrive(page: Page, path: string) {
+  await page.goto(path);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible({ timeout: 20_000 });
+}
 
 async function expectAccessibleInBothThemes(page: Page) {
   for (const colorScheme of ["light", "dark"] as const) {
@@ -84,13 +93,10 @@ test("a conference's own page is its call: the sections its chairs published, in
 }) => {
   const { page: published, pictures } = await own(page);
   const { config } = await conference(page);
-  await page.goto(`/en/c/${CALL}`);
+  await arrive(page, `/en/c/${CALL}`);
 
-  // The theme is the headline, and the tab is named for the conference and its theme. (The
-  // first page of a run is given time: a browser that has just started is slow to draw one.)
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(config.theme.en ?? "", {
-    timeout: 20_000,
-  });
+  // The theme is the headline, and the tab is named for the conference and its theme.
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(config.theme.en ?? "");
   await expect(page).toHaveTitle(`${config.title.en}: ${config.theme.en} – ELOchair`);
   const hero = page.locator(".page-hero");
   await expect(hero).toContainText(config.host);
@@ -174,11 +180,9 @@ test("the page is read in the reader's language: Spanish where the chairs wrote 
   const { page: published } = await own(page);
   const call = published.sections.find((s) => s.anchor === "theme");
 
-  await page.goto(`/es/c/${CALL}`);
+  await arrive(page, `/es/c/${CALL}`);
   const es = page.locator("#theme");
-  await expect(es.getByRole("heading", { level: 2, name: call?.heading?.es })).toBeVisible({
-    timeout: 20_000,
-  });
+  await expect(es.getByRole("heading", { level: 2, name: call?.heading?.es })).toBeVisible();
   await expect(es.locator("h2 .echo")).toHaveText(call?.heading?.en ?? "");
   await expect(es.locator(".prose")).not.toHaveAttribute("lang");
   await expect(es.locator(".prose")).toContainText("La Conferencia 2027");
@@ -208,7 +212,7 @@ test("the page's menu leads to its sections: one button on a phone, a row of lin
   const { page: published } = await own(page);
   const named = published.sections.filter((s) => s.menu);
   expect(named.length).toBeGreaterThan(3);
-  await page.goto(`/en/c/${CALL}`);
+  await arrive(page, `/en/c/${CALL}`);
   const menu = page.getByRole("navigation", { name: "On this page" });
   const toggle = menu.getByRole("button", { name: "On this page" });
 
@@ -251,7 +255,7 @@ test("the page's menu leads to its sections: one button on a phone, a row of lin
 test("the page's buttons lead into the system while the call is open, and say plainly when it is not yet or no longer open", async ({
   page,
 }) => {
-  await page.goto(`/en/c/${CALL}`);
+  await arrive(page, `/en/c/${CALL}`);
   const hero = page.locator(".page-hero");
   const submit = hero.getByRole("link", { name: /Submit a proposal/ });
   await expect(submit).toHaveAttribute("href", `/en/c/${CALL}/submit`);
@@ -310,7 +314,7 @@ test("where the site is about one conference, the front address shows that confe
 
   // An address people have published, with no language in it and a section named after it:
   // the fragment survives the step that picks the language.
-  await page.goto("/#dates");
+  await arrive(page, "/#dates");
   await expect(page).toHaveURL(/\/en\/#dates$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(config.theme.en ?? "");
   await expect(page.locator("#dates")).toBeInViewport();
@@ -356,8 +360,7 @@ test("the public page and its pictures need no session: a browser that has never
       });
     }
   });
-  await page.goto(`/en/c/${CALL}`);
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await arrive(page, `/en/c/${CALL}`);
   await expectPicturesShown(page, 4);
   expect(await context.cookies()).toEqual([]);
   expect(asked.filter((r) => r.status >= 400)).toEqual([]);
@@ -393,7 +396,7 @@ test("the public page and its pictures need no session: a browser that has never
 test("a conference without a page of its own is shown as it always was", async ({ page }) => {
   const none = await (await page.request.get("/api/conferences/elo2027-open/page")).json();
   expect(none).toEqual({ page: null, pictures: {} });
-  await page.goto("/en/c/elo2027-open");
+  await arrive(page, "/en/c/elo2027-open");
   await expect(page.locator(".own-page")).toHaveCount(0);
   await expect(page.locator(".invitation")).toBeVisible();
 });

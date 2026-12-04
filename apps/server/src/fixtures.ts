@@ -682,7 +682,9 @@ export async function seedCallPage(
   files: FileStore,
   opts: { now: Date; chairEmails?: string[] },
 ): Promise<{ conferenceId: string; slug: string }> {
-  const slug = "elo2027-call";
+  // After `elo2027-open` in the order of slugs, on purpose: of two calls that are open alike,
+  // the front page features the first, and that stays the open test call.
+  const slug = "elo2027-page";
   const seeded = await seedCall(
     db,
     {

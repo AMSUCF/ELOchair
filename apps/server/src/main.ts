@@ -118,7 +118,7 @@ if (env.SEED_ON_START) {
   });
   // A conference whose own page is ELO 2027's call (spec 06), with its pictures: only where
   // this server keeps files. Made once: what a chair then does to its page stays.
-  if (files && !(await getConference(database.db, "elo2027-call"))) {
+  if (files && !(await getConference(database.db, "elo2027-page"))) {
     await seedCallPage(database.db, files, {
       now: new Date(),
       chairEmails: ["chair@example.org", "admin@example.org"],

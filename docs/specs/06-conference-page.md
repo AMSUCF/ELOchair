@@ -144,7 +144,7 @@ elochair load-page <slug> [--page NAME] [--publish] [--overwrite]
 - **It never replaces a page the chairs have changed without being told to.** The row keeps the SHA-256 of the page the command wrote last. If the draft or the public page is not that page, the command stops, says which, and changes nothing. `--overwrite` replaces it all the same; what was public is then the page before, which "Bring back the previous page" restores.
 - It needs `FILES_DIR` (a page has pictures) and is audited (`page.loaded`, with who ran it).
 
-Development and the browser tests seed `elo2027-call`: ELO 2027's configuration as an open call, with that page published. `elo2027-open` stays a conference without a page.
+Development and the browser tests seed `elo2027-page`: ELO 2027's configuration as an open call, with that page published. `elo2027-open` stays a conference without a page.
 
 ### 1.10 What `website` is for after this
 

@@ -10,7 +10,7 @@ const DRESSED = new Map<string, string>([
   // apps/server/src/fixtures.ts's seedOpenCall() clones elo2027 under this slug for dev/e2e use.
   ["elo2027-open", "elo2027"],
   // seedCallPage() does the same for the conference whose own page is ELO 2027's call (spec 06).
-  ["elo2027-call", "elo2027"],
+  ["elo2027-page", "elo2027"],
 ]);
 
 /** The identity key a conference's pages should wear, if any. Pure; safe for the browser bundle. */
