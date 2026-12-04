@@ -14,7 +14,7 @@ import { assignmentReleases, assignments, auditLog } from "./db/schema";
 import { fixtureCall, seedTestCall } from "./fixtures";
 import { createApiToken, getConference, grantRole, saveConference } from "./repo";
 import { configIssues, configToken, reviewConfig } from "./services/settings";
-import { call, makeTestApp, personId, signIn, type TestApp } from "./testkit";
+import { call, entryBase, makeTestApp, personId, signIn, type TestApp } from "./testkit";
 
 /*
  * Conference settings (spec 02, §1.9): a chair may save any valid configuration, as an admin
@@ -813,6 +813,7 @@ describe("reviewing before saving", () => {
     const res = await preview("chair", config, token);
     expect(res.json.warnings).toEqual({
       drafts: 0,
+      longBios: 0,
       callOpens: false,
       callCloses: true,
       pastDeadlines: ["submissionsClose"],
@@ -943,6 +944,72 @@ describe("submitted work stays valid", () => {
     expect(res.status).toBe(200);
     expect(res.json.warnings.drafts).toBe(1);
     expect((await configAudit()).at(-1)?.details).toMatchObject({ draftsAffected: 1 });
+  });
+
+  it("never refuses a lower limit for bios, and says how many submitted bios it is shorter than", async () => {
+    // The owner's card on their submitted talk gets a bio of seven words; their draft's card
+    // too, which is not counted: a draft is not submitted work.
+    const bio = async (id: string) => {
+      const now = await call(t.public, "GET", `/api/submissions/${id}`, { cookie: cookies.owner });
+      const mine = (now.json.contributors as { personId: string; isOwner: boolean }[]).find(
+        (c) => c.isOwner,
+      );
+      const saved = await call(
+        t.public,
+        "PUT",
+        `/api/submissions/${id}/contributors/${mine?.personId}/entry`,
+        {
+          cookie: cookies.owner,
+          body: {
+            version: now.json.version,
+            base: await entryBase(t, cookies.owner as string, id, mine?.personId ?? ""),
+            name: "Olive Owner",
+            affiliation: null,
+            bio: "zzqe zzqe zzqe zzqe zzqe zzqe zzqe",
+            link: null,
+          },
+        },
+      );
+      expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+    };
+    markers.push("zzqe zzqe");
+    await bio(theirs);
+    const draft = await proposal("owner", "talk", 20, "Bongo Draft Title", "zzqf", true);
+    await bio(draft);
+
+    // Seven words is within ten, and a limit that is raised leaves no bio over it.
+    for (const maxWords of [10, 7, 500]) {
+      const { config, token } = await edited("chair", (c) => {
+        c.rules.bio = { requested: c.rules.bio?.requested ?? true, maxWords };
+      });
+      expect((await preview("chair", config, token)).json.warnings.longBios, `${maxWords}`).toBe(0);
+    }
+    const { config, token } = await edited("chair", (c) => {
+      c.rules.bio = { requested: c.rules.bio?.requested ?? true, maxWords: 5 };
+    });
+    const reviewed = await preview("chair", config, token);
+    // Not refused: a long bio is a note and keeps no proposal from being valid.
+    expect(reviewed.json).toMatchObject({ blocked: null, canSave: true, issues: [] });
+    expect(reviewed.json.warnings.longBios).toBe(1);
+    expect(findLeaks(reviewed.json, markers)).toEqual([]);
+    const res = await save("chair", config, token);
+    expect(res.status).toBe(200);
+    // The owner's page has the note, and their proposal is submitted as before.
+    const check = await call(t.public, "GET", `/api/submissions/${theirs}/check`, {
+      cookie: cookies.owner,
+    });
+    expect(check.json.longBios).toHaveLength(1);
+    expect(check.json.issues).toEqual([]);
+    // Lowered again: only the bios that are not over the limit already are counted.
+    const again = await edited("chair", (c) => {
+      c.rules.bio = { requested: c.rules.bio?.requested ?? true, maxWords: 3 };
+    });
+    expect((await preview("chair", again.config, again.token)).json.warnings.longBios).toBe(0);
+    // Put back, for the tests that follow.
+    const back = await edited("chair", (c) => {
+      c.rules.bio = { requested: c.rules.bio?.requested ?? true, maxWords: 300 };
+    });
+    expect((await save("chair", back.config, back.token)).status).toBe(200);
   });
 
   it("ignores work that was withdrawn", async () => {

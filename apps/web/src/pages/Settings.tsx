@@ -92,7 +92,14 @@ type Review = {
   issues: { path: string; code: string; params?: Record<string, string | number> }[];
   changes: ConfigChange[];
   blocked: { count: number; byCode: Record<string, number>; submissionIds: string[] } | null;
-  warnings: { drafts: number; callOpens: boolean; callCloses: boolean; pastDeadlines: string[] };
+  warnings: {
+    drafts: number;
+    /** Bios on submitted proposals the new limit would be shorter than (a server from before has none). */
+    longBios?: number;
+    callOpens: boolean;
+    callCloses: boolean;
+    pastDeadlines: string[];
+  };
   canSave: boolean;
 };
 
@@ -1054,6 +1061,11 @@ function SettingsForm({
           ))}
           {shown.warnings.drafts > 0 && (
             <p className="notice">{t("settingsWarnDrafts", { n: shown.warnings.drafts })}</p>
+          )}
+          {(shown.warnings.longBios ?? 0) > 0 && (
+            <p className="notice">
+              {t("settingsWarnLongBios", { n: shown.warnings.longBios ?? 0 })}
+            </p>
           )}
           {shown.canSave && (
             <>

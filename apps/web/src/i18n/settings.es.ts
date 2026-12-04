@@ -291,6 +291,8 @@ export const settingsEs: Record<keyof typeof settingsEn, string> = {
     "De ellas, {n} son tuyas o tienes un conflicto con ellas; otra persona de la presidencia puede abrirlas.",
   settingsWarnDrafts:
     "Borradores que tendrían un problema nuevo por resolver antes de poder enviarse: {n}.",
+  settingsWarnLongBios:
+    "Biografías de propuestas enviadas que superarían el nuevo límite: {n}. No se bloquea nada: esas propuestas siguen siendo válidas y siguen enviadas. Cada una de esas personas verá en su ficha una nota que le pide acortar la biografía.",
   settingsWarnCloses:
     "Esto cierra la convocatoria en cuanto guardes: nadie podrá iniciar, editar ni enviar una propuesta, ni confirmar una invitación a una.",
   settingsWarnOpens: "Esto abre la convocatoria en cuanto guardes.",

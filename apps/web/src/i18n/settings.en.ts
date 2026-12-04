@@ -280,6 +280,8 @@ export const settingsEn = {
     "Of these, {n} are your own or ones you have a conflict with; another chair can open them.",
   settingsWarnDrafts:
     "Drafts that would have a new problem to fix before they can be submitted: {n}.",
+  settingsWarnLongBios:
+    "Bios on submitted proposals that would be longer than the new limit: {n}. Nothing is blocked: those proposals stay valid and submitted. Each of those people will see a note on their card that asks them to shorten the bio.",
   settingsWarnCloses:
     "This closes the call as soon as you save: nobody will be able to start, edit or submit a proposal, or confirm an invitation to one.",
   settingsWarnOpens: "This opens the call as soon as you save.",
