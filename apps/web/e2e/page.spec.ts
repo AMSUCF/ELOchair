@@ -455,7 +455,13 @@ test("a practice conference is in no list for a visitor, is reached by its addre
   for (const lang of ["en", "es", "pt"]) {
     const words = BANNER[lang];
     if (!words) throw new Error(lang);
-    for (const path of [`/${lang}/c/${PRACTICE}`, `/${lang}/c/${PRACTICE}/submit`]) {
+    for (const path of [
+      `/${lang}/c/${PRACTICE}`,
+      `/${lang}/c/${PRACTICE}/submit`,
+      // An address under it that names no page: "We could not find that page" is a screen of
+      // the practice conference all the same, and says so.
+      `/${lang}/c/${PRACTICE}/no-such-page`,
+    ]) {
       await arrive(page, path);
       const banner = page.getByRole("complementary", { name: words.label });
       const title = real.config.title[lang] ?? real.config.title.en ?? "";
@@ -484,6 +490,7 @@ test("a practice conference is in no list for a visitor, is reached by its addre
   }
   // The start page of a practice conference asks a visitor to sign in, under the banner:
   // they are told before they are anyone's.
+  await arrive(page, `/en/c/${PRACTICE}/submit`);
   await expect(page.locator("#main").getByRole("button").first()).toBeVisible();
 
   // Not a crawler's to index, in the document itself.

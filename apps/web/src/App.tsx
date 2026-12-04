@@ -336,6 +336,14 @@ function ActingBar({ acting, name }: { acting: Menu["acting"]; name: string }) {
   );
 }
 
+/**
+ * The conference an address is under: the slug of "/<language>/c/<slug>", whatever follows
+ * it and whether or not the app has a page there. Null for every other address.
+ */
+export function conferenceAddressed(pathname: string): string | null {
+  return /^\/[a-z]{2}\/c\/([a-z0-9][a-z0-9_-]{0,63})(?:\/|$)/.exec(pathname)?.[1] ?? null;
+}
+
 /** The id of the sentence the practice banner says: every page's heading is described by it. */
 const PRACTICE_BANNER = "practice-banner";
 
@@ -416,18 +424,23 @@ function Shell() {
   const lookAnswer = useApi<LookView>(wearer ? `/api/conferences/${wearer}/look` : null, lookSaves);
   const look = wearer && lookAnswer?.ok ? lookAnswer.data : null;
   // A practice conference (spec 07) says so on every screen that belongs to it. Which
-  // conference a screen belongs to is in its address (/c/:slug, whatever follows), or the
+  // conference a screen belongs to is in its address (/c/<slug>, whatever follows), or the
   // screen says it itself (useScreenOf: a proposal's page, an invitation). The front address
   // is never a practice conference's.
+  // Read from the address itself, not from the route that matched it: an address under a
+  // conference that names no page ("We could not find that page") is that conference's
+  // screen too, and the route for it has no slug.
+  const addressed = conferenceAddressed(location.pathname);
   const [screen, setScreen] = useState<ScreenConference | null>(null);
-  const about = slug ?? screen?.slug ?? null;
+  const about = addressed ?? screen?.slug ?? null;
   const practiceAnswer = useApi<PracticeView>(about ? `/api/conferences/${about}/practice` : null);
   const told =
     about && practiceAnswer?.ok && practiceAnswer.data.practice ? practiceAnswer.data : null;
   // Where the server does not say (the reader may not open the conference yet), what the
   // screen itself was told stands: the banner is there, without the way to the real one.
   const practice: Extract<PracticeView, { practice: true }> | null =
-    told ?? (!slug && screen?.practice ? { view: "practice", practice: true, of: null } : null);
+    told ??
+    (!addressed && screen?.practice ? { view: "practice", practice: true, of: null } : null);
   // Who is signed in, and which of their own pages have something on them.
   const menu = useMenu();
   const manages = (menu?.manages.count ?? 0) > 0;
