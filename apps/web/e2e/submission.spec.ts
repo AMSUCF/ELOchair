@@ -676,7 +676,8 @@ async function expectAddressFieldRules(page: Page) {
     const send = page.getByRole("button", { name: "Send invitation", exact: true });
     await expect(send).toHaveAttribute("aria-disabled", "true");
     await expect(send).toHaveAttribute("aria-describedby", "address-check");
-    await send.click();
+    // Pressed all the same (the button keeps its place and the focus): nothing is sent.
+    await send.click({ force: true });
     await settled(page);
     expect(checks).toHaveLength(asked);
     await expect(page.locator(".people > li")).toHaveCount(1);
