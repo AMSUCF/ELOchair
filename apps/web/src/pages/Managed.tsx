@@ -3,7 +3,7 @@ import { Link, Navigate } from "react-router";
 import { useT } from "../i18n";
 import { phaseKey } from "../labels";
 import { nobodySignedIn, SignInHere } from "../signIn";
-import { Localized, PageHeading } from "../ui";
+import { Localized, PageHeading, PracticeBadge } from "../ui";
 import { useApi } from "../useApi";
 
 type Managed = {
@@ -12,6 +12,8 @@ type Managed = {
     title: LocalizedText;
     defaultLanguage: string;
     phase: ConferencePhase;
+    /** A practice conference (spec 07): marked in the list. */
+    practice?: boolean;
   }[];
 };
 
@@ -51,6 +53,7 @@ export function ManagedPage() {
                 <Link to={`/${lang}/c/${k.slug}/manage`}>
                   <Localized text={k.title} fallback={k.defaultLanguage} />
                 </Link>
+                <PracticeBadge shown={k.practice} />
               </h2>
               <p className="meta">{t(phaseKey(k.phase))}</p>
             </li>

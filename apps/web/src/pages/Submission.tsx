@@ -58,7 +58,7 @@ import { baseQuestionKey, beforeColon, questionLabel, withFieldKinds } from "../
 import { contribStatusKey, contribTone, modeKey, selfIdKey } from "../labels";
 import { capSentence, onProposal, peopleStanding, roleName, withLeadName } from "../roles";
 import { nobodySignedIn, SignInHere } from "../signIn";
-import { Localized, PageHeading, StatusBadge } from "../ui";
+import { Localized, PageHeading, StatusBadge, useScreenOf } from "../ui";
 import { browserStore, clearUnsaved, type UnsavedValues } from "../unsaved";
 import { type ProposalForm as Form, showsControl, withUnsaved } from "../unsavedProposal";
 import { reviewScope } from "../unsavedReview";
@@ -72,6 +72,8 @@ type ConfInfo = {
   phase: string;
   config: ConferenceConfig;
   callOpen: boolean;
+  /** The proposal is in a practice conference (spec 07). Absent from every other. */
+  practice?: boolean;
   /**
    * The proposal on this page is a test proposal (spec 04): the call's dates and the
    * conference's phase do not bind it, so the page offers what it would in an open call.
@@ -179,6 +181,8 @@ export function SubmissionPage() {
   const { t } = useT();
   const [sub, setSub] = useState<MySubmission | ChairSubmission | ReviewerSubmission | null>(null);
   const [conf, setConf] = useState<ConfInfo | null>(null);
+  // The page belongs to the proposal's conference: a practice conference says so here too.
+  useScreenOf(conf?.slug, conf?.practice);
   const [me, setMe] = useState<Profile | null>(null);
   /** The person looking is a chair of the proposal's conference: its reviewers are theirs. */
   const [chairs, setChairs] = useState(false);

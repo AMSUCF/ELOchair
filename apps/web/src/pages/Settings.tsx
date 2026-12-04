@@ -13,6 +13,7 @@ import {
   MESSAGE_KEYS,
   MESSAGES,
   type MessagePlaceholder,
+  practiceMail,
   REVIEW_EMAILS,
   ROLE_WORDS,
   type Setting,
@@ -58,7 +59,7 @@ import {
   typedText,
 } from "../settingsEdits";
 import { nobodySignedIn, SignInHere } from "../signIn";
-import { Localized, PageHeading } from "../ui";
+import { Localized, PageHeading, useIsPractice } from "../ui";
 import { useApi } from "../useApi";
 import { useUnsaved } from "../useUnsaved";
 
@@ -1496,6 +1497,7 @@ function EmailLanguage({
   hint: string;
 }) {
   const { t } = useT();
+  const practice = useIsPractice();
   const shown = (s: Setting) => String(edits[s.path] ?? rawOf(s));
   const changed = [subject, body].some((s) => typedText(s, shown(s)) !== undefined);
   // Made up once for a stored configuration, not at every key pressed anywhere in the form.
@@ -1511,6 +1513,14 @@ function EmailLanguage({
     if (typedOwn && !window.confirm(t("settingsEmailUseStandardConfirm"))) return;
     for (const s of [subject, body]) set(s.path, s.standard ?? "", rawOf(s));
   };
+  // The email as it would be sent. Every email about a practice conference (spec 07) begins
+  // with a mark in its subject and one line in its body, which no wording takes away: the
+  // preview shows them, before the chairs' own text.
+  const filled = {
+    subject: fillMessage(emailKey, "subject", emailText(shown(subject)), values),
+    text: fillMessage(emailKey, "body", emailText(shown(body)), values),
+  };
+  const sent = practice ? practiceMail(lang, filled) : filled;
   return (
     <fieldset>
       <legend lang={lang}>{LANG_NAMES[lang]}</legend>
@@ -1540,11 +1550,11 @@ function EmailLanguage({
         <dl>
           <dt>{t("settingsLabel_message_subject")}</dt>
           <dd className="email-subject" lang={lang}>
-            {fillMessage(emailKey, "subject", emailText(shown(subject)), values)}
+            {sent.subject}
           </dd>
           <dt>{t("settingsLabel_message_body")}</dt>
           <dd className="email-body" lang={lang}>
-            {fillMessage(emailKey, "body", emailText(shown(body)), values)}
+            {sent.text}
           </dd>
         </dl>
       </figure>

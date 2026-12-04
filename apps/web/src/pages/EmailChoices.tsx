@@ -7,7 +7,7 @@ import {
 import { type FormEvent, useRef, useState } from "react";
 import { api, type EmailChoices } from "../api";
 import { type MessageKey, useT } from "../i18n";
-import { Localized, useHashTarget } from "../ui";
+import { Localized, PracticeBadge, useHashTarget } from "../ui";
 
 /*
  * "Your account": the emails of the review phase (spec 03, §1.7), as often as the person wants
@@ -134,6 +134,7 @@ function ConferenceChoices({ initial }: { initial: EmailChoices }) {
     <form className="stack wide" onSubmit={save} noValidate>
       <h3>
         <Localized text={title} fallback={defaultLanguage} />
+        <PracticeBadge shown={initial.conference.practice} />
       </h3>
       {initial.reviewer && (
         <>

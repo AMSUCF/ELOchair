@@ -1105,6 +1105,175 @@ test.describe("conference settings", () => {
   });
 
   /*
+   * A practice conference (spec 07). Here because this file has a chair signed in, who chairs
+   * the open test call and so its practice copy (`elo2027-open-practice`, seeded as the
+   * `copy-conference` command makes one): nobody signs in for it. What a visitor is shown
+   * and is not is in page.spec.ts, where nobody is signed in at all.
+   */
+  test("a practice conference is shown to its chair, marked, among the conferences and among what they manage; every screen of it says that it is one, a proposal's form in each language too; and what is theirs in it is marked among their own", async () => {
+    test.setTimeout(180_000);
+    const PRACTICE = "elo2027-open-practice";
+    const origin = new URL(chair.url()).origin;
+    const SAYS =
+      "This is a practice conference: nothing sent here is real, and nothing will be considered.";
+    const banner = chair.getByRole("complementary", { name: "Practice conference" });
+    type Listed = { conferences: { slug: string; practice?: boolean }[] };
+
+    // The list of conferences this chair is given has it, marked, and marks no other.
+    const list = (await (await chair.request.get("/api/conferences")).json()) as Listed;
+    expect(list.conferences.filter((k) => k.practice).map((k) => k.slug)).toEqual([PRACTICE]);
+    // The front page lists it among the others, marked, and features a real conference.
+    await chair.goto("/en/");
+    await expect(chair.getByRole("heading", { level: 1 })).toBeVisible();
+    const listed = chair
+      .locator("ul.cards > li")
+      .filter({ has: chair.locator(`a[href="/en/c/${PRACTICE}"]`) });
+    await expect(listed).toHaveCount(1);
+    await expect(listed.locator(".practice-badge")).toHaveText("Practice");
+    await expect(chair.locator(".practice-badge")).toHaveCount(1);
+    // The front page is no screen of it: no banner there.
+    await expect(banner).toHaveCount(0);
+
+    // "Manage conference": in the list of what they manage, marked; no other is.
+    await chair.goto("/en/manage");
+    await expect(
+      chair.getByRole("heading", { level: 1, name: "Conferences you manage" }),
+    ).toBeVisible();
+    const managed = chair
+      .locator("ul.cards > li")
+      .filter({ has: chair.locator(`a[href="/en/c/${PRACTICE}/manage"]`) });
+    await expect(managed.locator(".practice-badge")).toHaveText("Practice");
+    await expect(chair.locator(".practice-badge")).toHaveCount(1);
+    await expect(banner).toHaveCount(0);
+    await expectAccessibleInBothThemes(chair);
+
+    // Every management screen of it begins with the banner, and its heading is described by it.
+    await managed.getByRole("link").click();
+    await expect(chair).toHaveURL(new RegExp(`/en/c/${PRACTICE}/manage$`));
+    await expect(banner).toContainText(SAYS);
+    await expect(banner.getByRole("link")).toHaveAttribute("href", `/en/c/${CALL}`);
+    await expect(
+      chair.getByRole("heading", { level: 1, name: "Manage conference" }),
+    ).toHaveAccessibleDescription(new RegExp(`^${SAYS.replace(/[.]/g, "\\.")}`));
+    for (const screen of [
+      "submissions",
+      "settings",
+      "people",
+      "page",
+      "look",
+      "assignments",
+      "decisions",
+      "test-users",
+      "submit",
+    ]) {
+      await chair.goto(`/en/c/${PRACTICE}/${screen}`);
+      await expect(chair.getByRole("heading", { level: 1 }), screen).toBeVisible();
+      await expect(banner, screen).toContainText(SAYS);
+      await expect(chair.getByRole("heading", { level: 1 }), screen).toHaveAccessibleDescription(
+        /^This is a practice conference/,
+      );
+    }
+    // The same screens of the real conference have none.
+    await chair.goto(`/en/c/${CALL}/settings`);
+    await expect(chair.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(banner).toHaveCount(0);
+
+    // The settings screen shows each email as it would be sent from here: with the mark.
+    await chair.goto(`/en/c/${PRACTICE}/settings`);
+    await expect(chair.getByRole("heading", { level: 1 })).toBeVisible();
+    const subjects = chair.locator(".email-preview .email-subject");
+    await expect(subjects.first()).toBeAttached();
+    for (const [lang, mark] of [
+      ["en", "[Practice] "],
+      ["es", "[Práctica] "],
+      ["pt", "[Treino] "],
+    ] as const) {
+      const shown = await chair
+        .locator(`.email-preview .email-subject[lang="${lang}"]`)
+        .allTextContents();
+      expect(shown.length, lang).toBeGreaterThan(3);
+      expect(
+        shown.filter((subject) => !subject.startsWith(mark)),
+        lang,
+      ).toEqual([]);
+    }
+
+    // A proposal started there: its form is a screen of the practice conference, in each
+    // language, though its address does not name the conference.
+    const k = (await (await chair.request.get(`/api/conferences/${PRACTICE}`)).json()) as {
+      practice?: boolean;
+      config: { submissionTypes: { key: string }[] };
+    };
+    expect(k.practice).toBe(true);
+    const started = await chair.request.post(`/api/conferences/${PRACTICE}/submissions`, {
+      data: { typeKey: k.config.submissionTypes[0]?.key, language: "en" },
+      headers: { origin },
+    });
+    expect(started.status(), await started.text()).toBe(201);
+    const proposal = (await started.json()) as { id: string; version: number };
+    try {
+      for (const [lang, says] of [
+        ["en", SAYS],
+        [
+          "es",
+          "Este es un congreso de práctica: nada de lo que se envíe aquí es real, y nada será tenido en cuenta.",
+        ],
+        [
+          "pt",
+          "Este é um congresso de treino: nada do que for enviado aqui é real, e nada será considerado.",
+        ],
+      ] as const) {
+        await chair.goto(`/${lang}/s/${proposal.id}`);
+        await expect(chair.getByRole("heading", { level: 1 }), lang).toBeVisible();
+        await expect(chair.locator(".practice-banner"), lang).toContainText(says);
+        await expect(chair.locator(".practice-banner a"), lang).toHaveAttribute(
+          "href",
+          `/${lang}/c/${CALL}`,
+        );
+        await expect(chair.getByRole("heading", { level: 1 }), lang).toHaveAccessibleDescription(
+          new RegExp(`^${says.replace(/[.]/g, "\\.")}`),
+        );
+      }
+      await chair.goto(`/en/s/${proposal.id}`);
+      await expect(banner).toContainText(SAYS);
+      await expectAccessibleInBothThemes(chair);
+      await expectNoHorizontalScroll(chair);
+      // The narrowest phone, with the text at twice its size: the banner is there, and
+      // nothing scrolls sideways.
+      await chair.setViewportSize({ width: 320, height: 740 });
+      await chair.evaluate(() => {
+        document.documentElement.style.fontSize = "200%";
+      });
+      await expect(banner).toBeVisible();
+      await expectNoHorizontalScroll(chair);
+      await chair.evaluate(() => {
+        document.documentElement.style.fontSize = "";
+      });
+      await chair.setViewportSize({ width: 390, height: 844 });
+
+      // Among their own proposals it is marked, and no other is.
+      await chair.goto("/en/my");
+      await expect(chair.getByRole("heading", { level: 1 })).toBeVisible();
+      const mine = chair
+        .locator("ul.cards > li")
+        .filter({ has: chair.locator(`a[href="/en/s/${proposal.id}"]`) });
+      await expect(mine.locator(".practice-badge")).toHaveText("Practice");
+      await expect(chair.locator("ul.cards .practice-badge")).toHaveCount(1);
+      await expect(banner).toHaveCount(0);
+    } finally {
+      // The chair's own lists are left as they were found.
+      const now = (await (await chair.request.get(`/api/submissions/${proposal.id}`)).json()) as {
+        version: number;
+      };
+      const gone = await chair.request.delete(`/api/submissions/${proposal.id}`, {
+        data: { version: now.version },
+        headers: { origin },
+      });
+      expect(gone.status()).toBeLessThan(300);
+    }
+  });
+
+  /*
    * Pictures on a proposal (spec 05, §1.5). Here because this file has a chair signed in, and
    * nobody signs in for it: the chair views as a test author, who adds pictures to a proposal
    * whatever the call's dates say, and then as a test reviewer. It is tried in a conference of
@@ -5687,14 +5856,23 @@ test.describe("conference settings", () => {
     ).toHaveCount(0);
     await expect(form.getByRole("checkbox")).toHaveCount(0);
     // What cannot be turned off is said once, under the heading: not again for each of the
-    // seven conferences this chair has. (Five, before the conference that test users are tried
-    // in was seeded: spec 04. Six, before the one that pictures are tried in: spec 05.)
+    // eight conferences this chair has. (Five, before the conference that test users are tried
+    // in was seeded: spec 04. Six, before the one that pictures are tried in: spec 05. Seven,
+    // before the open call's practice copy: spec 07.)
     const always = emails.getByText(
       "Invitations, sign-in emails and the decisions about your own proposals are always sent: without them you could not take part.",
     );
     await expect(always).toHaveCount(1);
     await expect(always).toBeVisible();
-    await expect(emails.locator("form")).toHaveCount(7);
+    await expect(emails.locator("form")).toHaveCount(8);
+    // The practice conference's choices are marked as its own, and no other's are.
+    await expect(emails.locator("form .practice-badge")).toHaveText(["Practice"]);
+    await expect(
+      emails
+        .locator("form")
+        .filter({ has: chair.locator(".practice-badge") })
+        .locator("h3"),
+    ).toContainText("ELO 2027 (open test call) (practice)");
     await expect(emails.locator("> *").nth(1)).toHaveText(
       "Invitations, sign-in emails and the decisions about your own proposals are always sent: without them you could not take part.",
     );
@@ -5731,8 +5909,12 @@ test.describe("conference settings", () => {
     ] as const) {
       await chair.goto(`/${lang}/me`);
       const part = chair.getByRole("region", { name: heading });
-      // One for each conference this chair has: seven, with the one pictures are tried in.
-      await expect(part.getByRole("group", { name: legend })).toHaveCount(7);
+      // One for each conference this chair has: eight, with the open call's practice copy,
+      // which is marked in that language too.
+      await expect(part.getByRole("group", { name: legend })).toHaveCount(8);
+      await expect(part.locator(".practice-badge")).toHaveText([
+        lang === "es" ? "Práctica" : "Treino",
+      ]);
       await expectNoHorizontalScroll(chair);
     }
   });
