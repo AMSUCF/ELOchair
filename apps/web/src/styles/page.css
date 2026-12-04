@@ -398,3 +398,180 @@
 .own-page img {
   max-width: 100%;
 }
+
+/*
+ * The editor of a conference's page (pages/PageEditor.tsx; spec 06, step 2): the sections in
+ * order, a form for one of them at a time, and the draft as a visitor will see it.
+ */
+
+/* The page is wider than a page of text, so that the preview can be a wide screen's. */
+.sheet:has(.page-editor) {
+  --content: var(--wide);
+}
+
+.page-editor > section {
+  margin-top: 32px;
+}
+
+.page-sections {
+  list-style: none;
+  margin: 0 0 20px;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.page-sections h3,
+.page-add + .card h3 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.page-section-number {
+  font-family: var(--font-mono);
+  font-size: 0.875rem;
+  color: var(--numeral);
+}
+
+.page-form {
+  margin-top: 12px;
+  max-width: 46rem;
+}
+
+.page-texts,
+.page-many,
+.page-one,
+.page-picture-field {
+  display: grid;
+  gap: 12px;
+}
+
+/* One of several things of a kind: set apart from the boxes around it. */
+.page-one {
+  background: var(--sunken);
+}
+
+.page-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.page-picture-chosen img {
+  display: block;
+  width: auto;
+  max-width: min(100%, 12rem);
+  height: auto;
+  border-radius: var(--radius-s);
+  /* A logo made for a dark page is seen on the band's own ground, as on the page. */
+  background: var(--band-bg);
+}
+
+.page-changes {
+  margin: 0;
+  padding-left: 1.2em;
+}
+
+.page-add {
+  max-width: 46rem;
+}
+
+/* What is saved now beside what was typed, box by box. */
+.page-underneath ul {
+  margin: 0;
+  padding-left: 1.2em;
+  display: grid;
+  gap: 12px;
+}
+
+.page-underneath dl {
+  margin: 4px 0 0;
+  display: grid;
+  gap: 2px;
+}
+
+.page-underneath dt {
+  font-size: 0.875rem;
+}
+
+.page-underneath dd {
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.page-underneath-choices {
+  display: grid;
+  gap: 12px;
+}
+
+.page-underneath-choices button {
+  justify-self: start;
+}
+
+.page-preview-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+}
+
+/* The width and the language that are chosen: said by more than a colour. */
+.page-preview-controls button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  text-decoration: underline;
+}
+
+.page-preview-frame {
+  max-width: 100%;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.page-preview-frame[data-width="phone"] {
+  width: 390px;
+}
+
+.page-preview-frame iframe {
+  display: block;
+  width: 100%;
+  height: 80vh;
+  border: 0;
+}
+
+/* Over the preview on a page of its own: this is the draft, and it is not public. */
+.page-preview-bar {
+  margin: 0;
+  padding: 10px var(--pad-right) 10px var(--pad-left);
+  background: var(--notice-bg);
+  color: var(--notice-text);
+  text-align: center;
+}
+
+.page-preview-bar a {
+  color: inherit;
+}
+
+/*
+ * Nothing in the editor is wider than the page: a choice is as wide as its column whatever
+ * its longest option says, and a group of boxes shrinks with it.
+ */
+.page-editor select {
+  width: 100%;
+  max-width: 100%;
+}
+
+.page-editor fieldset {
+  min-width: 0;
+}
+
+.page-editor :is(input, textarea) {
+  max-width: 100%;
+}
