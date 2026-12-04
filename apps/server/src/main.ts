@@ -118,11 +118,10 @@ if (env.SEED_ON_START) {
   });
   // A conference whose own page is ELO 2027's call (spec 06), with its pictures: only where
   // this server keeps files. Made once: what a chair then does to its page stays.
+  // The seeded admin runs it, and not the seeded chair: the browser tests count the
+  // conferences that chair has a role at.
   if (files && !(await getConference(database.db, "elo2027-page"))) {
-    await seedCallPage(database.db, files, {
-      now: new Date(),
-      chairEmails: ["chair@example.org", "admin@example.org"],
-    });
+    await seedCallPage(database.db, files, { now: new Date(), chairEmails: ["admin@example.org"] });
   }
   console.log(
     "seeded elo2026, elo2027, the synthetic sandbox, an empty conference in review (phase-room), a small one whose chair also reviews (chair-reviews), a small one whose decisions are being made (decisions-room) and an open test call (elo2027-open); sign in as chair@example.org",
