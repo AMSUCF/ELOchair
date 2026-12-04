@@ -263,6 +263,9 @@ export const settingsPt: Record<keyof typeof settingsEn, string> = {
   settingsReview: "Rever as alterações",
   settingsNothingChanged: "Nada foi alterado.",
   settingsUnsaved: "Valores alterados e ainda não guardados: {n}.",
+  settingsBackToEditing: "Voltar a editar",
+  settingsDiscardConfirm:
+    "Descartar tudo o que foi escrito aqui e não guardado? A configuração fica como foi guardada pela última vez.",
   settingsReviewTitle: "Reveja as suas alterações",
   settingsReviewIntro: "Nada é guardado até carregar em «Guardar as alterações».",
   settingsChangeFromTo: "de «{before}» para «{after}»",

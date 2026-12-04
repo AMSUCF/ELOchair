@@ -257,6 +257,9 @@ export const settingsEn = {
   settingsReview: "Review changes",
   settingsNothingChanged: "Nothing has been changed.",
   settingsUnsaved: "Values changed and not saved yet: {n}.",
+  settingsBackToEditing: "Back to editing",
+  settingsDiscardConfirm:
+    "Discard everything typed here and not saved? The settings stay as they were last saved.",
   settingsReviewTitle: "Review your changes",
   settingsReviewIntro: "Nothing is saved until you press “Save changes”.",
   settingsChangeFromTo: "from “{before}” to “{after}”",

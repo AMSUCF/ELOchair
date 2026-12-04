@@ -344,6 +344,8 @@ function SettingsForm({
   const [stale, setStale] = useState(false);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  /** "Review changes": where the focus goes back to from the review step. */
+  const reviewButton = useRef<HTMLButtonElement>(null);
   // A section that holds a restored change starts open: it is not to be saved unseen.
   const [open, setOpen] = useState<ReadonlySet<string>>(
     () =>
@@ -539,6 +541,24 @@ function SettingsForm({
     setReview(null);
     setIssues([]);
     say(t("unsavedDiscarded"));
+  }
+
+  /**
+   * "Discard unsaved changes" beside "Review changes" and on the review step: everything
+   * typed and not saved goes, after a question, since it stands next to the button that
+   * saves. (The notice about restored changes, at the top, discards without one, as the
+   * same notice does on the other forms.)
+   */
+  function discardAsked() {
+    if (busy || !window.confirm(t("settingsDiscardConfirm"))) return;
+    discardRestored();
+  }
+
+  /** "Back to editing": the review step goes, and what was typed stays in the form. */
+  function backToEditing() {
+    if (busy) return;
+    setReview(null);
+    reviewButton.current?.focus();
   }
 
   function reloadSettings() {
@@ -1000,15 +1020,30 @@ function SettingsForm({
           </div>
         )}
         {dirty && !shown && <p className="meta">{t("settingsUnsaved", { n: unsaved })}</p>}
+        {/* Wherever text that was typed and not saved is shown, the page says where it came
+            from and offers to drop it: also down here, where the notice at the top of a long
+            page is out of sight (after a reload the browser comes back to where it was). */}
+        {dirty && restored && !shown && <p className="meta">{t("unsavedRestored")}</p>}
         <p className="actions">
           {/* aria-disabled while a request is on its way, so focus stays on the button. */}
           <button
             type="submit"
+            ref={reviewButton}
             className={shown ? "secondary" : undefined}
             aria-disabled={busy ? "true" : undefined}
           >
             {t("settingsReview")}
           </button>
+          {dirty && !shown && (
+            <button
+              type="button"
+              className="secondary"
+              aria-disabled={busy ? "true" : undefined}
+              onClick={discardAsked}
+            >
+              {t("unsavedDiscard")}
+            </button>
+          )}
         </p>
       </form>
 
@@ -1067,16 +1102,35 @@ function SettingsForm({
               {t("settingsWarnLongBios", { n: shown.warnings.longBios ?? 0 })}
             </p>
           )}
-          {shown.canSave && (
-            <>
-              <p className="meta">{t("settingsReviewIntro")}</p>
-              <p className="actions">
-                <button type="button" onClick={save} aria-disabled={busy ? "true" : undefined}>
-                  {t("settingsSave")}
-                </button>
-              </p>
-            </>
-          )}
+          {shown.canSave && <p className="meta">{t("settingsReviewIntro")}</p>}
+          {dirty && restored && <p className="meta">{t("unsavedRestored")}</p>}
+          {/* Three ways on from here, whatever the review says: save (where it can be
+              saved), go back to the form with what was typed, or drop what was typed. */}
+          <p className="actions">
+            {shown.canSave && (
+              <button type="button" onClick={save} aria-disabled={busy ? "true" : undefined}>
+                {t("settingsSave")}
+              </button>
+            )}
+            <button
+              type="button"
+              className="secondary"
+              aria-disabled={busy ? "true" : undefined}
+              onClick={backToEditing}
+            >
+              {t("settingsBackToEditing")}
+            </button>
+            {dirty && (
+              <button
+                type="button"
+                className="secondary"
+                aria-disabled={busy ? "true" : undefined}
+                onClick={discardAsked}
+              >
+                {t("unsavedDiscard")}
+              </button>
+            )}
+          </p>
         </section>
       )}
       <p className="status-line" role="status" tabIndex={-1} ref={statusRef}>

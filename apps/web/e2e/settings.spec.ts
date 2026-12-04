@@ -2299,7 +2299,7 @@ test.describe("conference settings", () => {
     await expect.poll(() => unsavedValues(chair)).toEqual({ [MOST]: "320", [DAY]: after });
     // A reload brings exactly that back, on top of what was saved, and the page says so.
     await chair.reload();
-    await expect(chair.getByText(RESTORED)).toBeVisible();
+    await expect(chair.getByText(RESTORED).first()).toBeVisible();
     await expect(most).toHaveValue("320");
     await expect(people).toHaveValue("7");
     await expect(date).toHaveValue(after);
@@ -2380,18 +2380,55 @@ test.describe("conference settings", () => {
     // the page says so.
     await expect.poll(() => unsavedKeys(chair)).toHaveLength(1);
     await chair.reload();
-    await expect(chair.getByText(RESTORED)).toBeVisible();
+    // Said at the top of the page, and again down by "Review changes": after a reload the
+    // browser comes back to where the person was, which on this long page is rarely the top
+    // (the live pass of 2026-12-04, item 15: a typed change came back "with no line saying
+    // so"). Each place offers to drop what was typed.
+    await expect(chair.getByText(RESTORED)).toHaveCount(2);
+    await expect(chair.getByText(RESTORED).first()).toBeVisible();
     await expect(most).toBeVisible();
     await expect(most).toHaveValue("310");
     await expect(chair.getByText("Values changed and not saved yet: 1.")).toBeVisible();
-    const discard = chair.getByRole("button", { name: "Discard unsaved changes" });
+    const discards = chair.getByRole("button", { name: "Discard unsaved changes" });
+    await expect(discards).toHaveCount(2);
+    const discard = discards.first();
     await expectTouchTarget(discard);
+    await expectTouchTarget(discards.last());
     await expectAccessibleInBothThemes(chair);
     await expectNoHorizontalScroll(chair);
     // It is still only typed: the review comes before any save, and shows it against what is stored.
     await chair.getByRole("button", { name: "Review changes" }).click();
     await expect(review.getByRole("listitem")).toHaveCount(1);
     await expect(review).toContainText("from “300” to “310”");
+    // The review step says where the change came from too, and has three ways on: save, go
+    // back to the form, or drop what was typed. (It had "Save changes" and nothing else.)
+    await expect(review.getByText(RESTORED)).toBeVisible();
+    await expect(review.getByRole("button")).toHaveText([
+      "Save changes",
+      "Back to editing",
+      "Discard unsaved changes",
+    ]);
+    for (const button of await review.getByRole("button").all()) await expectTouchTarget(button);
+    await expectAccessibleInBothThemes(chair);
+    await expectNoHorizontalScroll(chair);
+    // Dropping it from here asks first, since it stands beside "Save changes": "No" keeps it.
+    chair.once("dialog", (dialog) => {
+      expect(dialog.message()).toBe(
+        "Discard everything typed here and not saved? The settings stay as they were last saved.",
+      );
+      void dialog.dismiss();
+    });
+    await review.getByRole("button", { name: "Discard unsaved changes" }).click();
+    await expect(most).toHaveValue("310");
+    await expect(review.getByRole("listitem")).toHaveCount(1);
+    // Back to editing: the step goes, what was typed stays, and the focus is on the button
+    // that opens the step again.
+    await review.getByRole("button", { name: "Back to editing" }).click();
+    await expect(review).toHaveCount(0);
+    await expect(most).toHaveValue("310");
+    await expect(chair.getByRole("button", { name: "Review changes" })).toBeFocused();
+    await chair.getByRole("button", { name: "Review changes" }).click();
+    await expect(review.getByRole("listitem")).toHaveCount(1);
 
     // Discarding puts the saved settings back and keeps nothing: the form is as it was, and so,
     // below, is the value changed elsewhere.
