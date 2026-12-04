@@ -13,6 +13,8 @@ import {
   pageLinkProblem,
   pageShare,
   pageTexts,
+  publishNotes,
+  publishProblems,
   singleConference,
 } from "./pageParts";
 import { conferencePages } from "./pages";
@@ -300,6 +302,54 @@ describe("a conference's page", () => {
     ).toBe(true);
   });
 
+  it("takes no text that shows nothing: a paragraph or an item of a list made of spaces only is refused, and spaces between styled words stay", () => {
+    const text = (runs: unknown) =>
+      withSection({ kind: "text", anchor: "more", body: { en: [{ type: "p", runs }] } });
+    for (const blank of [" ", "   ", "\u00a0", " \u00a0 ", "\u2003"]) {
+      expect(refused(text([{ text: blank }])), JSON.stringify(blank)).toBe(true);
+      expect(
+        refused(text([{ text: blank, bold: true }, { text: blank }])),
+        JSON.stringify(blank),
+      ).toBe(true);
+      expect(
+        refused(
+          withSection({
+            kind: "text",
+            anchor: "more",
+            body: { en: [{ type: "ul", items: [[{ text: "one" }], [{ text: blank }]] }] },
+          }),
+        ),
+        JSON.stringify(blank),
+      ).toBe(true);
+      expect(
+        refused(withSection({ kind: "list", anchor: "more", items: [{ en: [{ text: blank }] }] })),
+        JSON.stringify(blank),
+      ).toBe(true);
+      // A body in another language is held to the same.
+      expect(
+        refused(
+          withSection({
+            kind: "text",
+            anchor: "more",
+            body: {
+              en: [{ type: "p", runs: [{ text: "Words." }] }],
+              es: [{ type: "p", runs: [{ text: blank }] }],
+            },
+          }),
+        ),
+        JSON.stringify(blank),
+      ).toBe(true);
+    }
+    // A space between two styled words is part of the text.
+    expect(
+      refused(
+        text([{ text: "bold", bold: true }, { text: " " }, { text: "italic", italic: true }]),
+      ),
+    ).toBe(false);
+    expect(refused(text([{ text: " leading and trailing spaces stay as typed " }]))).toBe(false);
+    expect(refused(text([{ text: "—" }]))).toBe(false);
+  });
+
   it("says what is wrong with a page for its conference: a text without the main language, a language the conference's texts are not written in, a format the call does not take, a picture it does not hold, and too much", () => {
     const page = ConferencePage.parse({
       sections: [
@@ -365,6 +415,53 @@ describe("a conference's page", () => {
     }
   });
 
+  it("says what a page still needs before it can be published: its top, and a way to start a proposal; and what it does not show, which is the chairs' to leave out", () => {
+    const text = { kind: "text" as const, anchor: "call", body: body("The call.") };
+    const hero = (buttons: unknown[] = []) => ({ kind: "hero" as const, anchor: "top", buttons });
+    const parsed = (sections: unknown[]) => ConferencePage.parse({ sections });
+    // A page with nothing on it is no page of the conference's own: publishing it is the way
+    // back to how the conference was shown before, and needs nothing.
+    expect(publishProblems(parsed([]))).toEqual([]);
+    expect(publishNotes(parsed([]))).toEqual([]);
+    // One text and nothing else: no top (the page's one heading), and no way in.
+    expect(publishProblems(parsed([text]))).toEqual(["hero", "start"]);
+    expect(publishProblems(parsed([hero(), text]))).toEqual(["start"]);
+    // A way to start a proposal: the formats, or a button that starts one, wherever it stands.
+    expect(publishProblems(parsed([hero(), text, { kind: "formats", anchor: "submit" }]))).toEqual(
+      [],
+    );
+    expect(publishProblems(parsed([hero([{ to: "start" }]), text]))).toEqual([]);
+    expect(publishProblems(parsed([hero([{ to: "format", format: "talk" }]), text]))).toEqual([]);
+    expect(
+      publishProblems(
+        parsed([hero(), text, { kind: "button", anchor: "go", button: { to: "start" } }]),
+      ),
+    ).toEqual([]);
+    // A button to a section, or to another site, starts nothing.
+    expect(
+      publishProblems(
+        parsed([
+          hero([{ to: "section", section: "call", label: line("Read the call") }]),
+          text,
+          {
+            kind: "button",
+            anchor: "out",
+            button: { to: "link", href: "https://example.org", label: line("Join") },
+          },
+        ]),
+      ),
+    ).toEqual(["start"]);
+    expect(publishProblems(parsed([{ kind: "formats", anchor: "submit" }]))).toEqual(["hero"]);
+    // The deadlines and the contact line are the chairs' to leave out: said, never refused.
+    const all = ConferencePage.parse(whole());
+    expect(publishProblems(all)).toEqual([]);
+    expect(publishNotes(all)).toEqual([]);
+    expect(publishNotes(parsed([hero([{ to: "start" }]), text]))).toEqual(["dates", "contact"]);
+    expect(
+      publishNotes(parsed([hero([{ to: "start" }]), { kind: "contact", anchor: "contact" }])),
+    ).toEqual(["dates"]);
+  });
+
   it("names the one conference a site is about: exactly one that is public and not archived", () => {
     const k = (slug: string, phase: string) => ({ slug, phase });
     expect(singleConference([])).toBeNull();
@@ -412,6 +509,11 @@ describe("ELO 2027's page, as the repository holds it", () => {
     expect(pageImageIds(page).sort()).toEqual([...pictures].sort());
     for (const picture of seed?.pictures ?? [])
       expect(picture.description.length).toBeGreaterThan(3);
+  });
+
+  it("can be published as it is: it has its top and the formats, the deadlines and the contact line", () => {
+    expect(publishProblems(page)).toEqual([]);
+    expect(publishNotes(page)).toEqual([]);
   });
 
   it("has the call's sections in the call's order, under the anchors people already link to", () => {

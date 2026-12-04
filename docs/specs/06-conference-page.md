@@ -77,7 +77,7 @@ A button to a format the call no longer takes here (the format was removed by an
 Pictures on a public page are new: until now every stored picture was private to a proposal.
 
 - **The same pipeline** (spec 05 §1.5, `services/images.ts`, `fileStore.ts`). The body of the upload is the file and nothing else; everything that can be refused without it is refused before a byte is read; what the file is, is found in its bytes (JPEG, PNG or WebP, never animated); it is decoded, turned upright, made no larger than 2560 pixels on a side and written again with no metadata; a small copy is made from that; what is stored is never the file as it came. It carries no name. A description is required, and is where the picture's text alternative begins.
-- **Limits.** 10 MB a picture; 80 pictures a conference; the same places among uploads at once, the same pace, the same room held on the disk and the same megabytes a person may store in a day as for a proposal's pictures.
+- **Limits.** 10 MB a picture; 80 pictures a conference, counted under the page's row as each is added, so that two chairs adding at once cannot pass it (`load-page`, the operator's command, is outside that number: it stores the few pictures of a page the repository holds, and uses again the ones that are there); the same places among uploads at once, the same pace, the same room held on the disk and the same megabytes a person may store in a day as for a proposal's pictures.
 - **Kept apart** from proposals' pictures: table `page_images`, rule `packages/policy/src/page.ts`. The files are in the one directory (`FILES_DIR`) under names of the one form.
 - **The text alternative** is on the page, per language, for a `picture` section (required, main language first). A logo's is whose logo it is. A person's picture stands beside the person's name, which says who it shows.
 - **Who is given a picture** (`pageImageAccess`):
@@ -99,6 +99,12 @@ Table `conference_pages`: one row a conference, with three pages.
 - **Start the draft again** from the published page.
 - **Two chairs.** Every change names the version of the row it was made on and is refused where the row has moved on (409 `stale`, with the version now): nobody's work is overwritten silently.
 - **Audit.** `page.draft_saved`, `page.published`, `page.previous_restored`, `page.draft_reset`, `page.picture_added`, `page.loaded` (§1.9), on the conference: the version, how many sections and pictures, and the SHA-256 of the page. Never a word of it.
+- **What a page needs to be published.** The chairs own the page and are trusted with what it says (the organizers' decision of 2026-12-04, on a review that asked for more to be required). Two things it must have, because it takes the place of what the conference showed before (`publishProblems` in `packages/schema/src/pageParts.ts`):
+  - **its top** (the `hero`), as its first section, once: it carries the page's one heading and its title;
+  - **a way to start a proposal**: the formats section, or a button that starts a proposal (to the Start page, or to a format's start form), wherever it stands.
+  - A publish without either is refused (422 `page_incomplete`, with which is missing), and the editor says in one sentence what to add. A draft may lack both on the way. `load-page --publish` is held to the same.
+  - **The key dates and the contact line are optional.** Where a page has none, the editor says so in a plain line before the chair publishes ("This page does not show the deadlines."), and publishes all the same (`publishNotes`).
+  - **A page with nothing on it** needs neither: publishing it is how a conference goes back to being shown as it was.
 - **A conference with no page of its own shows what it shows today** (spec 02 §1.10): one whose row is not there, whose published page is empty, or whose stored page this version cannot read.
 
 ### 1.6 What a page with a page of its own no longer shows
@@ -187,7 +193,11 @@ Decided in `packages/policy/src/page.ts` (`canEditPage`, `seesConference`, `proj
 - **What going back loses: the pictures' files, after a day.** The older version's sweep removes from `FILES_DIR` every file that no row of `submission_files` names, a day after the file was written. It does not know `page_images`, so within the hour of its first sweep it removes the files of every page picture older than a day. The rows stay; going forward again, those pictures are missing (the page shows their text alternatives, and `check-files` names each). They are put back from a backup taken before the roll-back (`restore-files`), or, for ELO 2027's own, by running `load-page` again. **Before going back, take a backup and keep it** (`backup set-aside`).
 - The older version's backup script reads `submission_files` only: the dumps it takes still hold the rows of both new tables, and their lists name no page picture.
 
-**A stored page this version cannot read** (a later version's, after going back to this one) is no page: the conference is shown as one without a page of its own, and nothing fails.
+**A stored page this version cannot read** (a later version's, after going back to this one) is shown as no page: the conference is shown as one without a page of its own, and nothing fails. It is somebody's page all the same, and is kept for the version that can read it:
+
+- **No picture is let go while any stored page of the conference cannot be read** (its draft, its published page, the page before). Which pictures such a page uses cannot be told, so none is taken for unused (`letGoUnusedImages`).
+- **`load-page` takes it for the chairs' own**: it stops and says that what is stored cannot be read by this version. With `--overwrite`, what was public is kept as the page before exactly as it is stored.
+- A publish over it keeps it, as stored, as the page before. What a chair can still do on the older version is save a draft over a draft they cannot see: the editor shows such a draft as empty.
 
 ## 4. Moving the site to another address or another server
 
