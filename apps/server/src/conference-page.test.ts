@@ -8,14 +8,16 @@ import {
   PAGE,
   type PageSeed,
 } from "@elochair/schema";
-import { and, eq, like } from "drizzle-orm";
+import { and, eq, like, type SQL, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runCli } from "./cli";
 import {
   auditLog,
+  conferenceLooks,
   conferences as conferenceTable,
   pageImages,
   conferencePages as pageTable,
+  people,
 } from "./db/schema";
 import { fixtureCall } from "./fixtures";
 import { PAGE_ASSETS_DIR } from "./pageAssets";
@@ -1338,6 +1340,33 @@ describe("a conference's look", () => {
     expect((await put({})).status).toBe(200);
     expect((await now()).look).toEqual({});
   });
+
+  it("lets go of no picture while the conference's look cannot be read: one a newer version stored, after going back to this one", async () => {
+    const k = await getConference(t.db, K);
+    const mine = eq(conferenceLooks.conferenceId, k?.id ?? "");
+    const banner = await added(await plainPicture("png", { width: 30, height: 10 }, "#225577"));
+    const held = () => t.db.select().from(pageImages).where(eq(pageImages.id, banner));
+    // What a later version of the app might store: a use of a picture this one does not know.
+    const newer = { fonts: "serif", banner: { image: banner, height: 3 } };
+    await t.db
+      .insert(conferenceLooks)
+      .values({ conferenceId: k?.id ?? "", look: newer, version: 7, savedAt: NOW })
+      .onConflictDoUpdate({ target: conferenceLooks.conferenceId, set: { look: newer } });
+    // This version shows the conference with the look it always had, and fails nothing.
+    expect((await now()).look).toEqual({});
+    // Days later a chair saves a draft that does not use the picture. No page uses it, and
+    // the look this version cannot read may: nothing is let go.
+    t.setNow(new Date(NOW.getTime() + 96 * HOUR));
+    expect((await save(pageWith("WITHOUT-THE-BANNER"))).status).toBe(200);
+    expect(await held()).toHaveLength(1);
+    // What was stored is still stored, to the letter, for the version that can read it.
+    expect((await t.db.select().from(conferenceLooks).where(mine))[0]?.look).toEqual(newer);
+    // Once the look can be read again, a picture nothing uses goes as before.
+    await t.db.update(conferenceLooks).set({ look: {} }).where(mine);
+    expect((await save(pageWith("THE-LOOK-IS-READABLE-AGAIN"))).status).toBe(200);
+    expect(await held()).toHaveLength(0);
+    t.setNow(NOW);
+  });
 });
 
 /*
@@ -1508,6 +1537,144 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
       expect(held).toHaveLength(PAGE.maxImages);
       // The picture that was not taken left no file behind.
       expect(readdirSync(files).filter((name) => !name.includes("-small"))).toHaveLength(1);
+    });
+
+    /*
+     * A look's logo and the cleanup of pictures nothing uses (spec 06, §8): a save of the look
+     * that names a picture, and a save of the page that would let that picture go, wait for
+     * each other under the page's row. Each test holds one of the two at the statement where
+     * it would otherwise slip past the other, from a connection of its own.
+     */
+    const lookOf = (slug: string) => `/api/conferences/${slug}/look`;
+    /** Hold some rows for update, on a connection of its own, until told to let go. */
+    function hold(rows: SQL) {
+      let release = () => {};
+      const gate = new Promise<void>((done) => {
+        release = done;
+      });
+      let got = () => {};
+      const locked = new Promise<void>((done) => {
+        got = done;
+      });
+      const ended = pg.db.transaction(async (tx) => {
+        await tx.execute(rows);
+        got();
+        await gate;
+      });
+      return {
+        locked,
+        async letGo() {
+          release();
+          await ended;
+        },
+      };
+    }
+    /** Once a statement like this one waits for a lock. Throws if none comes to. */
+    async function waits(statement: string): Promise<void> {
+      for (let tries = 0; tries < 400; tries++) {
+        const found = (await pg.db.execute(
+          sql`select count(*)::int as n from pg_stat_activity
+              where datname = current_database() and wait_event_type = 'Lock'
+                and query ~* ${statement}`,
+        )) as unknown as { n: number }[];
+        if (Number(found[0]?.n) > 0) return;
+        await new Promise((done) => setTimeout(done, 25));
+      }
+      // What was busy instead, for whoever reads the failure.
+      const busy = (await pg.db.execute(
+        sql`select wait_event_type as waits, wait_event as for, left(query, 120) as query
+            from pg_stat_activity where datname = current_database() and state <> 'idle'`,
+      )) as unknown as Record<string, string>[];
+      throw new Error(
+        `no statement like ${statement} came to wait for a lock; busy: ${JSON.stringify(busy)}`,
+      );
+    }
+    /** A conference with a picture that was added two days ago and that nothing uses. */
+    async function withOldPicture() {
+      const k = await conference();
+      const up = await upload(
+        { cookie: chairs.one },
+        await plainPicture("png", { width: 64, height: 24 }, "#7a1f5c"),
+        { slug: k.slug, app: pg },
+      );
+      expect(up.status, JSON.stringify(up.json)).toBe(201);
+      const id = up.json.id as string;
+      await pg.db
+        .update(pageImages)
+        .set({ addedAt: new Date(NOW.getTime() - 48 * HOUR) })
+        .where(eq(pageImages.id, id));
+      const pictures = () => pg.db.select().from(pageImages).where(eq(pageImages.id, id));
+      const look = async () =>
+        (await call(pg.public, "GET", lookOf(k.slug), { cookie: chairs.one })).json as {
+          version: number;
+          look: { logo?: string };
+          logo: unknown;
+        };
+      const saveLook = async () =>
+        call(pg.public, "PUT", lookOf(k.slug), {
+          cookie: chairs.one,
+          body: { version: (await look()).version, look: { logo: id } },
+        });
+      // A save of the draft, by the other chair, of a page that does not use the picture.
+      const savePage = async () =>
+        put(
+          chairs.two,
+          k.slug,
+          (await rowsOf(k.id))[0]?.version ?? 0,
+          "A-PAGE-WITHOUT-THE-PICTURE",
+        );
+      return { k, id, pictures, look, saveLook, savePage };
+    }
+
+    it("a save of the page that lets an old picture go, and a save of the look that names it as the logo just after: the picture goes, and the look is told it is not there", async () => {
+      const { id, pictures, look, saveLook, savePage } = await withOldPicture();
+      // The page's save is held where it lets the picture go: it has the page's row by then.
+      const held = hold(sql`select id from page_images where id = ${id} for update`);
+      await held.locked;
+      const page = savePage();
+      let logo: ReturnType<typeof saveLook> | undefined;
+      try {
+        await waits('delete from "page_images"');
+        // The look's save comes now. It waits for the page's row (or, where it does not
+        // wait, it is over before anything else here happens: the race ends either way).
+        logo = saveLook();
+        await Promise.race([logo, waits('"conference_pages"')]);
+      } finally {
+        await held.letGo();
+      }
+      const [pageSaved, lookSaved] = await Promise.all([page, logo]);
+      expect(pageSaved.status, JSON.stringify(pageSaved.json)).toBe(200);
+      // Never a logo that is not there: the look is refused, and nothing of it is saved.
+      expect(lookSaved.status, JSON.stringify(lookSaved.json)).toBe(422);
+      expect(lookSaved.json.error).toBe("look_logo_unknown");
+      expect(await pictures()).toHaveLength(0);
+      expect(await look()).toMatchObject({ look: {}, logo: null });
+    });
+
+    it("a save of the look that names an old picture as the logo, and a save of the page that would let it go just after: the picture is kept, and is the logo", async () => {
+      const { id, pictures, look, saveLook, savePage } = await withOldPicture();
+      // The look's save is held where it writes its row (the row names who saved it, and
+      // that person's row is held here): it has seen the picture by then.
+      const one = await personId(pg, mail("one"));
+      const held = hold(sql`select id from ${people} where id = ${one} for update`);
+      await held.locked;
+      const logo = saveLook();
+      let page: ReturnType<typeof savePage> | undefined;
+      try {
+        await waits('update "conference_looks"');
+        // The page's save comes now, and would let the picture go: nothing uses it yet that
+        // anyone else can see. It waits for the look's save (or is over at once, as above).
+        page = savePage();
+        await Promise.race([page, waits('"conference_pages"')]);
+      } finally {
+        await held.letGo();
+      }
+      const [lookSaved, pageSaved] = await Promise.all([logo, page]);
+      expect(lookSaved.status, JSON.stringify(lookSaved.json)).toBe(200);
+      expect(pageSaved.status, JSON.stringify(pageSaved.json)).toBe(200);
+      // Never a logo that is not there: the picture is kept, because the look has it.
+      expect(await pictures()).toHaveLength(1);
+      expect(await look()).toMatchObject({ look: { logo: id }, logo: { id } });
     });
 
     it("the migration's tables hold their own rules on Postgres: a picture's name is the app's own, and a page's version begins at one", async () => {

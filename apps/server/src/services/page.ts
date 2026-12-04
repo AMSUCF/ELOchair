@@ -267,8 +267,10 @@ export async function letGoUnusedImages(
   now: Date,
 ): Promise<number> {
   if (stored.some(isUnreadablePage)) return 0;
-  // The logo of the conference's look is a picture in use.
+  // The logo of the conference's look is a picture in use. A look that cannot be read (a
+  // later version's) may use pictures in ways this version cannot tell: nothing is let go.
   const look = await storedLook(tx, conferenceId);
+  if (look.unreadable) return 0;
   const pages = stored.map(readStoredPage);
   const used = [
     ...new Set([

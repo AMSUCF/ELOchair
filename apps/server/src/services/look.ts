@@ -6,6 +6,7 @@ import type { Db } from "../db/client";
 import { conferenceLooks, pageImages } from "../db/schema";
 import type { ConferenceRow } from "../repo";
 import { Refusal } from "../routes/common";
+import { holdPage } from "./page";
 import { stillChair } from "./roles";
 
 /*
@@ -16,6 +17,13 @@ import { stillChair } from "./roles";
  * row, names the version it was made on, and is refused, whole, where its accent would make
  * text or a control fail WCAG 2.1 AA against what it sits on: with which pair, in which
  * theme, and by how much (lookProblems, which the settings screen asks first).
+ *
+ * **A save of the look and a change to the page wait for each other**, under the page's row.
+ * A look names a picture as its logo, and a change to the page lets go of pictures that
+ * nothing uses (letGoUnusedImages, which reads the logo): were the two to run side by side,
+ * a look could be saved with a logo that the other has just let go, or a picture let go that
+ * the other has just made the logo. Locks are taken in one order everywhere: the roles, the
+ * page's row, the look's row.
  */
 
 /** A stored look as this version reads it; one it cannot read is no look. */
@@ -71,6 +79,8 @@ export async function saveLook(
   await db.transaction(async (txRaw) => {
     const tx = txRaw as unknown as Db;
     const actor = await stillChair(tx, viewer, k.id);
+    // Before the logo is looked for, and until this is over: see the top of this file.
+    await holdPage(tx, k.id, now);
     await tx
       .insert(conferenceLooks)
       .values({ conferenceId: k.id, look: {}, version: 1, savedAt: now })
