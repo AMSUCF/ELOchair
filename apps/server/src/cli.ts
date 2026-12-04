@@ -7,6 +7,7 @@ import {
   ConferenceConfig,
   ConferencePhase,
   ConferenceRole,
+  conferencePages,
   conferences,
   findType,
   isTestAddress,
@@ -19,6 +20,7 @@ import { type Db, openDatabase } from "./db/client";
 import { apiTokens, conferences as conferenceTable, people } from "./db/schema";
 import { type Env, loadEnv } from "./env";
 import { seedSandbox } from "./fixtures";
+import { PAGE_ASSETS_DIR } from "./pageAssets";
 import {
   createApiToken,
   createConferenceIfMissing,
@@ -36,6 +38,7 @@ import {
 import { everAssigned } from "./services/assignments";
 import { type FileStore, openFileStore } from "./services/fileStore";
 import { checkFiles } from "./services/files";
+import { loadPageSeed, PageNotLoaded } from "./services/pageSeed";
 import { fieldsRevealed, submittedWorkGains } from "./services/settings";
 import { resetTestData } from "./services/testPeople";
 
@@ -60,10 +63,19 @@ const HELP = `ELOchair command line. Usage: npm run cli -- <command> [options]
   reset-test-data <slug>                    remove a conference's test proposals, the mail kept
                                             for its test people, and the test people (run it
                                             before rolling the app back a version)
-  check-files                               read every file people added to proposals back
-                                            from the disk and hold it to the SHA-256 in its
-                                            row; says what is missing or changed, and changes
-                                            nothing
+  load-page <slug> [--page NAME] [--publish] [--overwrite]
+                                            load the page the repository holds for a conference
+                                            (its call, as sections, with its pictures) into
+                                            that conference, and touch nothing else of it;
+                                            NAME is the page's name where it is not the slug
+                                            (pages: ${Object.keys(conferencePages).join(", ")}); without --publish
+                                            only the draft is written, and a chair publishes
+                                            it; a page the chairs have changed since the last
+                                            load is left alone unless --overwrite is given
+  check-files                               read every file people added to proposals, and
+                                            every picture of a conference's page, back from the
+                                            disk and hold it to the SHA-256 in its row; says
+                                            what is missing or changed, and changes nothing
   site-admin <email>                        make someone a site administrator
   grant <email> <slug> <role> [--scope a,b] roles: ${ConferenceRole.options.join(", ")}
   create-token <email> <slug> --tier M|C --name NAME [--days N]
@@ -77,6 +89,8 @@ Uses DATABASE_URL, or the development PGlite database in .data/pglite (stop the 
 export type CliContext = {
   db: Db;
   env: Pick<Env, "NODE_ENV" | "FILES_DIR">;
+  /** Where the pictures of the repository's pages are, where it is not PAGE_ASSETS_DIR. */
+  pageAssets?: string;
   migrate: () => Promise<void>;
   /** Who ran the command, for the audit log. */
   user?: string;
@@ -184,6 +198,9 @@ function parseCli(argv: string[]) {
       window: { type: "string" },
       reason: { type: "string" },
       scope: { type: "string" },
+      page: { type: "string" },
+      publish: { type: "boolean" },
+      overwrite: { type: "boolean" },
       tier: { type: "string" },
       name: { type: "string" },
       days: { type: "string" },
@@ -484,6 +501,36 @@ async function runCommand(
         });
         out.log(
           `${k.slug}: removed ${gone.proposals} test proposals, ${gone.mail} kept emails and ${gone.people} test people`,
+        );
+        break;
+      }
+      case "load-page": {
+        // The page the repository holds for a conference, into that conference as it stands
+        // (spec 06, §1.9): its configuration, phase, people and proposals are not touched.
+        const k = await conferenceOrFail(arg(0, "slug"));
+        const name = values.page ?? k.slug;
+        const seed =
+          conferencePages[name] ??
+          fail(
+            `the repository holds no page named "${name}"; pages: ${Object.keys(conferencePages).join(", ")}`,
+          );
+        const store =
+          fileStore() ??
+          fail("this server keeps no files: FILES_DIR is not set, and a page has pictures");
+        const loaded = await loadPageSeed(db, store, k, seed, {
+          assets: `${ctx.pageAssets ?? PAGE_ASSETS_DIR}/${name}`,
+          publish: Boolean(values.publish),
+          overwrite: Boolean(values.overwrite),
+          now: now(),
+          by,
+        }).catch((err: unknown) => {
+          if (err instanceof PageNotLoaded) fail(err.message);
+          throw err;
+        });
+        out.log(
+          loaded.changed
+            ? `${k.slug}: loaded the page "${name}" (${loaded.sections} sections; ${loaded.pictures.stored} pictures stored, ${loaded.pictures.reused} already there) as ${loaded.published ? "its draft and its public page" : "its draft: nothing is public until a chair publishes it (Manage conference, Conference page), or run the command again with --publish"}`
+            : `${k.slug}: the page "${name}" is there already, to the letter; nothing was changed`,
         );
         break;
       }

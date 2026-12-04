@@ -1,8 +1,8 @@
 import type { ConferenceConfig } from "@elochair/schema";
-import { localize } from "@elochair/schema/pure";
+import { hasOwnPage, localize } from "@elochair/schema/pure";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
-import type { ConferenceDetail, Me } from "../api";
+import type { ConferenceDetail, Me, PublicPage } from "../api";
 import {
   clockName,
   daysUntil,
@@ -20,6 +20,7 @@ import { useT } from "../i18n";
 import { invites } from "../invitation";
 import { AlreadyInvolved, InvitationHero, WaysToContribute } from "../invitationParts";
 import { deadlineKey, modalityKey } from "../labels";
+import { OwnPage } from "../pageView";
 import { useSessionsElsewhere } from "../session";
 import {
   Eyebrow,
@@ -43,11 +44,24 @@ const DEADLINES = [
 
 export function ConferencePage() {
   const { slug } = useParams();
+  return <ConferenceView slug={slug ?? ""} />;
+}
+
+/**
+ * A conference's page, at its own address and, where the site is about that one conference,
+ * at the front address too (Home.tsx; spec 06, §1.7). A conference that has published a page
+ * of its own is shown as that page (pageView.tsx); one that has not is shown as it always was.
+ */
+export function ConferenceView({ slug }: { slug: string }) {
   const { lang, t } = useT();
   const res = useApi<ConferenceDetail>(`/api/conferences/${slug}`);
-  const moveTo = useHashTarget(Boolean(res?.ok));
+  // Asked beside the conference, and waited for: the page has one heading, which takes the
+  // focus once, and which one it is depends on the answer. A server from before pages has no
+  // such address and says so (404): the conference is then shown as it always was.
+  const own = useApi<PublicPage>(`/api/conferences/${slug}/page`);
+  const moveTo = useHashTarget(Boolean(res?.ok) && own !== null);
 
-  if (!res) {
+  if (!res || !own) {
     return (
       <Sheet>
         <p role="status">{t("loading")}</p>
@@ -60,10 +74,20 @@ export function ConferencePage() {
         <PageHeading>{res.status === 404 ? t("confNotFound") : t("errorGeneric")}</PageHeading>
         <p>
           <Link className="block-link" to={`/${lang}/`}>
-            {t("navConferences")}
+            {t("navFront")}
           </Link>
         </p>
       </Sheet>
+    );
+  }
+  if (own.ok && own.data.page && hasOwnPage(own.data.page)) {
+    return (
+      <OwnPage
+        detail={res.data}
+        page={own.data.page}
+        pictures={own.data.pictures}
+        moveTo={moveTo}
+      />
     );
   }
   const c = res.data.config;

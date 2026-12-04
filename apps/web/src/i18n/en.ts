@@ -18,7 +18,7 @@ export const en = {
   appName: "ELOchair",
   tagline: "Submissions and peer review for the Electronic Literature Organization conference.",
   skipToContent: "Skip to content",
-  navConferences: "Conferences",
+  navFront: "Front page",
   navSignIn: "Sign in",
   navAccount: "Your account",
   navLanguage: "Language",
@@ -165,6 +165,12 @@ export const en = {
   formatOfficial: "Official format requirements",
   formatPrevious: "Previous",
   formatNext: "Next",
+  pageMenu: "On this page",
+  pageDeadlineAll: "Deadline for all proposals: {date}.",
+  pageCapOne:
+    "Each person may be in the final programme once in the roles of {roles}. Taking part in other roles is not counted.",
+  pageCapOther:
+    "Each person may be in the final programme at most {n} times in the roles of {roles}. Taking part in other roles is not counted.",
 } as const;
 
 export type MessageKey = keyof typeof en;

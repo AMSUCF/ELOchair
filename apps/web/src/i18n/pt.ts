@@ -19,7 +19,7 @@ export const pt: Messages = {
   appName: "ELOchair",
   tagline: "Submissões e revisão por pares para o congresso da Electronic Literature Organization.",
   skipToContent: "Saltar para o conteúdo",
-  navConferences: "Congressos",
+  navFront: "Página inicial",
   navSignIn: "Entrar",
   navAccount: "A sua conta",
   navLanguage: "Idioma",
@@ -166,4 +166,10 @@ export const pt: Messages = {
   formatOfficial: "Requisitos oficiais dos formatos",
   formatPrevious: "Anterior",
   formatNext: "Seguinte",
+  pageMenu: "Nesta página",
+  pageDeadlineAll: "Prazo para todas as propostas: {date}.",
+  pageCapOne:
+    "Cada pessoa pode constar do programa final uma vez nos papéis de {roles}. A participação noutros papéis não conta.",
+  pageCapOther:
+    "Cada pessoa pode constar do programa final no máximo {n} vezes nos papéis de {roles}. A participação noutros papéis não conta.",
 };

@@ -134,6 +134,13 @@
       "when": 1796371151170,
       "tag": "0018_site_language",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796380853214,
+      "tag": "0019_conference_pages",
+      "breakpoints": true
     }
   ]
 }

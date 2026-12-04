@@ -29,6 +29,9 @@ RUN --mount=type=secret,id=extra_ca,required=false \
     npm ci --omit=dev --ignore-scripts -w @elochair/server && npm cache clean --force
 COPY --from=build /app/apps/server/dist apps/server/dist
 COPY --from=build /app/apps/server/drizzle apps/server/drizzle
+# The pictures of the pages the repository holds for conferences (spec 06): the `load-page`
+# command reads them from beside the server's code (apps/server/src/pageAssets.ts).
+COPY --from=build /app/apps/server/assets apps/server/assets
 COPY --from=build /app/apps/web/dist apps/web/dist
 # Where the files people add to proposals are kept, once FILES_DIR names it (docker-compose.yml
 # does, and mounts a volume there). Made here and given to the user the app runs as, so that a

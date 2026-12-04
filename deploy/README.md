@@ -427,6 +427,30 @@ One upgrade adds two columns to the table of files (migration `0017_submission_f
 - **The app** from before this version runs on the database as it is: it reads and writes none of the two columns, and a picture it stores has no SHA-256 until this version starts again and records it. Nothing has to be undone in the database.
 - **The backup scripts** from before read a dump of this version as they read their own (they look for the columns they know by name), and they read a backup of this version as their own too: its list is the list they write. They call it whole, and their `restore-files` puts every file of it back (tried with the scripts of the version before this one). They know nothing of the `.sha256` beside it: they check nothing by it, their backups write none (so those are checked by size only), and when they prune a dump of this version they leave its `.sha256` behind, which this version clears away when it runs again. They also know nothing of `deploy/backups/damaged`: a copy on record as wrong holds up nothing while they run.
 
+### The upgrade that brings in the conference's own page
+
+One upgrade adds two tables (migration `0019_conference_pages`, which only adds), the pictures of a conference's page to the backups, and the page itself (spec 06). It is an ordinary upgrade, by the lines at the top of "Upgrades". Nothing changes for anyone until a conference has a published page. What to expect, and what to do:
+
+1. **The backup service has to be restarted** to run the new scripts (the `restart backup` line of "Upgrades"): the list of a dump's files is then read from both tables that name files. A dump from before has no page pictures to name.
+2. **To give ELO 2027 its page** (the call, as the repository holds it: `packages/schema/src/pages/elo2027.ts`), with the alias of "First-time setup":
+
+   ```bash
+   elochair load-page elo2027              # the draft only: a chair looks at it and publishes it
+   elochair load-page elo2027 --publish    # or: the draft and the public page at once
+   ```
+
+   It touches nothing else of the conference. Run twice it changes nothing. If the chairs have changed the page since the last load it stops and says so; `--overwrite` replaces it, and what was public is kept as the page before, which "Bring back the previous page" restores. It needs `FILES_DIR` (the page has four pictures).
+3. **Check**: the conference's page shows the call; `elochair check-files` counts four more files; the next backup's list names eight more (each picture and its small copy), and `run --rm backup healthy` passes.
+4. **One conference**: where exactly one conference is public and not archived, the front address shows that conference's page (spec 06, §1.7). A second public conference turns the front address back into the list.
+
+### Going back to a version from before the conference's page
+
+A version from before runs on the database as it is: it reads and writes neither table, shows every conference as it was shown before pages, and the front address is the list again. Going forward again shows the published page as it was left. **What going back loses is the pictures' files**: the older version's sweep takes them for files that no row names, and removes each from the volume once it is a day old. So before going back, set a backup aside (`backup set-aside before-going-back`); after going forward again, put the files back from it (`restore-files`), or load ELO 2027's page again (`load-page`, which stores its pictures anew). `check-files` names every picture that is missing. Spec 06, §3 has the rest.
+
+### Moving the site to another address or another server
+
+Spec 06, §4. In short: one installation answers at one address, set by `APP_ORIGIN` (and `ELOCHAIR_DOMAIN` for the certificate, and `MAIL_FROM` if the sender should follow); every other name redirects to it at the web server in front. A conference's page and its pictures travel in a backup and its restore (`restore`, then `restore-files`), like everything else.
+
 ## What has been verified
 
 These were checked on 2026-11-08 in a development sandbox, not yet on ELO's server:

@@ -4,7 +4,7 @@ import { link, lstat, open, readdir, statfs, unlink, utimes } from "node:fs/prom
 import { isAbsolute, join, resolve } from "node:path";
 import { FILE_EXTENSIONS, FILES, type FileKind, MEGABYTE } from "@elochair/schema";
 import type { Db } from "../db/client";
-import { submissionFiles } from "../db/schema";
+import { pageImages, submissionFiles } from "../db/schema";
 
 /*
  * Where a proposal's files are kept (spec 05, §1.5): one directory on the server's disk,
@@ -471,12 +471,14 @@ function makeStore(
       // The directory first, the rows afterwards: a file whose row is written in between is
       // found among the rows, and one whose row is not written yet is new, and stays.
       const entries = await readdir(dir, { withFileTypes: true });
-      // A row names its picture, and with it the small copy that carries the same digits.
-      const named = new Set(
-        (await db.select({ name: submissionFiles.storageName }).from(submissionFiles)).flatMap(
-          (r) => [r.name, smallNameOf(r.name)],
-        ),
-      );
+      // A row names its picture, and with it the small copy that carries the same digits. A
+      // proposal's pictures and the pictures of a conference's page (spec 06, §1.4) are in
+      // one directory, and a row of either table keeps its file.
+      const rows = [
+        ...(await db.select({ name: submissionFiles.storageName }).from(submissionFiles)),
+        ...(await db.select({ name: pageImages.storageName }).from(pageImages)),
+      ];
+      const named = new Set(rows.flatMap((r) => [r.name, smallNameOf(r.name)]));
       let removed = 0;
       let kept = 0;
       // What the directory holds once this is done: every file in it is weighed on the way,

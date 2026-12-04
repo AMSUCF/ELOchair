@@ -6,6 +6,7 @@ export * from "./decisions";
 export * from "./derived";
 export * from "./files";
 export * from "./notifications";
+export * from "./page";
 export * from "./people";
 export * from "./projections";
 export * from "./reviews";

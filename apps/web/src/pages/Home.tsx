@@ -1,6 +1,6 @@
 import { dressedAs } from "@elochair/schema/pure";
 import { Link } from "react-router";
-import type { ConferenceDetail, ConferenceSummary } from "../api";
+import type { ConferenceDetail, ConferenceList, ConferenceSummary } from "../api";
 import { formatDateRange, themeClass } from "../format";
 import { useT } from "../i18n";
 import { invites } from "../invitation";
@@ -8,6 +8,7 @@ import { AlreadyInvolved, InvitationHero, WaysToContribute } from "../invitation
 import { chipKey, chipTone, modalityKey } from "../labels";
 import { FooterLink, Localized, LocalizedEcho, PageHeading, Sheet } from "../ui";
 import { useApi } from "../useApi";
+import { ConferenceView } from "./Conference";
 
 /** Later phases of a live conference come first; a draft or an archived one last. */
 const PHASE_RANK: Record<ConferenceSummary["phase"], number> = {
@@ -42,12 +43,27 @@ export function pickFeatured(all: ConferenceSummary[]): ConferenceSummary | unde
  */
 export function HomePage() {
   const { t } = useT();
-  const res = useApi<{ conferences: ConferenceSummary[] }>("/api/conferences");
+  const res = useApi<ConferenceList>("/api/conferences");
   const all = res?.ok ? res.data.conferences : [];
+  // The one conference the site is about, where it is about one (the server says; spec 06,
+  // §1.7). The front address then shows that conference's page, in place: no list of
+  // conferences, and no link to another.
+  const single = (res?.ok && res.data.single) || null;
   const featured = pickFeatured(all);
   // What the featured conference's own page reads: an invitation shows more than the list has.
-  const detail = useApi<ConferenceDetail>(featured ? `/api/conferences/${featured.slug}` : null);
+  const detail = useApi<ConferenceDetail>(
+    featured && !single ? `/api/conferences/${featured.slug}` : null,
+  );
   const others = all.filter((k) => k !== featured);
+
+  if (single) {
+    return (
+      // The page wears the identity of the conference it shows, if that one has any.
+      <div className="home" data-dressed={dressedAs(single)}>
+        <ConferenceView slug={single} />
+      </div>
+    );
+  }
 
   // The page has one heading, and which one depends on what it features: nothing is headed
   // until that is known, so that the heading takes focus once and keeps it.
@@ -62,7 +78,8 @@ export function HomePage() {
   }
 
   if (featured && detail?.ok && invites(detail.data.config)) {
-    const website = detail.data.config.website;
+    // The conference's site elsewhere, unless its page here is the call itself (spec 06).
+    const website = detail.data.ownPage ? undefined : detail.data.config.website;
     return (
       // The page wears the identity of the conference it invites to, if that one has any.
       <div className="home" data-dressed={dressedAs(featured.slug)}>

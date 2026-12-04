@@ -1,4 +1,10 @@
-import { type ConferenceConfig, type ConferenceConfigInput, conferences } from "@elochair/schema";
+import { join } from "node:path";
+import {
+  type ConferenceConfig,
+  type ConferenceConfigInput,
+  conferencePages,
+  conferences,
+} from "@elochair/schema";
 import { eq } from "drizzle-orm";
 import type { Db } from "./db/client";
 import {
@@ -13,8 +19,11 @@ import {
   submissions,
 } from "./db/schema";
 import { filesFormats, fixtureCall } from "./fixture-call";
-import { grantRole, saveConference } from "./repo";
+import { PAGE_ASSETS_DIR } from "./pageAssets";
+import { getConference, grantRole, saveConference } from "./repo";
 import { giveEntries } from "./services/entries";
+import type { FileStore } from "./services/fileStore";
+import { loadPageSeed } from "./services/pageSeed";
 
 /*
  * Synthetic, deterministic test data shaped like ELO 2026: the same submission types, in the
@@ -659,6 +668,47 @@ export function seedOpenCall(
     },
     { ...opts, slug: opts.slug ?? "elo2027-open" },
   );
+}
+
+/**
+ * ELO 2027's call as its conference's own page (spec 06), for development and the browser
+ * tests: ELO 2027's configuration as an open call, like `elo2027-open`, with the page the
+ * repository holds for ELO 2027 loaded and published, pictures and all. A conference of its
+ * own, so that `elo2027-open` stays a conference without a page, shown as it always was.
+ * Only where the server keeps files: a page has pictures.
+ */
+export async function seedCallPage(
+  db: Db,
+  files: FileStore,
+  opts: { now: Date; chairEmails?: string[] },
+): Promise<{ conferenceId: string; slug: string }> {
+  // After `elo2027-open` in the order of slugs, on purpose: of two calls that are open alike,
+  // the front page features the first, and that stays the open test call.
+  const slug = "elo2027-page";
+  const seeded = await seedCall(
+    db,
+    {
+      ...conferences.elo2027,
+      aliases: [],
+      title: {
+        en: "ELO 2027 (call page)",
+        es: "ELO 2027 (página de la convocatoria)",
+        pt: "ELO 2027 (página da chamada)",
+      },
+    },
+    { ...opts, slug },
+  );
+  const k = await getConference(db, slug);
+  const seed = conferencePages.elo2027;
+  if (!k || !seed) throw new Error("the call page's conference was not seeded");
+  await loadPageSeed(db, files, k, seed, {
+    assets: join(PAGE_ASSETS_DIR, "elo2027"),
+    publish: true,
+    overwrite: false,
+    now: opts.now,
+    by: "seed",
+  });
+  return seeded;
 }
 
 /**

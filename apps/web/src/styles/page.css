@@ -1,0 +1,400 @@
+/*
+ * A conference's own page (pageView.tsx; spec 06): the call itself, as sections. Everything
+ * here is drawn from the tokens, so a page wears whatever identity its conference wears.
+ */
+
+/* A section is where its anchor leads: it takes the focus then, and is no control. */
+.own-page :is(section, div, p)[tabindex="-1"]:focus {
+  outline: none;
+}
+
+.own-page section {
+  scroll-margin-top: 12px;
+}
+
+/* The headline is the theme, as on the invitation: its first word heavy, the rest light. */
+.page-hero .headline-rest {
+  display: block;
+  font-weight: 300;
+  color: var(--band-accent);
+}
+
+.page-hero .headline.long {
+  max-width: 44rem;
+  font-family: var(--font-serif);
+  font-weight: 400;
+  font-size: clamp(1.2rem, 1rem + 1vw, 1.6rem);
+  line-height: 1.35;
+  letter-spacing: 0;
+}
+
+.page-hero .hero-facts .actions :is(.button, .status-line) {
+  margin: 0;
+}
+
+.page-hero .hero-facts .actions .button {
+  justify-content: center;
+}
+
+/* The page's menu: one button on a phone, a row of links where there is room. */
+.page-menu {
+  margin: 0 0 14px;
+}
+
+.page-menu ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: none;
+}
+
+.page-menu ul[data-open="true"] {
+  display: grid;
+  margin-top: 6px;
+  padding: 4px 16px;
+  border: 1px solid var(--band-line);
+  border-radius: var(--radius);
+  background: var(--band-glass);
+}
+
+.page-menu a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: var(--band-text);
+}
+
+.page-menu a:hover {
+  color: var(--band-accent);
+  text-decoration: underline;
+}
+
+.page-menu-toggle {
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  background: transparent;
+  color: var(--band-text);
+}
+
+@media (min-width: 52rem) {
+  .page-menu-toggle {
+    display: none;
+  }
+
+  .page-menu ul,
+  .page-menu ul[data-open="true"] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 24px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+}
+
+/* Text: the serif, in a column that is read, its first paragraph a little larger. */
+.prose {
+  max-width: 44rem;
+  font-family: var(--font-serif);
+  font-size: 1.0625rem;
+  line-height: 1.6;
+}
+
+.prose p {
+  margin: 0 0 1em;
+}
+
+.prose :is(ul, ol) {
+  margin: 0 0 1em;
+  padding-left: 1.4em;
+}
+
+.prose li {
+  margin: 0 0 0.4em;
+}
+
+.page-text:has(> .section-head) > .prose > p:first-child {
+  font-size: 1.25rem;
+  line-height: 1.45;
+}
+
+/* A part of the section above: a smaller heading, and no number. */
+.part-head {
+  margin: 40px 0 14px;
+  font-size: clamp(1.25rem, 1.05rem + 1vw, 1.7rem);
+}
+
+/* A list: a hairline under each item, and its number where it has one. */
+.page-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+
+.page-list li {
+  display: flex;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.page-list-number {
+  flex: none;
+  padding-top: 3px;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  color: var(--numeral);
+}
+
+.page-list a,
+.prose a {
+  overflow-wrap: anywhere;
+}
+
+/* A list that is folded until its reader opens it (the references). */
+.page-folded {
+  margin: 24px 0;
+}
+
+.page-folded details {
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--sunken);
+}
+
+.page-folded summary {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  letter-spacing: 0.06em;
+}
+
+.page-folded .page-list {
+  font-size: 0.95rem;
+}
+
+.page-folded .page-list li:last-child {
+  border-bottom: 0;
+}
+
+/* Logos: each on the band's own ground, where a logo made for a dark page can be seen. */
+.page-logo-row {
+  margin: 28px 0;
+}
+
+.page-logos {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.page-logos li {
+  --focus: var(--band-accent);
+  display: grid;
+  place-items: center;
+  padding: 26px 18px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  background: var(--band-bg);
+  color: var(--band-text);
+}
+
+.page-logos a {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  min-height: var(--touch);
+  color: var(--band-text);
+  text-decoration: none;
+}
+
+.page-logos img {
+  width: auto;
+  max-width: min(100%, 13rem);
+  height: auto;
+  max-height: 5.5rem;
+}
+
+.page-logo-host {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  letter-spacing: 0.08em;
+  color: var(--band-accent);
+}
+
+.page-logos a:hover .page-logo-host {
+  text-decoration: underline;
+}
+
+@media (min-width: 40rem) {
+  .page-logos {
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  }
+}
+
+/* A picture, with its caption under it and its text beside it where there is room. */
+.page-picture {
+  display: grid;
+  gap: 20px;
+}
+
+.page-picture figure {
+  margin: 0;
+}
+
+.page-picture img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius-l);
+}
+
+.page-picture figcaption {
+  margin-top: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+@media (min-width: 52rem) {
+  .page-picture.with-text {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 28px;
+  }
+}
+
+/* Cards: a title, and lines with an amount at their end (registration). */
+.page-carded {
+  margin: 20px 0;
+}
+
+.page-cards {
+  display: grid;
+  gap: 16px;
+}
+
+.page-card h3 {
+  margin: 0 0 12px;
+  font-size: 1.6rem;
+}
+
+.page-card ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.page-card li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.page-amount {
+  flex: none;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 1.3rem;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+@media (min-width: 46rem) {
+  .page-cards {
+    grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+  }
+}
+
+/* People: a name, a role, and where to read more of each. */
+.page-people {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.page-person {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.page-person img {
+  flex: none;
+  width: 4.5rem;
+  height: 4.5rem;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.page-person p {
+  margin: 0;
+}
+
+.page-person-name {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 1.1rem;
+  letter-spacing: -0.01em;
+}
+
+.page-person-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+}
+
+.page-person-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch);
+  font-size: 0.9rem;
+}
+
+@media (min-width: 40rem) {
+  .page-people {
+    grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  }
+}
+
+/* A button of the page's own, between sections. */
+.page-button {
+  margin: 24px 0;
+  justify-content: center;
+}
+
+.page-button .status-line {
+  margin: 0;
+}
+
+/* Over the formats: when proposals are due, and how often one person may present. */
+.page-formats-lead {
+  margin: 0 0 16px;
+}
+
+.page-formats-lead p {
+  max-width: 52rem;
+  margin: 0 0 6px;
+}
+
+.own-page img {
+  max-width: 100%;
+}

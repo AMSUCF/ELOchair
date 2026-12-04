@@ -911,3 +911,103 @@ export const reviewReminders = pgTable(
   },
   (t) => [primaryKey({ columns: [t.conferenceId, t.reviewsDue] })],
 );
+
+/*
+ * A conference's own page (spec 06): the page its chairs are editing, the page everyone is
+ * shown, and the page that was shown before it. One row for a conference, made the first time
+ * a chair saves a draft or the `load-page` command loads one; a conference without a row has
+ * no page of its own and is shown as it always was.
+ *
+ * - `draft`, `published` and `previous` each hold a whole page (ConferencePage in
+ *   packages/schema): data, never HTML. `published` is null until the first "Publish";
+ *   `previous` holds what `published` held before the latest publish, and "Bring back the
+ *   previous page" swaps the two.
+ * - `version` counts every change to the row. A change names the version it was made on, and
+ *   is refused where the row has moved on: two chairs do not overwrite each other silently.
+ * - `loaded_sha256` is the SHA-256 of the page the `load-page` command wrote last, so that the
+ *   command can tell a page the chairs have changed since from one they have not.
+ *
+ * A version of the app from before this table reads and writes none of it: a conference's page
+ * is then what it was before pages (spec 06, §3).
+ */
+export const conferencePages = pgTable(
+  "conference_pages",
+  {
+    conferenceId: uuid("conference_id")
+      .primaryKey()
+      .references(() => conferences.id, { onDelete: "cascade" }),
+    version: integer("version").notNull().default(1),
+    draft: jsonb("draft").notNull(),
+    draftSavedAt: ts("draft_saved_at").notNull().defaultNow(),
+    draftSavedByPersonId: uuid("draft_saved_by_person_id").references(() => people.id, {
+      onDelete: "set null",
+    }),
+    published: jsonb("published"),
+    publishedAt: ts("published_at"),
+    publishedByPersonId: uuid("published_by_person_id").references(() => people.id, {
+      onDelete: "set null",
+    }),
+    previous: jsonb("previous"),
+    previousPublishedAt: ts("previous_published_at"),
+    loadedSha256: text("loaded_sha256"),
+  },
+  (t) => [
+    check("conference_pages_version_check", sql`${t.version} >= 1`),
+    check("conference_pages_loaded_sha256_check", sql`${t.loadedSha256} ~ '^[0-9a-f]{64}$'`),
+  ],
+);
+
+/*
+ * The pictures of a conference's page (spec 06, §1.4): the same pipeline as a proposal's
+ * pictures (decoded and written again, a small copy, the same store on the disk), kept apart
+ * from them in a table and under a rule of their own (packages/policy/src/page.ts). A
+ * proposal's picture is private to the proposal; one of these is public while the published
+ * page uses it.
+ *
+ * The four columns the backups read are named as they are in `submission_files`
+ * (`storage_name`, `bytes`, `sha256`, `small_sha256`): a backup reads the rows of both tables
+ * out of its dump (deploy/backup.sh, `dump_names`), and renaming one breaks the backups
+ * (backup-scripts.test.ts says so).
+ *
+ * A row goes with its conference, and is deleted by a save of the page once no page of the
+ * conference (the draft, the published one, the one before) uses the picture and it has been
+ * there a day. The file leaves the disk a day after its row (FileStore.sweep).
+ *
+ * A version of the app from before this table does not know these rows, and its sweep takes
+ * their files for files that no row names: it removes them from the disk a day after they
+ * were written (spec 06, §3, says what going back to such a version loses).
+ */
+export const pageImages = pgTable(
+  "page_images",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    conferenceId: uuid("conference_id")
+      .notNull()
+      .references(() => conferences.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    bytes: integer("bytes").notNull(),
+    width: integer("width").notNull(),
+    height: integer("height").notNull(),
+    description: text("description").notNull(),
+    storageName: text("storage_name").notNull().unique(),
+    addedByPersonId: uuid("added_by_person_id").references(() => people.id, {
+      onDelete: "set null",
+    }),
+    addedAt: ts("added_at").notNull().defaultNow(),
+    /** The order pictures were added in, which two added in the same instant still have. */
+    seq: bigserial("seq", { mode: "number" }).notNull(),
+    sha256: text("sha256").notNull(),
+    smallSha256: text("small_sha256"),
+  },
+  (t) => [
+    index("page_images_conference_idx").on(t.conferenceId),
+    check("page_images_kind_check", sql`${t.kind} in ('jpeg','png','webp')`),
+    // A name of the app's own making and nothing else: never a path, whatever wrote the row.
+    check(
+      "page_images_storage_name_check",
+      sql`${t.storageName} ~ '^[0-9a-f]{32}[.](jpg|png|webp)$'`,
+    ),
+    check("page_images_sha256_check", sql`${t.sha256} ~ '^[0-9a-f]{64}$'`),
+    check("page_images_small_sha256_check", sql`${t.smallSha256} ~ '^[0-9a-f]{64}$'`),
+  ],
+);

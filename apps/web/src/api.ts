@@ -1,6 +1,7 @@
 import type {
   CallState,
   ConferenceConfig,
+  ConferencePage,
   ConferencePhase,
   ContributionRole,
   ContributionStatus,
@@ -87,10 +88,35 @@ export type ConferenceSummary = {
   callState: CallState;
 };
 
+/**
+ * The list of conferences, and the one conference the site is about where it is about one
+ * (spec 06, §1.7): the front address then shows that conference's page. An older server says
+ * nothing of it, and the front page is the list it always was.
+ */
+export type ConferenceList = { conferences: ConferenceSummary[]; single?: string | null };
+
+/**
+ * A conference's own page as everyone is given it (spec 06): the published page, or none, and
+ * the size of each picture it uses, so that the page keeps its place before a picture loads.
+ */
+export type PublicPage = {
+  page: ConferencePage | null;
+  pictures: Record<string, { width: number; height: number }>;
+};
+
+/** Where a picture of a conference's page is read from. "small" is its small copy. */
+export const pageImageAddress = (slug: string, imageId: string, size?: "small") =>
+  `/api/conferences/${slug}/page/images/${imageId}${size ? "?size=small" : ""}`;
+
 export type ConferenceDetail = {
   slug: string;
   phase: ConferencePhase;
   config: ConferenceConfig;
+  /**
+   * Whether the conference has published a page of its own (spec 06): its page here is then
+   * the call. An older server does not say.
+   */
+  ownPage?: boolean;
   /** Decided by the server clock. */
   callOpen: boolean;
   /** Where the call stands: open, yet to open, or closed. Decided by the server clock too. */
