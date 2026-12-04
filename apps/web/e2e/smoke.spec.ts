@@ -185,6 +185,18 @@ test("the interface switches language with links", async ({ page }) => {
     "ELO 2026: (un)supervised",
   );
   await expectAccessible(page);
+  // Every request the page makes says which language it is shown in: the server writes a
+  // person's mail in the language of the page they signed in on, accepted an invitation on
+  // or saved their profile on (the user tests of 2026-12-04, problem 1).
+  const listed = (r: { url(): string }) => new URL(r.url()).pathname === "/api/conferences";
+  const inSpanish = page.waitForRequest(listed);
+  await page.reload();
+  expect((await inSpanish).headers()["x-site-language"]).toBe("es");
+  await page.getByRole("link", { name: "Portugu\u00EAs" }).click();
+  await expect(page).toHaveURL(/\/pt\/$/);
+  const inPortuguese = page.waitForRequest(listed);
+  await page.reload();
+  expect((await inPortuguese).headers()["x-site-language"]).toBe("pt");
 });
 
 test("sign in with a magic link after confirming, then sign out", async ({ page, request }) => {
