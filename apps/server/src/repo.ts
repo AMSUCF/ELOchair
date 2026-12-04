@@ -1,6 +1,7 @@
 import type { PersonViewer, SubmissionRecord, Tier } from "@elochair/policy";
 import {
   type Assignment,
+  asMailLanguage,
   CONFERENCE_PHASES,
   ConferenceConfig,
   type Conflict,
@@ -316,7 +317,65 @@ export function toPerson(r: PersonRow): Person {
     languages: r.languages,
     bios: (r.bios ?? {}) as Record<string, string>,
     pronouns: r.pronouns,
+    siteLanguage: asMailLanguage(r.siteLanguage),
   };
+}
+
+/**
+ * Remember the language a person uses the site in (the page they just signed in on, accepted
+ * or confirmed an invitation on, or saved their profile on). What is no language of the site
+ * changes nothing.
+ */
+export async function rememberSiteLanguage(
+  db: Db,
+  personId: string,
+  lang: string | null | undefined,
+): Promise<void> {
+  const siteLanguage = asMailLanguage(lang);
+  if (!siteLanguage) return;
+  await db.update(people).set({ siteLanguage }).where(eq(people.id, personId));
+}
+
+/**
+ * An invitation's own language, chosen by whoever invites, stands in for someone who has never
+ * used the site: it is written only where nothing is remembered yet, and the person's own use
+ * of the site replaces it. Nobody is shown it, the inviter included.
+ */
+export async function seedSiteLanguage(
+  db: Db,
+  personId: string,
+  lang: string | null | undefined,
+): Promise<void> {
+  const siteLanguage = asMailLanguage(lang);
+  if (!siteLanguage) return;
+  await db
+    .update(people)
+    .set({ siteLanguage })
+    .where(and(eq(people.id, personId), isNull(people.siteLanguage)));
+}
+
+/**
+ * Put right, at every start of the server, what a version from before `site_language` left
+ * empty (and what one the app was rolled back to leaves empty again): for each person with
+ * nothing remembered, the language of the sign-in email they last used, or else of the latest
+ * invitation to them, to a role or to a proposal. It never replaces a language that is there.
+ */
+export async function fillSiteLanguages(db: Db): Promise<void> {
+  const known = sql`('en', 'es', 'pt')`;
+  await db.execute(sql`
+    update people p set site_language = coalesce(
+      (select t.lang from login_tokens t
+        where t.email = p.email and t.used_at is not null and t.lang in ${known}
+        order by t.used_at desc limit 1),
+      (select r.lang from role_invitations r
+        where r.person_id = p.id and r.lang in ${known}
+        order by r.created_at desc limit 1),
+      (select i.lang from invitation_tokens i
+        where i.person_id = p.id and i.lang in ${known}
+        order by i.created_at desc limit 1)
+    )
+    where p.site_language is null
+  `);
 }
 
 export async function getPerson(db: Db, id: string): Promise<Person | null> {

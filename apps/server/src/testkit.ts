@@ -61,6 +61,8 @@ type ReqOpts = {
   contentType?: string;
   /** The configuration a save is based on (configToken), sent as If-Match. */
   ifMatch?: string;
+  /** The language of the page the request comes from, as the web app says it in a header. */
+  siteLanguage?: string;
 };
 
 export async function call(app: Hono<AppEnv>, method: string, path: string, opts: ReqOpts = {}) {
@@ -69,6 +71,7 @@ export async function call(app: Hono<AppEnv>, method: string, path: string, opts
   if (opts.cookie) headers.cookie = opts.cookie;
   if (opts.token) headers.authorization = `Bearer ${opts.token}`;
   if (opts.ifMatch) headers["if-match"] = `"${opts.ifMatch}"`;
+  if (opts.siteLanguage) headers["x-site-language"] = opts.siteLanguage;
   if (opts.body !== undefined) headers["content-type"] = opts.contentType ?? "application/json";
   const res = await app.request(path, {
     method,

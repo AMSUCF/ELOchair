@@ -20,7 +20,9 @@ import {
   type MailMessageKey,
   type MessagePart,
   type MessageValues,
+  mailLanguageFor,
   messageText,
+  type Person,
   plainText,
   ROLE_WORDS,
   reasonList,
@@ -82,13 +84,16 @@ export type { MailLang };
  */
 export type Wording = Pick<ConferenceConfig, "messages">;
 
-/** The best supported language for a person ("pt-BR" → pt), else the fallback. */
-export function mailLang(preferences: readonly string[], fallback: string): MailLang {
-  for (const p of [...preferences, fallback]) {
-    const base = p.toLowerCase().split("-")[0];
-    if (base === "en" || base === "es" || base === "pt") return base;
-  }
-  return "en";
+/**
+ * The language of a person's mail: what their profile lists first of the three, else the
+ * language they use the site in, else the fallback (the conference's main language), else
+ * English. The order has one definition, `mailLanguageFor` in packages/schema.
+ */
+export function mailLang(
+  person: Pick<Person, "languages" | "siteLanguage"> | null | undefined,
+  fallback: string,
+): MailLang {
+  return mailLanguageFor(person, fallback);
 }
 
 const GRAPHEMES = new Intl.Segmenter("en", { granularity: "grapheme" });

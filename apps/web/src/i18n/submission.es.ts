@@ -380,6 +380,8 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
     "Empieza a escribir y elige un idioma de la lista, o escribe su nombre y pulsa Añadir. Un idioma que no esté en la lista se puede añadir con su código ISO 639, como nah. Puedes añadir hasta {max}.",
   profileLanguagesFull:
     "Has elegido {max} idiomas, el máximo de un perfil. Quita uno para añadir otro.",
+  profileLanguagesMail:
+    "Los correos que recibes se escriben en el primero de los idiomas de esta lista que sea español, inglés o portugués. Si ninguno de ellos está en la lista, se escriben en el idioma en que usaste este sitio por última vez.",
   profileLanguagesChosen: "Idiomas que has elegido",
   profileAdd: "Añadir",
   profileLanguageAdd: "Añadir idioma",

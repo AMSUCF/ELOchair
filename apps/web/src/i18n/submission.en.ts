@@ -368,6 +368,8 @@ export const submissionEn = {
     "Start typing, then choose a language from the list, or type its name and press Add. A language that is not in the list can be added by its ISO 639 code, such as nah. You can add up to {max}.",
   profileLanguagesFull:
     "You have chosen {max} languages, the most a profile can have. Remove one to add another.",
+  profileLanguagesMail:
+    "Emails to you are written in the first of English, Spanish or Portuguese in this list. If none of them is in it, they are written in the language you last used this site in.",
   profileLanguagesChosen: "Languages you have chosen",
   profileAdd: "Add",
   profileLanguageAdd: "Add language",

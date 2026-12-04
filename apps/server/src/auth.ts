@@ -7,7 +7,7 @@ import { audit } from "./audit";
 import type { Db } from "./db/client";
 import { apiTokens, loginTokens, sessions } from "./db/schema";
 import { enqueueMail, magicLinkMessage } from "./mail";
-import { findOrCreatePerson, loadPersonViewer, normalizeEmail } from "./repo";
+import { findOrCreatePerson, loadPersonViewer, normalizeEmail, rememberSiteLanguage } from "./repo";
 import { hashToken, newToken } from "./secrets";
 
 export const LINK_TTL_MS = 20 * 60 * 1000;
@@ -80,10 +80,19 @@ export async function linkEmail(db: Db, token: string, now: Date): Promise<strin
   return row?.email ?? null;
 }
 
-async function openSession(db: Db, email: string, now: Date, userAgent?: string) {
+async function openSession(
+  db: Db,
+  email: string,
+  now: Date,
+  userAgent: string | undefined,
+  lang: string | null | undefined,
+) {
   // No session is ever a test person's own (spec 04), whatever token was presented.
   if (isTestAddress(email)) return null;
   const person = await findOrCreatePerson(db, email);
+  // The language of the page they signed in on is the language their mail is written in from
+  // now on, where their profile names none (mailLanguageFor in packages/schema).
+  await rememberSiteLanguage(db, person.id, lang);
   const sessionToken = newToken();
   const expiresAt = new Date(now.getTime() + SESSION_TTL_MS);
   await db.insert(sessions).values({
@@ -102,7 +111,15 @@ async function openSession(db: Db, email: string, now: Date, userAgent?: string)
  */
 export async function verifyCode(
   db: Db,
-  opts: { email: string; code: string; now: Date; secret: string; userAgent?: string },
+  opts: {
+    email: string;
+    code: string;
+    now: Date;
+    secret: string;
+    userAgent?: string;
+    /** The language of the page the code was typed on; else that of the page that asked for it. */
+    siteLanguage?: string | null;
+  },
 ): Promise<{ personId: string; sessionToken: string; expiresAt: Date } | null> {
   const email = normalizeEmail(opts.email);
   const code = opts.code.replace(/\D/g, "");
@@ -121,6 +138,7 @@ export async function verifyCode(
       id: loginTokens.id,
       codeHash: loginTokens.codeHash,
       codeAttempts: loginTokens.codeAttempts,
+      lang: loginTokens.lang,
     });
   if (code.length !== 8) return null;
   const expected = codeHash(opts.secret, email, code);
@@ -131,13 +149,21 @@ export async function verifyCode(
     .set({ usedAt: opts.now })
     .where(and(eq(loginTokens.id, match.id), isNull(loginTokens.usedAt)))
     .returning({ id: loginTokens.id });
-  return used ? openSession(db, email, opts.now, opts.userAgent) : null;
+  return used
+    ? openSession(db, email, opts.now, opts.userAgent, opts.siteLanguage ?? match.lang)
+    : null;
 }
 
 /** Consume a magic-link token (once) and open a session. Null when invalid, used or expired. */
 export async function verifyMagicLink(
   db: Db,
-  opts: { token: string; now: Date; userAgent?: string },
+  opts: {
+    token: string;
+    now: Date;
+    userAgent?: string;
+    /** The language of the page the link was confirmed on; else that of the page that asked. */
+    siteLanguage?: string | null;
+  },
 ): Promise<{ personId: string; sessionToken: string; expiresAt: Date } | null> {
   const [used] = await db
     .update(loginTokens)
@@ -149,9 +175,9 @@ export async function verifyMagicLink(
         gt(loginTokens.expiresAt, opts.now),
       ),
     )
-    .returning({ email: loginTokens.email });
+    .returning({ email: loginTokens.email, lang: loginTokens.lang });
   if (!used) return null;
-  return openSession(db, used.email, opts.now, opts.userAgent);
+  return openSession(db, used.email, opts.now, opts.userAgent, opts.siteLanguage ?? used.lang);
 }
 
 export async function sessionViewer(

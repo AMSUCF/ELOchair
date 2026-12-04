@@ -26,6 +26,14 @@ export const Person = z.object({
    */
   bios: z.record(LanguageCode, z.string()),
   pronouns: z.string().nullable(),
+  /**
+   * The language the person last used the site in: that of the page on which they last signed
+   * in, accepted or confirmed an invitation, or saved their profile. Null or absent for someone
+   * who has done none of these; an invitation's own language then stands in (the server seeds
+   * it). It is read for one thing, the language of their mail (`mailLanguageFor`), and no view
+   * of anyone shows it.
+   */
+  siteLanguage: z.enum(MAIL_LANGUAGES).nullable().optional(),
 });
 export type Person = z.infer<typeof Person>;
 

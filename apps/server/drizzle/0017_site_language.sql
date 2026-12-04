@@ -1,0 +1,1 @@
+ALTER TABLE "people" ADD COLUMN "site_language" text;

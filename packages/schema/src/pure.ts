@@ -27,6 +27,7 @@ export { LIMITS, REVIEW_EMAILS, ROLE_INVITATIONS } from "./limits";
 export { effectiveBlindMode, findType } from "./lookup";
 export {
   ANSWER_WORDS,
+  asMailLanguage,
   type ConferenceMessages,
   commentsBlock,
   committeeList,
@@ -49,6 +50,7 @@ export {
   type MessageProblem,
   type MessageProblemCode,
   type MessageValues,
+  mailLanguageFor,
   mailLanguagesFor,
   messageProblems,
   messageText,

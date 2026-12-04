@@ -14,7 +14,12 @@ import {
   seedTestRoom,
 } from "./fixtures";
 import { deliverPending } from "./mail";
-import { createConferenceIfMissing, getConference, markReviewBegun } from "./repo";
+import {
+  createConferenceIfMissing,
+  fillSiteLanguages,
+  getConference,
+  markReviewBegun,
+} from "./repo";
 import { moveOverEntries } from "./services/entries";
 import { openFileStore } from "./services/fileStore";
 import { runNotifications } from "./services/notifications";
@@ -57,6 +62,10 @@ await markReviewBegun(database.db, new Date());
 // has always run on there is nothing to do; after a roll-back to a version from before the
 // entries, this puts right what that version left (services/entries.ts).
 await moveOverEntries(database.db);
+// The language each person uses the site in, which their mail follows: whoever has none
+// remembered (they last signed in under a version from before it was kept) gets the language of
+// the sign-in email they last used, or of the latest invitation to them (repo.ts).
+await fillSiteLanguages(database.db);
 
 if (env.SEED_ON_START) {
   await createConferenceIfMissing(database.db, conferences.elo2026, "archived");

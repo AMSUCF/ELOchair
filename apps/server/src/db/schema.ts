@@ -37,6 +37,14 @@ export const people = pgTable("people", {
   /** Bios per language: { "en": "...", "es": "..." }. */
   bios: jsonb("bios").notNull().default({}),
   pronouns: text("pronouns"),
+  /**
+   * The language the person last used the site in ("en", "es" or "pt"), or null: what their
+   * mail is written in where their profile's languages name none of the three (mailLanguageFor
+   * in packages/schema). Written by rememberSiteLanguage in repo.ts and nowhere else. A version
+   * from before the column neither reads nor writes it; fillSiteLanguages puts right what such
+   * a version left empty, at every start of the server.
+   */
+  siteLanguage: text("site_language"),
   siteAdmin: boolean("site_admin").notNull().default(false),
   createdAt: created(),
   /**

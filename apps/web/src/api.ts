@@ -13,6 +13,7 @@ import type {
   SubmissionIssue,
   SubmissionStatus,
 } from "@elochair/schema";
+import { isMailLanguage } from "@elochair/schema/pure";
 
 export type Issue = { path: string; code: string; params?: Record<string, string | number> };
 
@@ -26,6 +27,19 @@ export type ApiResult<T> =
       body: Record<string, unknown> | null;
     };
 
+/**
+ * Every request says which language the page is shown in (the first part of its address). The
+ * server remembers it at a few moments (signing in, accepting or confirming an invitation,
+ * saving the profile) as the language to write the person's mail in, and uses it for nothing
+ * else. A header, so that a server from before it takes the request as it always did.
+ */
+export function siteLanguageHeader(
+  pathname: string = typeof window === "undefined" ? "" : window.location.pathname,
+): Record<string, string> {
+  const said = pathname.split("/")[1] ?? "";
+  return isMailLanguage(said) ? { "x-site-language": said } : {};
+}
+
 /** JSON over fetch, same-origin cookies. Never throws for HTTP errors; check `ok`. */
 export async function api<T>(
   path: string,
@@ -37,6 +51,7 @@ export async function api<T>(
       credentials: "same-origin",
       headers: {
         ...(init.body === undefined ? {} : { "content-type": "application/json" }),
+        ...siteLanguageHeader(),
         ...init.headers,
       },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),

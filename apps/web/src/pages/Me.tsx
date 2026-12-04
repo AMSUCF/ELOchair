@@ -661,6 +661,7 @@ function ProfileForm({
       <p id="languages-help" className="meta">
         {t(full ? "profileLanguagesFull" : "profileLanguagesHelp", { max: MAX_LANGUAGES })}
       </p>
+      <p className="meta">{t("profileLanguagesMail")}</p>
       <FieldError path="languages" issues={issues} />
       {form.languages.length > 0 && (
         <ul className="chosen" aria-label={t("profileLanguagesChosen")} ref={chosenRef}>

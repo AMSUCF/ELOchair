@@ -46,6 +46,8 @@ import {
   loadSentReviews,
   loadSubmissionRecords,
   normalizeEmail,
+  rememberSiteLanguage,
+  seedSiteLanguage,
   shareConference,
   toPerson,
 } from "../repo";
@@ -426,6 +428,9 @@ async function sendInvitation(
   },
 ): Promise<{ id: string }> {
   const invitee = await findOrCreatePerson(tx, v.email);
+  // The invitation's language stands in for someone who has never used the site, for the mail
+  // that follows it. It is the language of an email, not a thing typed about the person.
+  await seedSiteLanguage(tx, invitee.id, v.lang);
   const token = newToken("role_");
   const [row] = await tx
     .insert(roleInvitations)
@@ -1017,6 +1022,8 @@ export async function answerRoleInvitation(
   deps: Deps,
   viewer: Viewer,
   input: RoleInvitationAnswerInput,
+  /** The language of the page the answer was given on, if the page said it. */
+  pageLanguage: string | null = null,
 ): Promise<"accepted" | "declined"> {
   const now = deps.now();
   const dead = () => new Refusal(400, "invalid_or_expired");
@@ -1151,6 +1158,9 @@ export async function answerRoleInvitation(
         });
       }
     }
+    // Whoever accepts is written to, from now on, in the language of the page they accepted
+    // on (else the invitation's own), where their profile names no language of the site.
+    await rememberSiteLanguage(tx, row.personId, pageLanguage ?? inv.lang);
     await answered("accepted");
     await audit(tx, invitee, {
       action: "role_invitation.accepted",

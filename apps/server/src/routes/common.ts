@@ -1,5 +1,5 @@
 import type { PersonViewer } from "@elochair/policy";
-import { Id } from "@elochair/schema";
+import { Id, isMailLanguage, type MailLang } from "@elochair/schema";
 import type { Context } from "hono";
 import { type AuditEntry, audit } from "../audit";
 import type { AppEnv } from "../context";
@@ -36,6 +36,20 @@ export function idParam(value: string | undefined): string {
   const parsed = Id.safeParse(value);
   if (!parsed.success) throw new Refusal(404, "not_found");
   return parsed.data.toLowerCase();
+}
+
+/** The request header in which a page says which language it is shown in (apps/web/src/api.ts). */
+export const SITE_LANGUAGE_HEADER = "x-site-language";
+
+/**
+ * The language of the page a request came from, as the page says it (the header the web app
+ * sends with every request), or null: an agent, an older page, anything that is no language of
+ * the site. It is remembered for the person at a few moments (rememberSiteLanguage in repo.ts)
+ * and decides nothing else.
+ */
+export function siteLanguage(c: Context<AppEnv>): MailLang | null {
+  const said = c.req.header(SITE_LANGUAGE_HEADER);
+  return said && isMailLanguage(said) ? said : null;
 }
 
 export function refuse(c: Context<AppEnv>, r: Refusal) {

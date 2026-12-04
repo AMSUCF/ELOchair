@@ -14,6 +14,7 @@ import {
 import type { AppEnv } from "../context";
 import { deliverPending } from "../mail";
 import { getPerson, normalizeEmail } from "../repo";
+import { siteLanguage } from "./common";
 
 const RequestLink = z.object({
   email: z.email(),
@@ -110,6 +111,7 @@ export const authRoutes = new Hono<AppEnv>()
       token,
       now: deps.now(),
       userAgent: c.req.header("user-agent"),
+      siteLanguage: siteLanguage(c),
     });
     if (!result) return c.json({ error: "invalid_or_expired" }, 400);
     return signedIn(c, result, "link");
@@ -128,6 +130,7 @@ export const authRoutes = new Hono<AppEnv>()
       now: deps.now(),
       secret: deps.env.SECRET_KEY,
       userAgent: c.req.header("user-agent"),
+      siteLanguage: siteLanguage(c),
     });
     if (!result) return c.json({ error: "invalid_or_expired" }, 400);
     return signedIn(c, result, "code");

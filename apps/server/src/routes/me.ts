@@ -18,11 +18,12 @@ import {
   getPerson,
   listConferences,
   loadSubmissionRecords,
+  rememberSiteLanguage,
 } from "../repo";
 import { readEmailChoices, saveEmailChoices } from "../services/notifications";
 import { myReviews } from "../services/reviews";
 import { ownCapCount } from "../services/submissions";
-import { person, Refusal, writer } from "./common";
+import { person, Refusal, siteLanguage, writer } from "./common";
 import { answerInvitation } from "./invitations";
 
 /** Your submissions (and invitations), grouped with what you need to know about each call. */
@@ -211,6 +212,7 @@ export const meRoutes = new Hono<AppEnv>()
       personId: viewer.personId,
       input,
       acting: viewer.acting,
+      siteLanguage: siteLanguage(c),
     });
     return c.json({ answer });
   })
@@ -231,6 +233,9 @@ export const meRoutes = new Hono<AppEnv>()
         bios: input.bios,
       })
       .where(eq(people.id, viewer.personId));
+    // The language of the page the profile was saved on is the language of their mail where
+    // the languages they list name none of the three (mailLanguageFor in packages/schema).
+    await rememberSiteLanguage(db, viewer.personId, siteLanguage(c));
     const after = await getPerson(db, viewer.personId);
     const changed =
       before && after
