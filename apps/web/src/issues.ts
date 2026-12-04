@@ -146,7 +146,13 @@ export function profileRefusals(refused: readonly { path: string }[]): Issue[] {
 export function questionLabel(
   path: string,
   fields: readonly { key: string; label: Record<string, string> }[] | undefined,
+  /**
+   * The label the format gives its abstract ("Rationale of the panel"): an issue about the
+   * abstract is named by it, as the form shows it for that format.
+   */
+  abstract?: Record<string, string>,
 ): Record<string, string> | undefined {
+  if (path === "abstract") return abstract;
   const [list, key] = path.split(".");
   if (list !== "fields" || !key) return undefined;
   return fields?.find((f) => f.key === key)?.label;

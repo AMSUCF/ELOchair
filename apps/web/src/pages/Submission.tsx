@@ -911,8 +911,7 @@ function Editor({
   // questions every format has (how the person takes part, the language, the track, the
   // topics) by the page's own.
   const question = (path: string, issue: Issue) => {
-    const label =
-      questionLabel(path, type?.fields) ?? (path === "abstract" ? type?.abstract.label : undefined);
+    const label = questionLabel(path, type?.fields, type?.abstract.label);
     if (label) return <Localized text={label} fallback={config.defaultLanguage} />;
     const key = baseQuestionKey(issue);
     return key && beforeColon(t(key));

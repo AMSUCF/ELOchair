@@ -151,6 +151,27 @@ describe("the question an issue is about", () => {
     }
   });
 
+  it("names the abstract by the label the format gives it: a panel's rationale", () => {
+    // The live pass of 2026-12-04 saw a panel's list begin with a bare "This is required.":
+    // a panel's abstract is its rationale, and the list says so, as the form does.
+    const rationale = { en: "Rationale of the panel", es: "Justificación del panel" };
+    const named = (lang: (typeof LANGS)[number], code: string, params?: Issue["params"]) => {
+      const label = questionLabel("abstract", fields, rationale);
+      const key = issueMessageKey({ code, params });
+      const sentence = translate(lang, isMessageKey(key) ? key : "issue_generic", params);
+      return `${label ? localizeWithLang(label, lang, "en").text : "?"}: ${sentence}`;
+    };
+    expect(named("en", "required")).toBe("Rationale of the panel: This is required.");
+    expect(named("es", "required")).toBe("Justificación del panel: Este campo es obligatorio.");
+    expect(named("pt", "too_many_words", { count: 151, max: 150 })).toBe(
+      "Rationale of the panel: No máximo 150 palavras (agora 151).",
+    );
+    // Without a format (it was removed from the call) there is no label to say.
+    expect(questionLabel("abstract", fields)).toBeUndefined();
+    // A question of the format's own that happens to be called "abstract" is still found.
+    expect(questionLabel("fields.room", fields, rationale)).toEqual(fields[0]?.label);
+  });
+
   it("is the label the form shows: the reader's language, or else the conference's main one", () => {
     const shown = (path: string, lang: string, fallback = "en") => {
       const label = questionLabel(path, fields);
