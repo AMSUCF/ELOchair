@@ -4,6 +4,7 @@
  * against Postgres, and the policy under dash/mawk and busybox, are in deploy/test/backup-e2e.sh.
  */
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
@@ -38,6 +39,31 @@ const posix = process.platform !== "win32";
 const hasFlock = posix && spawnSync("flock", ["--version"]).status === 0;
 /** The copy off the server is by rsync, which a development machine may not have. */
 const hasRsync = posix && spawnSync("rsync", ["--version"]).status === 0;
+/** Where the tool that computes a SHA-256 is, on this machine. */
+const realSha256sum = posix
+  ? spawnSync("sh", ["-c", "command -v sha256sum"], { encoding: "utf8" }).stdout.trim()
+  : "";
+/**
+ * A directory that holds every command this machine's PATH has except the two that compute a
+ * SHA-256: a machine on which neither is installed.
+ */
+function toolsWithoutHashes(into: string): string {
+  mkdirSync(into);
+  for (const from of PATH.split(":").filter(Boolean)) {
+    let names: string[] = [];
+    try {
+      names = readdirSync(from);
+    } catch {}
+    for (const name of names) {
+      if (name === "sha256sum" || name === "shasum") continue;
+      // The first directory that has a command is the one whose command it is.
+      try {
+        symlinkSync(join(from, name), join(into, name));
+      } catch {}
+    }
+  }
+  return into;
+}
 
 interface Keep {
   hourly: number;
@@ -818,17 +844,44 @@ describe.skipIf(!posix)("deploy/backup.sh: a backup is a dump together with its 
     chmodSync(join(dir, "bin", tool), 0o755);
   };
 
+  /** The SHA-256 of some bytes, and of a file in the app's directory as it is now. */
+  const sha256 = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+  const sumOf = (name: string) => sha256(readFileSync(join(files, name)));
+  /** The same, or null where there is no such file to read (it is gone, or a test broke it). */
+  const sumIfThere = (name: string) => {
+    try {
+      return sumOf(name);
+    } catch {
+      return null;
+    }
+  };
+  /**
+   * A row: a file's name, with the size the file has on the disk unless another is given, and
+   * the SHA-256 of the picture and of its small copy as the app recorded them. Unless a test
+   * says otherwise those are what the files in the app's directory hold when the row is
+   * written; null is a row with none.
+   */
+  type Row =
+    | string
+    | [string, number]
+    | { name: string; bytes?: number; sha?: string | null; smallSha?: string | null };
   /**
    * The table of files as the database holds it now, in the words pg_restore prints for it.
    * The stand-in for pg_dump copies it into the dump, and the stand-in for pg_restore prints
    * it back out of the dump it is handed: so what a dump names is what the table held when the
-   * dump was taken, as with the real tools (which deploy/test/backup-e2e.sh runs). A row is a
-   * file's name, with the size the file has on the disk unless another is given.
+   * dump was taken, as with the real tools (which deploy/test/backup-e2e.sh runs).
+   * `rowsBefore` writes the table as it was before the two columns for the SHA-256.
    */
-  function rows(...entries: (string | [string, number])[]) {
+  const rows = (...entries: Row[]) => writeTable(entries, true);
+  const rowsBefore = (...entries: Row[]) => writeTable(entries, false);
+  function writeTable(entries: Row[], hashes: boolean) {
     const lines = entries.map((entry, i) => {
-      const [name, bytes] =
-        typeof entry === "string" ? [entry, statSync(join(files, entry)).size] : entry;
+      const row = typeof entry === "string" ? { name: entry } : entry;
+      const given = Array.isArray(row) ? { name: row[0], bytes: row[1] } : row;
+      const name = given.name;
+      const bytes = given.bytes ?? statSync(join(files, name)).size;
+      const sha = given.sha === undefined ? sumIfThere(name) : given.sha;
+      const smallSha = given.smallSha === undefined ? sumIfThere(small(name)) : given.smallSha;
       return [
         `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
         "11111111-1111-4111-8111-111111111111",
@@ -843,6 +896,7 @@ describe.skipIf(!posix)("deploy/backup.sh: a backup is a dump together with its 
         "\\N",
         "2027-03-01 10:00:00+00",
         String(i + 1),
+        ...(hashes ? [sha ?? "\\N", smallSha ?? "\\N"] : []),
       ].join("\t");
     });
     writeFileSync(
@@ -854,7 +908,7 @@ describe.skipIf(!posix)("deploy/backup.sh: a backup is a dump together with its 
         "",
         "SET statement_timeout = 0;",
         "",
-        "COPY public.submission_files (id, submission_id, field_key, kind, bytes, width, height, description, storage_name, added_by_person_id, added_at, seq) FROM stdin;",
+        `COPY public.submission_files (id, submission_id, field_key, kind, bytes, width, height, description, storage_name, added_by_person_id, added_at, seq${hashes ? ", sha256, small_sha256" : ""}) FROM stdin;`,
         ...lines,
         "\\.",
         "",
@@ -932,22 +986,23 @@ describe.skipIf(!posix)("deploy/backup.sh: a backup is a dump together with its 
       .reverse();
   const listOf = (t: number) => join(backups, listName(at(t)));
   const named = (t: number) => readFileSync(listOf(t), "utf8").split("\n").filter(Boolean).sort();
-  /** A list's line for a file: its name and its size. */
-  const line = (name: string) => `${name} ${statSync(join(files, name)).size}`;
+  /** A list's line for a file: its name, its size and its SHA-256; or the first two only. */
+  const line = (name: string, hashed = true) =>
+    `${name} ${statSync(join(files, name)).size}${hashed ? ` ${sumOf(name)}` : ""}`;
 
-  it("reads a dump by the names the real table has: the table, the column of a file's name on the disk, and the column of its size", () => {
+  it("reads a dump by the names the real table has: the table, the column of a file's name on the disk, the column of its size, and the two of the SHA-256 of the picture and of its small copy", () => {
     const table = getTableConfig(submissionFiles);
     expect(table.name).toBe("submission_files");
     const columns = table.columns.map((c) => c.name);
-    expect(columns).toContain("storage_name");
-    expect(columns).toContain("bytes");
+    const read = ["storage_name", "bytes", "sha256", "small_sha256"];
+    for (const column of read) expect(columns).toContain(column);
     const script = readFileSync(BACKUP, "utf8");
-    for (const named of ["--table=submission_files", '== "storage_name"', '== "bytes"']) {
+    for (const named of ["--table=submission_files", ...read.map((c) => `== "${c}"`)]) {
       expect(script).toContain(named);
     }
   });
 
-  it("copies the pictures the dump names, each with its small copy, and writes the list of them beside the dump: a name and a size on each line", () => {
+  it("copies the pictures the dump names, each with its small copy, and writes the list of them beside the dump: a name, a size and the SHA-256 the app recorded on each line", () => {
     picture(A);
     put(B, "picture b, which has no small copy");
     rows(A, B);
@@ -962,12 +1017,315 @@ describe.skipIf(!posix)("deploy/backup.sh: a backup is a dump together with its 
     expect(statSync(join(backups, "files", A)).mode & 0o777).toBe(0o600);
     expect(statSync(listOf(NOW)).mode & 0o777).toBe(0o600);
     expect(readdirSync(backups).filter((n) => n.endsWith(".partial"))).toEqual([]);
-    expect(r.out).toContain("with its files (2 files, 3 newly copied)");
-    // The dump is listed with how many files it names, and is healthy with them.
-    expect(backup(["list"]).out.trim()).toMatch(/\.dump {2}\d+ bytes {2}2 files$/);
+    // Each line ends with the SHA-256 of the file, which is the one its row has.
+    expect(named(NOW)).toContain(`${A} ${`picture ${A}`.length} ${sha256(`picture ${A}`)}`);
+    expect(named(NOW)).toContain(`${small(A)} ${`small ${A}`.length} ${sha256(`small ${A}`)}`);
+    expect(r.out).toContain(
+      "with its files (2 files, 3 newly copied, 3 read and held to their SHA-256)",
+    );
+    // The dump is listed with how many files it names, and is healthy with them; both say
+    // that its list has a SHA-256 for each.
+    expect(backup(["list"]).out.trim()).toMatch(
+      /\.dump {2}\d+ bytes {2}2 files, each with its SHA-256$/,
+    );
     expect(backup(["healthy"])).toMatchObject({
       status: 0,
-      out: expect.stringContaining("with the 2 files it names"),
+      out: expect.stringContaining("with the 2 files it names, each with its SHA-256"),
+    });
+  });
+
+  describe.skipIf(!realSha256sum)("each file once, and held to its SHA-256", () => {
+    /** How often a file was read to be hashed, since the last time this was asked. */
+    let counted = 0;
+    const count = () => join(dir, "hashed");
+    const reads = () => {
+      const all = existsSync(count()) ? readFileSync(count(), "utf8").length : 0;
+      const since = all - counted;
+      counted = all;
+      return since;
+    };
+    const keep = keepEnv({ ...OFF, hourly: 4 });
+    /** The same length, and another file. */
+    const damaged = (content: string) => content.replace(/^./, "X");
+
+    beforeEach(() => {
+      counted = 0;
+      // The real tool, which leaves a mark each time it reads a file.
+      stub("sha256sum", [`printf x >> "${count()}"`, `exec "${realSha256sum}" "$@"`].join("\n"));
+    });
+
+    it("a copy is read when it is made and never again by a backup: not every hour, not by the health check, the list or a prune", () => {
+      picture(A);
+      rows(A);
+      const first = backup(["now"], keep);
+      expect(first.out).toContain("(1 files, 2 newly copied, 2 read and held to their SHA-256)");
+      expect(reads()).toBe(2);
+      // An hour later there is one picture more: it is read, and the one from before is not.
+      picture(B);
+      rows(A, B);
+      const second = backup(["now"], keep, NOW + 3600);
+      expect(second.out).toContain("(2 files, 2 newly copied, 2 read and held to their SHA-256)");
+      expect(reads()).toBe(2);
+      expect(named(NOW + 3600)).toEqual([line(A), line(small(A)), line(B), line(small(B))].sort());
+      // And an hour after that nothing is new, and nothing is read: the lists that have
+      // their names say that each copy was held to its SHA-256.
+      const third = backup(["now"], keep, NOW + 7200);
+      expect(third.out).toContain("(2 files, 0 newly copied, 0 read and held to their SHA-256)");
+      expect(reads()).toBe(0);
+      for (const cheap of [["healthy"], ["list"], ["tick"], ["prune"], ["prune", "--dry-run"]]) {
+        expect(backup(cheap, keep, NOW + 7200).status).toBe(0);
+      }
+      expect(reads()).toBe(0);
+      // `verify` is what reads them all: each once, though three lists name the first.
+      const verified = backup(["verify"], keep, NOW + 7200);
+      expect(verified).toMatchObject({ status: 0 });
+      expect(reads()).toBe(4);
+      expect(verified.out).toContain(
+        `${listName(at(NOW))}: whole: 2 copies, 2 checked by SHA-256, 0 by size only, 0 wrong`,
+      );
+      expect(verified.out).toContain(
+        `${listName(at(NOW + 7200))}: whole: 4 copies, 4 checked by SHA-256, 0 by size only, 0 wrong`,
+      );
+      expect(verified.out).toContain("verified: every copy named above is there");
+      // One backup alone, by its name or as the latest: only its own copies are read.
+      expect(backup(["verify", at(NOW)], keep, NOW + 7200)).toMatchObject({ status: 0 });
+      expect(reads()).toBe(2);
+      expect(backup(["verify", "latest"], keep, NOW + 7200)).toMatchObject({ status: 0 });
+      expect(reads()).toBe(4);
+    });
+
+    it("files from before the SHA-256 was recorded are known by size, and every command says so; the first list that names such a copy with a SHA-256 reads it, once", () => {
+      picture(A);
+      picture(B);
+      // The table as it was before the two columns: the list has a name and a size.
+      rowsBefore(A);
+      const before = backup(["now"], keep);
+      expect(before.out).toContain(
+        "(1 files, 2 newly copied, 0 read and held to their SHA-256, 2 known by size only)",
+      );
+      expect(named(NOW)).toEqual([line(A, false), line(small(A), false)].sort());
+      expect(reads()).toBe(0);
+      expect(backup(["healthy"], keep)).toMatchObject({
+        status: 0,
+        out: expect.stringContaining(
+          "with the 1 files it names, 2 of its 2 copies known by size only",
+        ),
+      });
+      expect(backup(["list"], keep).out.trim()).toMatch(
+        /\.dump {2}\d+ bytes {2}1 files, 2 of its 2 copies known by size only$/,
+      );
+      const bySize = backup(["verify"], keep);
+      expect(bySize).toMatchObject({ status: 0 });
+      expect(bySize.out).toContain(
+        "whole: 2 copies, 0 checked by SHA-256, 2 by size only, 0 wrong",
+      );
+      expect(reads()).toBe(0);
+      // The columns are there, and the app has recorded A's SHA-256 since; B's row has none
+      // yet (its picture was stored by a version from before, and the app has not started).
+      rows(A, { name: B, sha: null, smallSha: null });
+      const first = backup(["now"], keep, NOW + 3600);
+      expect(first.out).toContain(
+        "(2 files, 2 newly copied, 2 read and held to their SHA-256, 2 known by size only)",
+      );
+      // A's copies were there: they are not copied again, and are read this once.
+      expect(reads()).toBe(2);
+      expect(named(NOW + 3600)).toEqual(
+        [line(A), line(small(A)), line(B, false), line(small(B), false)].sort(),
+      );
+      expect(backup(["healthy"], keep, NOW + 3600).out).toContain(
+        "with the 2 files it names, 2 of its 4 copies known by size only",
+      );
+      // The next start records B's; its copies are read once, and A's not again.
+      rows(A, B);
+      const second = backup(["now"], keep, NOW + 7200);
+      expect(second.out).toContain("(2 files, 0 newly copied, 2 read and held to their SHA-256)");
+      expect(reads()).toBe(2);
+      expect(backup(["now"], keep, NOW + 10_800).status).toBe(0);
+      expect(reads()).toBe(0);
+      expect(backup(["healthy"], keep, NOW + 10_800).out).toContain(
+        "with the 2 files it names, each with its SHA-256",
+      );
+      // The list from before is still a whole backup, and still puts its files back.
+      const old = backup(["verify", at(NOW)], keep, NOW + 10_800);
+      expect(old).toMatchObject({ status: 0 });
+      expect(old.out).toContain("whole: 2 copies, 0 checked by SHA-256, 2 by size only, 0 wrong");
+      rmSync(join(files, A));
+      const back = backup(["restore-files", at(NOW)], keep, NOW + 10_800);
+      expect(back).toMatchObject({ status: 0 });
+      expect(back.out).toContain("put back 1 files");
+      expect(back.out).toContain("(0 held to their SHA-256, 1 known by size only)");
+    });
+
+    it("a copy from before that is not the file its row names fails the first backup that can tell, and is never replaced: a person says which of the two is damaged", () => {
+      picture(A, "as it was stored");
+      rowsBefore(A);
+      expect(backup(["now"], keep).status).toBe(0);
+      // The copy goes bad on the backup's disk, at its size; the app then records the
+      // SHA-256 of the file it has.
+      const copy = join(backups, "files", A);
+      writeFileSync(copy, damaged("as it was stored"));
+      rows(A);
+      const before = readdirSync(backups).sort();
+      for (const round of [1, 2]) {
+        const r = backup(["tick"], keep, NOW + round * 3600);
+        expect(r.status).not.toBe(0);
+        expect(r.out).toContain(`FAILED: the copy of ${A} that is in`);
+        expect(r.out).toContain("its SHA-256 is not the one recorded for it");
+        expect(r.out).toContain("no older backup was touched");
+        // Nothing was pruned, nothing is half-written, and neither file was touched.
+        expect(readdirSync(backups).sort()).toEqual([...before, "last-failure"].sort());
+        expect(copies()).toEqual([A, small(A)].sort());
+        expect(readFileSync(copy, "utf8")).toBe(damaged("as it was stored"));
+        expect(readFileSync(join(files, A), "utf8")).toBe("as it was stored");
+        const health = backup(["healthy"], keep, NOW + round * 3600);
+        expect(health.status).toBe(1);
+        expect(health.out).toContain("the last backup failed");
+        expect(health.out).toContain(A);
+      }
+      // The operator finds that the app's file is the right one, and takes the copy away.
+      rmSync(copy);
+      const mended = backup(["tick"], keep, NOW + 3 * 3600);
+      expect(mended).toMatchObject({ status: 0 });
+      expect(readFileSync(copy, "utf8")).toBe("as it was stored");
+      expect(backup(["healthy"], keep, NOW + 3 * 3600).status).toBe(0);
+      expect(backup(["verify"], keep, NOW + 3 * 3600).status).toBe(0);
+    });
+
+    it("a copy that goes bad after it was checked is found by verify, which names it and the backups it is in; the health check, which reads no file, does not see it", () => {
+      picture(A, "as it was stored");
+      picture(B);
+      rows(A, B);
+      expect(backup(["now"], keep).status).toBe(0);
+      expect(backup(["now"], keep, NOW + 3600).status).toBe(0);
+      const copy = join(backups, "files", A);
+      writeFileSync(copy, damaged("as it was stored"));
+      expect(backup(["healthy"], keep, NOW + 3600).status).toBe(0);
+      const r = backup(["verify"], keep, NOW + 3600);
+      expect(r.status).toBe(1);
+      for (const t of [NOW, NOW + 3600]) {
+        expect(r.out).toContain(
+          `${listName(at(t))}: ${A} is not the file the list names: its SHA-256 differs`,
+        );
+        expect(r.out).toContain(
+          `${listName(at(t))}: NOT WHOLE: 4 copies, 3 checked by SHA-256, 0 by size only, 1 wrong`,
+        );
+      }
+      expect(r.out).toContain("NOT VERIFIED");
+      expect(r.out).not.toContain("verified: every copy");
+      expect(r.out).not.toContain(`${B} is`);
+      // It reads and changes nothing.
+      expect(readFileSync(copy, "utf8")).toBe(damaged("as it was stored"));
+      expect(existsSync(join(backups, "last-failure"))).toBe(false);
+      // A copy that is gone, and one that is cut short, are said in their own words.
+      rmSync(join(backups, "files", small(A)));
+      writeFileSync(join(backups, "files", B), "cut");
+      const more = backup(["verify", "latest"], keep, NOW + 3600);
+      expect(more.status).toBe(1);
+      expect(more.out).toContain(`${small(A)} is missing`);
+      expect(more.out).toContain(`${B} is 3 bytes, and the list says ${`picture ${B}`.length}`);
+      expect(more.out).toContain(
+        "NOT WHOLE: 4 copies, 1 checked by SHA-256, 0 by size only, 3 wrong",
+      );
+      expect(more.out).not.toContain(listName(at(NOW)));
+    });
+
+    it("a file damaged on the app's disk after it was backed up does not reach the backup; one damaged before it is first copied fails the backup and leaves no copy", () => {
+      picture(A, "as it was stored");
+      rows(A);
+      expect(backup(["now"], keep).status).toBe(0);
+      // The app's file goes bad, at its size. Its copy is there and was checked: it stays.
+      put(A, damaged("as it was stored"));
+      picture(B, "another, as stored");
+      rows(A, B);
+      // What the app recorded when it stored them stands, whatever the files hold now.
+      rows(
+        { name: A, sha: sha256("as it was stored") },
+        { name: B, sha: sha256("another, as stored") },
+      );
+      expect(backup(["now"], keep, NOW + 3600).status).toBe(0);
+      expect(readFileSync(join(backups, "files", A), "utf8")).toBe("as it was stored");
+      expect(backup(["verify"], keep, NOW + 3600).status).toBe(0);
+      // A third picture is damaged before any backup copied it: no copy of it is kept.
+      picture(C, "a third, as stored");
+      rows(
+        { name: A, sha: sha256("as it was stored") },
+        { name: B, sha: sha256("another, as stored") },
+        { name: C, sha: sha256("a third, as stored") },
+      );
+      put(C, damaged("a third, as stored"));
+      const r = backup(["now"], keep, NOW + 7200);
+      expect(r.status).not.toBe(0);
+      expect(r.out).toContain(`FAILED: the copy just made of ${C} is not the file that was stored`);
+      expect(copies()).toEqual([A, small(A), B, small(B)].sort());
+      expect(dumps()).toEqual([at(NOW + 3600), at(NOW)]);
+      expect(backup(["healthy"], keep, NOW + 7200).out).toContain(C);
+    });
+
+    it("restore-files holds what it puts back to its SHA-256: a copy that is not the file the backup names is not put back, and the command fails", () => {
+      picture(A, "as it was stored");
+      picture(B);
+      rows(A, B);
+      expect(backup(["now"], keep).status).toBe(0);
+      for (const name of [A, small(A), B, small(B)]) rmSync(join(files, name));
+      writeFileSync(join(backups, "files", A), damaged("as it was stored"));
+      reads();
+      const r = backup(["restore-files", "latest"], keep);
+      expect(r.status).toBe(1);
+      expect(r.out).toContain(`ERROR: the copy of ${A} is not the file this backup names`);
+      expect(r.out).toContain("it was NOT put back");
+      expect(r.out).toContain("put back 3 files into");
+      expect(r.out).toContain("(3 held to their SHA-256, 0 known by size only)");
+      expect(r.out).toContain("1 could not be put back");
+      expect(reads()).toBe(4);
+      // The app's directory has the three that are right, and nothing else: no file under
+      // the damaged one's name, and nothing half-written.
+      expect(readdirSync(files).sort()).toEqual([small(A), B, small(B)].sort());
+      // With the copy put right (from the copy kept elsewhere, say) it is put back.
+      writeFileSync(join(backups, "files", A), "as it was stored");
+      const again = backup(["restore-files", "latest"], keep);
+      expect(again).toMatchObject({ status: 0 });
+      expect(again.out).toContain("put back 1 files");
+      expect(again.out).toContain("3 were there already, and were not read");
+      expect(readFileSync(join(files, A), "utf8")).toBe("as it was stored");
+      // A line whose third word is no SHA-256 puts nothing back, and says so.
+      rmSync(join(files, A));
+      writeFileSync(listOf(NOW), `${A} ${"as it was stored".length} not-a-sha256\n`);
+      const unread = backup(["restore-files", "latest"], keep);
+      expect(unread.status).toBe(1);
+      expect(unread.out).toContain(`the line for ${A} in ${listName(at(NOW))} cannot be read`);
+      expect(existsSync(join(files, A))).toBe(false);
+    });
+
+    it("where nothing can compute a SHA-256, nothing is taken for checked: a backup that has one to hold a copy to fails, verify and restore-files refuse, and a backup with none to check is taken as before", () => {
+      const without = {
+        ...keep,
+        PATH: `${join(dir, "bin")}:${toolsWithoutHashes(join(dir, "tools"))}`,
+      };
+      rmSync(join(dir, "bin", "sha256sum"));
+      picture(A);
+      rows(A);
+      const r = backup(["now"], without);
+      expect(r.status).not.toBe(0);
+      expect(r.out).toContain(`FAILED: the copy just made of ${A} is not the file that was stored`);
+      expect(r.out).toContain("neither sha256sum nor shasum is installed here");
+      expect(dumps()).toEqual([]);
+      expect(copies()).toEqual([]);
+      expect(backup(["healthy"], without).status).toBe(1);
+      // Rows with no SHA-256 ask for none: that backup is as backups were.
+      rowsBefore(A);
+      expect(backup(["now"], without)).toMatchObject({ status: 0 });
+      const verify = backup(["verify"], without);
+      expect(verify.status).toBe(69);
+      expect(verify.err).toContain("neither sha256sum nor shasum is installed here");
+      expect(verify.out).not.toContain("verified: every copy");
+      // With the tool back a backup with hashes is taken; without it, it is not restored from.
+      rows(A);
+      expect(backup(["now"], keep, NOW + 3600)).toMatchObject({ status: 0 });
+      rmSync(join(files, A));
+      const back = backup(["restore-files", "latest"], without, NOW + 3600);
+      expect(back.status).toBe(1);
+      expect(back.out).toContain("its SHA-256 could not be computed");
+      expect(existsSync(join(files, A))).toBe(false);
     });
   });
 
@@ -1020,7 +1378,7 @@ describe.skipIf(!posix)("deploy/backup.sh: a backup is a dump together with its 
     const second = backup(["now"], keep, NOW + 3600);
     expect(second.status).toBe(0);
     expect(named(NOW + 3600)).toEqual([line(A), line(small(A))].sort());
-    expect(second.out).toContain("(1 files, 0 newly copied)");
+    expect(second.out).toContain("(1 files, 0 newly copied, 0 read and held to their SHA-256)");
     // B's copy stays for the one reason that the first dump names it. C was never copied.
     expect(copies()).toEqual([A, small(A), B, small(B)].sort());
     // When the last dump that names B goes, B's copy goes with it, small copy and all, while
@@ -1049,7 +1407,7 @@ describe.skipIf(!posix)("deploy/backup.sh: a backup is a dump together with its 
     picture(B);
     rows(A, B);
     const r = backup(["now"], {}, NOW + 3600);
-    expect(r.out).toContain("(2 files, 2 newly copied)");
+    expect(r.out).toContain("(2 files, 2 newly copied, 2 read and held to their SHA-256)");
     expect(statSync(copy).mtimeMs).toBe(1_000_000);
     // A copy that was cut short makes the backup no longer whole: the health check names it,
     // and the next round does not wait for the hour to take a whole backup.
@@ -1126,6 +1484,35 @@ describe.skipIf(!posix)("deploy/backup.sh: a backup is a dump together with its 
         said: "1 of the 2 files the new dump names are not in FILES_DIR",
         broken: () => {
           rows(A, [B, 5]);
+          return {};
+        },
+        mended: () => rows(A, B),
+      },
+      {
+        what: "a picture that is not the file that was stored, though it is the size its row says",
+        said: `the copy just made of ${B} is not the file that was stored (its SHA-256 is not the one recorded for it)`,
+        broken: () => {
+          put(B, `PICTURE ${B}`);
+          return {};
+        },
+        mended: () => put(B, `picture ${B}`),
+        skip: !realSha256sum,
+      },
+      {
+        what: "a small copy that is not the file that was stored",
+        said: `the copy just made of ${small(B)} is not the file that was stored`,
+        broken: () => {
+          put(small(B), `SMALL ${B}`);
+          return {};
+        },
+        mended: () => put(small(B), `small ${B}`),
+        skip: !realSha256sum,
+      },
+      {
+        what: "a row whose SHA-256 is not one",
+        said: "could not be read out of it",
+        broken: () => {
+          rows(A, { name: B, sha: "0".repeat(63) });
           return {};
         },
         mended: () => rows(A, B),
@@ -1486,7 +1873,7 @@ describe.skipIf(!posix)("deploy/backup.sh: a backup is a dump together with its 
     // called.
     expect(copies()).toEqual([A, small(A)].sort());
     expect(backup(["list"], {}, NOW + 3 * 3600).out).toMatch(
-      /before-the-deadline\.dump {2}\d+ bytes {2}1 files {2}\(set aside\)/,
+      /before-the-deadline\.dump {2}\d+ bytes {2}1 files, each with its SHA-256 {2}\(set aside\)/,
     );
     // And with the app's volume lost, the backup that was set aside puts its picture back.
     rmSync(join(files, A));
@@ -1664,14 +2051,21 @@ describe.skipIf(!posix)(
     const B = `${"b".repeat(32)}.jpg`;
     const C = `${"c".repeat(32)}.webp`;
     const SMALL = `${"a".repeat(32)}-small.webp`;
-    /** A list: each file by its name, at the size its copy has here unless another is given. */
-    const list = (name: string, names: (string | [string, number])[]) =>
+    /**
+     * A list: each file by its name, at the size its copy has here unless another is given;
+     * and with a third member, the SHA-256 the line ends with.
+     */
+    const list = (name: string, names: (string | [string, number] | [string, number, string])[]) =>
       writeFileSync(
         join(dir, `${name}.files`),
         names
-          .map((n) => (typeof n === "string" ? `${n} ${n.length}\n` : `${n[0]} ${n[1]}\n`))
+          .map((n) => (typeof n === "string" ? `${n} ${n.length}\n` : `${n.join(" ")}\n`))
           .join(""),
       );
+    /** Every copy holds its own name: this is the SHA-256 of the copy of that name. */
+    const sha = (name: string) => createHash("sha256").update(name).digest("hex");
+    /** A list's entry for a copy as it is here, with its SHA-256. */
+    const hashed = (name: string): [string, number, string] => [name, name.length, sha(name)];
     const run = (args: string[], env: Record<string, string> = {}) => {
       const r = spawnSync("sh", [UNUSED, ...args], { env: { PATH, ...env }, encoding: "utf8" });
       return { status: r.status, out: r.stdout.split("\n").filter(Boolean).sort() };
@@ -1752,10 +2146,143 @@ describe.skipIf(!posix)(
       expect(missing("unsized")).toEqual({ status: 0, out: [A] });
       expect(missing("wordy")).toEqual({ status: 0, out: [A] });
       expect(missing("no-such-list").status).toBe(66);
-      // And the lists that are whole, by name.
-      expect(run(["complete", dir])).toEqual({ status: 0, out: ["empty.files", "whole.files"] });
+      // A line may end with the file's SHA-256, and with nothing else: sixty-four digits.
+      list("hashed", [hashed(A), hashed(SMALL)]);
+      list("mixed", [hashed(A), B]);
+      list("hashed-short", [[B, B.length + 1, sha(B)]]);
+      list("short-hash", [[A, A.length, sha(A).slice(1)]]);
+      list("long-hash", [[A, A.length, `${sha(A)}0`]]);
+      list("capital-hash", [[A, A.length, sha(A).toUpperCase()]]);
+      writeFileSync(join(dir, "wordier.files"), `${A} ${A.length} ${sha(A)} more\n`);
+      expect(missing("hashed")).toEqual({ status: 0, out: [] });
+      expect(missing("mixed")).toEqual({ status: 0, out: [] });
+      expect(missing("hashed-short")).toEqual({ status: 0, out: [B] });
+      for (const unread of ["short-hash", "long-hash", "capital-hash", "wordier"]) {
+        expect(missing(unread)).toEqual({ status: 0, out: [A] });
+      }
+      // And the lists that are whole, by name: each with "sha256" where it has a SHA-256 for
+      // every file it names, and "size" where one of its files is known by its size only.
+      expect(run(["complete", dir])).toEqual({
+        status: 0,
+        out: ["empty.files sha256", "hashed.files sha256", "mixed.files size", "whole.files size"],
+      });
+      // Going by names and sizes, these read no file: a copy that went bad at its size is
+      // still "there". That is what `verify` is for.
+      writeFileSync(join(dir, "files", A), A.replace(/^./, "X"));
+      expect(missing("hashed")).toEqual({ status: 0, out: [] });
+      expect(run(["complete", dir]).out).toContain("hashed.files sha256");
       rmSync(join(dir, "files"), { recursive: true });
-      expect(run(["complete", dir])).toEqual({ status: 0, out: ["empty.files"] });
+      expect(run(["complete", dir])).toEqual({ status: 0, out: ["empty.files sha256"] });
+    });
+
+    it.skipIf(!realSha256sum)(
+      "verify reads every copy the lists name and holds it to its size and its SHA-256: it prints what is wrong, says which copies it could check by size only, and fails",
+      () => {
+        const D = `${"d".repeat(32)}.png`;
+        const verify = (...more: string[]) => {
+          const r = spawnSync("sh", [UNUSED, "verify", dir, ...more], {
+            env: { PATH },
+            encoding: "utf8",
+          });
+          return { status: r.status, out: r.stdout.split("\n").filter(Boolean), err: r.stderr };
+        };
+        // With no list at all nothing says what should be there: that is not a pass.
+        expect(verify()).toMatchObject({
+          status: 1,
+          out: [expect.stringContaining("there is no list of files here")],
+        });
+        list("elochair-20270310T100000Z", [hashed(A), hashed(SMALL), hashed(B)]);
+        list("elochair-20270310T110000Z", [hashed(A), C]);
+        list("empty", []);
+        expect(verify()).toEqual({
+          status: 0,
+          out: [
+            "elochair-20270310T100000Z.files: whole: 3 copies, 3 checked by SHA-256, 0 by size only, 0 wrong",
+            "elochair-20270310T110000Z.files: whole: 2 copies, 1 checked by SHA-256, 1 by size only, 0 wrong",
+            "empty.files: whole: 0 copies, 0 checked by SHA-256, 0 by size only, 0 wrong",
+          ],
+          err: "",
+        });
+        // One list alone.
+        expect(verify(join(dir, "elochair-20270310T110000Z.files")).out).toEqual([
+          "elochair-20270310T110000Z.files: whole: 2 copies, 1 checked by SHA-256, 1 by size only, 0 wrong",
+        ]);
+        expect(verify(join(dir, "no-such.files")).status).toBe(66);
+        // A copy that went bad at its size: only a SHA-256 can tell, and where the list has
+        // none for it (C), nothing can.
+        writeFileSync(join(dir, "files", A), A.replace(/^./, "X"));
+        writeFileSync(join(dir, "files", C), C.replace(/^./, "X"));
+        expect(verify()).toMatchObject({
+          status: 1,
+          out: [
+            `elochair-20270310T100000Z.files: ${A} is not the file the list names: its SHA-256 differs`,
+            "elochair-20270310T100000Z.files: NOT WHOLE: 3 copies, 2 checked by SHA-256, 0 by size only, 1 wrong",
+            `elochair-20270310T110000Z.files: ${A} is not the file the list names: its SHA-256 differs`,
+            "elochair-20270310T110000Z.files: NOT WHOLE: 2 copies, 0 checked by SHA-256, 1 by size only, 1 wrong",
+            "empty.files: whole: 0 copies, 0 checked by SHA-256, 0 by size only, 0 wrong",
+          ],
+        });
+        writeFileSync(join(dir, "files", A), A);
+        // Everything else that can be wrong with a list or a copy, each in its own words: a
+        // copy that is gone, cut short, a link, unreadable, and lines that are no lines.
+        const linked = `${"9".repeat(32)}.png`;
+        symlinkSync(join(dir, "files", A), join(dir, "files", linked));
+        list("wrong", [
+          hashed(D),
+          [B, B.length + 1, sha(B)],
+          [linked, A.length, sha(A)],
+          ["notes.txt", 9, sha("notes.txt")],
+          [A, A.length, "not-a-sha256"],
+        ]);
+        expect(verify(join(dir, "wrong.files"))).toMatchObject({
+          status: 1,
+          out: [
+            `wrong.files: ${D} is missing`,
+            `wrong.files: ${B} is ${B.length} bytes, and the list says ${B.length + 1}`,
+            `wrong.files: ${linked} is missing`,
+            `wrong.files: a line that cannot be read: notes.txt 9 ${sha("notes.txt")}`,
+            `wrong.files: a line that cannot be read: ${A} ${A.length} not-a-sha256`,
+            "wrong.files: NOT WHOLE: 5 copies, 0 checked by SHA-256, 0 by size only, 5 wrong",
+          ],
+        });
+        if (process.getuid?.() !== 0) {
+          chmodSync(join(dir, "files", B), 0o000);
+          expect(verify(join(dir, "elochair-20270310T100000Z.files")).out).toContain(
+            `elochair-20270310T100000Z.files: ${B} could not be read`,
+          );
+          chmodSync(join(dir, "files", B), 0o644);
+        }
+        // The SHA-256 of one file, as verify computes it.
+        const one = spawnSync("sh", [UNUSED, "sha256", join(dir, "files", A)], {
+          env: { PATH },
+          encoding: "utf8",
+        });
+        expect(one).toMatchObject({ status: 0, stdout: `${sha(A)}\n` });
+        expect(
+          spawnSync("sh", [UNUSED, "sha256", join(dir, "files", "none")], { env: { PATH } }).status,
+        ).toBe(66);
+      },
+    );
+
+    it("where neither sha256sum nor shasum is installed, verify says so and fails: nothing is taken for checked, with or without a SHA-256 in the lists", () => {
+      const tools = toolsWithoutHashes(join(dir, "tools"));
+      list("elochair-20270310T100000Z", [hashed(A)]);
+      list("elochair-20270310T110000Z", [B]);
+      for (const args of [
+        ["verify", dir],
+        ["verify", dir, join(dir, "elochair-20270310T110000Z.files")],
+        ["sha256", join(dir, "files", A)],
+      ]) {
+        const r = spawnSync("sh", [UNUSED, ...args], { env: { PATH: tools }, encoding: "utf8" });
+        expect(r.status).toBe(69);
+        expect(r.stdout).toBe("");
+        expect(r.stderr).toContain("neither sha256sum nor shasum is installed here");
+      }
+      // What reads no file goes on as it did.
+      expect(run(["complete", dir], { PATH: tools })).toEqual({
+        status: 0,
+        out: ["elochair-20270310T100000Z.files sha256", "elochair-20270310T110000Z.files size"],
+      });
     });
 
     it("lets the policy take a whole backup only for a newer whole one, and the other dumps as they always went", () => {
@@ -1801,6 +2328,10 @@ describe.skipIf(!posix)(
         ["missing", dir],
         ["complete"],
         ["prune", dir, "more"],
+        ["verify"],
+        ["verify", dir, "a", "b"],
+        ["sha256"],
+        ["sha256", dir, "more"],
       ]) {
         expect(run(args)).toEqual({ status: 64, out: [] });
       }
