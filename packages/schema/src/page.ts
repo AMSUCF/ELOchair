@@ -71,7 +71,19 @@ export const PageRun = z
   .strict();
 export type PageRun = z.infer<typeof PageRun>;
 
-const Runs = z.array(PageRun).min(1).max(PAGE.runs);
+/** A character that shows: not a space of any kind, and not one that is never drawn. */
+const SHOWS = /(?!\p{Default_Ignorable_Code_Point})\S/u;
+
+/**
+ * The runs of one paragraph or one item of a list. Together they say something: runs of
+ * spaces alone are no text (a body in the main language could otherwise be there and be
+ * blank). A run of spaces between two runs of words is part of the text, and stays.
+ */
+const Runs = z
+  .array(PageRun)
+  .min(1)
+  .max(PAGE.runs)
+  .refine((runs) => SHOWS.test(runs.map((run) => run.text).join("")), "text that shows");
 
 /** A paragraph, or a list with bullets or numbers. */
 export const PageBlock = z.discriminatedUnion("type", [

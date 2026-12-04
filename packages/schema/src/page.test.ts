@@ -300,6 +300,54 @@ describe("a conference's page", () => {
     ).toBe(true);
   });
 
+  it("takes no text that shows nothing: a paragraph or an item of a list made of spaces only is refused, and spaces between styled words stay", () => {
+    const text = (runs: unknown) =>
+      withSection({ kind: "text", anchor: "more", body: { en: [{ type: "p", runs }] } });
+    for (const blank of [" ", "   ", "\u00a0", " \u00a0 ", "\u2003"]) {
+      expect(refused(text([{ text: blank }])), JSON.stringify(blank)).toBe(true);
+      expect(
+        refused(text([{ text: blank, bold: true }, { text: blank }])),
+        JSON.stringify(blank),
+      ).toBe(true);
+      expect(
+        refused(
+          withSection({
+            kind: "text",
+            anchor: "more",
+            body: { en: [{ type: "ul", items: [[{ text: "one" }], [{ text: blank }]] }] },
+          }),
+        ),
+        JSON.stringify(blank),
+      ).toBe(true);
+      expect(
+        refused(withSection({ kind: "list", anchor: "more", items: [{ en: [{ text: blank }] }] })),
+        JSON.stringify(blank),
+      ).toBe(true);
+      // A body in another language is held to the same.
+      expect(
+        refused(
+          withSection({
+            kind: "text",
+            anchor: "more",
+            body: {
+              en: [{ type: "p", runs: [{ text: "Words." }] }],
+              es: [{ type: "p", runs: [{ text: blank }] }],
+            },
+          }),
+        ),
+        JSON.stringify(blank),
+      ).toBe(true);
+    }
+    // A space between two styled words is part of the text.
+    expect(
+      refused(
+        text([{ text: "bold", bold: true }, { text: " " }, { text: "italic", italic: true }]),
+      ),
+    ).toBe(false);
+    expect(refused(text([{ text: " leading and trailing spaces stay as typed " }]))).toBe(false);
+    expect(refused(text([{ text: "—" }]))).toBe(false);
+  });
+
   it("says what is wrong with a page for its conference: a text without the main language, a language the conference's texts are not written in, a format the call does not take, a picture it does not hold, and too much", () => {
     const page = ConferencePage.parse({
       sections: [
