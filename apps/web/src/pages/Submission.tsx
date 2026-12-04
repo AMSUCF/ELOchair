@@ -53,7 +53,7 @@ import {
   RestoredNotice,
 } from "../forms";
 import { LANG_NAMES, useT } from "../i18n";
-import { questionLabel } from "../issues";
+import { baseQuestionKey, beforeColon, questionLabel, withFieldKinds } from "../issues";
 import { contribStatusKey, contribTone, modeKey, selfIdKey } from "../labels";
 import { capSentence, peopleStanding, roleName, withLeadName } from "../roles";
 import { nobodySignedIn, SignInHere } from "../signIn";
@@ -864,15 +864,22 @@ function Editor({
   const locked = busy || stale;
   // The list of problems names the lead as the format does ("Lead artist"). One list for as
   // long as the problems are the same, so that it takes the focus once.
+  // And an answer of the wrong kind is told what kind its question takes (a link, a number).
   const shownIssues = useMemo(
-    () => withLeadName(issues, lang, config.defaultLanguage, type),
+    () => withFieldKinds(withLeadName(issues, lang, config.defaultLanguage, type), type?.fields),
     [issues, lang, config.defaultLanguage, type],
   );
-  // And an issue about a question of the format's own form by that question's label, as the
-  // form shows it: two answers that are both missing are otherwise two lines of the same words.
-  const question = (path: string) => {
-    const label = questionLabel(path, type?.fields);
-    return label && <Localized text={label} fallback={config.defaultLanguage} />;
+  // And an issue about a question by that question's label, as the form shows it: two answers
+  // that are both missing are otherwise two lines of the same words. A question of the
+  // format's own form and the abstract by the labels the configuration gives them, the
+  // questions every format has (how the person takes part, the language, the track, the
+  // topics) by the page's own.
+  const question = (path: string, issue: Issue) => {
+    const label =
+      questionLabel(path, type?.fields) ?? (path === "abstract" ? type?.abstract.label : undefined);
+    if (label) return <Localized text={label} fallback={config.defaultLanguage} />;
+    const key = baseQuestionKey(issue);
+    return key && beforeColon(t(key));
   };
 
   return (
@@ -1061,7 +1068,7 @@ function Editor({
                 value={form.fields[f.key]}
                 lang={form.language}
                 config={config}
-                issues={issues}
+                issues={shownIssues}
                 onChange={(v) => {
                   const next = { ...form.fields };
                   if (v === undefined || v === "") delete next[f.key];

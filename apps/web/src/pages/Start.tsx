@@ -7,6 +7,7 @@ import { hasMinimum } from "../format";
 import { startingFormat } from "../formats";
 import { ErrorSummary } from "../forms";
 import { LANG_NAMES, useT } from "../i18n";
+import { baseQuestionKey, beforeColon } from "../issues";
 import { modeKey } from "../labels";
 import { capSentence, roleName, startPeopleSentence } from "../roles";
 import { nobodySignedIn, SignInForm, useHere } from "../signIn";
@@ -244,7 +245,14 @@ function StartForm({ config: c, slug }: { config: ConferenceConfig; slug: string
     <>
       <StartTop config={c} />
       <form onSubmit={start} className="stack wide" noValidate>
-        <ErrorSummary issues={issues} title={t("editErrors")} />
+        <ErrorSummary
+          issues={issues}
+          title={t("editErrors")}
+          where={(_, issue) => {
+            const key = baseQuestionKey(issue);
+            return key && beforeColon(t(key));
+          }}
+        />
         {/* The format that is chosen, and the way to another. The others are not on the page:
           the rest of the form follows at once. */}
         <fieldset className="format-chosen">

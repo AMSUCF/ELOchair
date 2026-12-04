@@ -360,6 +360,25 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   filesFailed:
     "Algo falló en el sitio, no en tu imagen, y no se hizo nada. Inténtalo de nuevo dentro de unos minutos; si vuelve a pasar, escribe a {email}.",
   issue_generic: "Revisa este valor.",
+  // La misma frase que tiene la ficha de una persona para su enlace (entryLinkInvalid).
+  issue_wrong_kind_url:
+    "Escribe una sola dirección web completa que empiece por https://, como https://example.org/portafolio, sin nombre de usuario ni contraseña.",
+  issue_wrong_kind_number: "Escribe un número.",
+  issue_unknown_option: "Elige una de las respuestas que se ofrecen.",
+  issue_unknown_track: "Elige uno de los ejes del congreso, o ninguno.",
+  issue_unknown_topic: "Elige entre los temas del congreso.",
+  issue_unknown_type: "Elige uno de los formatos del congreso.",
+  issue_profile_name_required: "Escribe tu nombre.",
+  issue_profile_name_invalid:
+    "Este nombre no se puede guardar así. Usa una sola línea con al menos una letra o un número, como máximo {max} caracteres, sin caracteres de formato ocultos.",
+  issue_profile_affiliation_invalid:
+    "Esta institución no se puede guardar así. Usa una sola línea con al menos una letra o un número, como máximo {max} caracteres, sin caracteres de formato ocultos.",
+  issue_profile_pronouns_invalid:
+    "Estos pronombres no se pueden guardar así. Usa una sola línea con al menos una letra, como máximo {max} caracteres, sin caracteres de formato ocultos.",
+  issue_profile_orcid:
+    "Un identificador ORCID son cuatro grupos de cuatro cifras separados por guiones, como 0000-0002-1825-0097. El último carácter puede ser una X.",
+  issue_profile_bio_invalid:
+    "Esta biografía no se puede guardar así. Usa texto sin formato, de {max} caracteres como máximo.",
   issue_choose_country: "Elige un país de la lista o deja el campo vacío.",
   issue_choose_language:
     "Elige un idioma de la lista, o escribe su nombre o su código ISO 639 y pulsa Añadir. Para no añadir ninguno, vacía el campo.",

@@ -348,6 +348,25 @@ export const submissionEn = {
   filesFailed:
     "Something went wrong on the site, not with your picture, and nothing was done. Try again in a few minutes; if it happens again, write to {email}.",
   issue_generic: "Check this value.",
+  // The same sentence as a person's card has for its link (entryLinkInvalid).
+  issue_wrong_kind_url:
+    "Enter one whole web address that starts with https://, such as https://example.org/portfolio, with no user name or password in it.",
+  issue_wrong_kind_number: "Enter a number.",
+  issue_unknown_option: "Choose one of the answers offered.",
+  issue_unknown_track: "Choose one of the conference's tracks, or none.",
+  issue_unknown_topic: "Choose among the conference's topics.",
+  issue_unknown_type: "Choose one of the conference's formats.",
+  issue_profile_name_required: "Enter your name.",
+  issue_profile_name_invalid:
+    "This name cannot be saved as written. Use one line with at least one letter or digit, at most {max} characters, without hidden formatting characters.",
+  issue_profile_affiliation_invalid:
+    "This affiliation cannot be saved as written. Use one line with at least one letter or digit, at most {max} characters, without hidden formatting characters.",
+  issue_profile_pronouns_invalid:
+    "These pronouns cannot be saved as written. Use one line with at least one letter, at most {max} characters, without hidden formatting characters.",
+  issue_profile_orcid:
+    "An ORCID iD is four groups of four digits with a hyphen between the groups, such as 0000-0002-1825-0097. The last character can be an X.",
+  issue_profile_bio_invalid:
+    "This bio cannot be saved as written. Use plain text of at most {max} characters.",
   issue_choose_country: "Choose a country from the list, or leave the field empty.",
   issue_choose_language:
     "Choose a language from the list, or type its name or its ISO 639 code and press Add. To add none, clear the field.",

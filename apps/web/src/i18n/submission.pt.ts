@@ -358,6 +358,25 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   filesFailed:
     "Algo falhou no sítio, não na sua imagem, e nada foi feito. Tente de novo dentro de alguns minutos; se voltar a acontecer, escreva para {email}.",
   issue_generic: "Verifique este valor.",
+  // A mesma frase que a ficha de uma pessoa tem para a sua ligação (entryLinkInvalid).
+  issue_wrong_kind_url:
+    "Escreva um só endereço web completo que comece por https://, como https://example.org/portefolio, sem nome de utilizador nem palavra-passe.",
+  issue_wrong_kind_number: "Escreva um número.",
+  issue_unknown_option: "Escolha uma das respostas oferecidas.",
+  issue_unknown_track: "Escolha um dos eixos do congresso, ou nenhum.",
+  issue_unknown_topic: "Escolha entre os temas do congresso.",
+  issue_unknown_type: "Escolha um dos formatos do congresso.",
+  issue_profile_name_required: "Escreva o seu nome.",
+  issue_profile_name_invalid:
+    "Este nome não pode ser guardado assim. Use uma só linha com pelo menos uma letra ou um algarismo, no máximo {max} caracteres, sem caracteres de formatação ocultos.",
+  issue_profile_affiliation_invalid:
+    "Esta instituição não pode ser guardada assim. Use uma só linha com pelo menos uma letra ou um algarismo, no máximo {max} caracteres, sem caracteres de formatação ocultos.",
+  issue_profile_pronouns_invalid:
+    "Estes pronomes não podem ser guardados assim. Use uma só linha com pelo menos uma letra, no máximo {max} caracteres, sem caracteres de formatação ocultos.",
+  issue_profile_orcid:
+    "Um identificador ORCID são quatro grupos de quatro algarismos separados por hífenes, como 0000-0002-1825-0097. O último carácter pode ser um X.",
+  issue_profile_bio_invalid:
+    "Esta biografia não pode ser guardada assim. Use texto simples, com {max} caracteres no máximo.",
   issue_choose_country: "Escolha um país da lista ou deixe o campo vazio.",
   issue_choose_language:
     "Escolha um idioma da lista, ou escreva o nome ou o código ISO 639 e prima Acrescentar. Para não acrescentar nenhum, esvazie o campo.",

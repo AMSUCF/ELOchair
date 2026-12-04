@@ -11,6 +11,7 @@ import { useNavigate } from "react-router";
 import { api, type EmailChoices, type Issue, type Me, type Profile } from "../api";
 import { describedBy, ErrorSummary, FieldError, fieldId, RestoredNotice } from "../forms";
 import { LANG_NAMES, type Lang, useT } from "../i18n";
+import { profileProblems, profileRefusals } from "../issues";
 import { conferenceRoleKey } from "../labels";
 import {
   asLanguageCode,
@@ -518,7 +519,8 @@ function ProfileForm({
     e.preventDefault();
     // Nothing to save, or a save is on its way: nothing is sent. Enter in a field comes here too.
     if (busy || !changed) return;
-    const problems: Issue[] = [];
+    // No name, or an ORCID iD that has not the form of one: said here, each in its own words.
+    const problems: Issue[] = profileProblems(form);
     // A country is sent as its code. Text that names none is not sent; a code that was saved
     // before the field had its list, and has no name here, stays as long as it is not changed.
     if (form.country && form.country !== base.country && !countryCode(form.country, lang)) {
@@ -559,9 +561,10 @@ function ProfileForm({
       // The frame shows the name: it asks for it again.
       menuChanged();
     } else {
+      // One line for each value the server refused, saying what that value takes.
       const body = res.body as { issues?: { path: string; message: string }[] } | null;
-      setIssues((body?.issues ?? []).map((i) => ({ path: i.path, code: "generic" })));
-      setMessage("");
+      setIssues(profileRefusals(body?.issues ?? []));
+      setMessage(body?.issues?.length ? "" : t("errorGeneric"));
     }
   }
 
