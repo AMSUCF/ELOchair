@@ -362,19 +362,26 @@ export async function seedSiteLanguage(
  */
 export async function fillSiteLanguages(db: Db): Promise<void> {
   const known = sql`('en', 'es', 'pt')`;
+  // Only the rows it has a language for are written: on a database this version has always
+  // run on, that is none.
   await db.execute(sql`
-    update people p set site_language = coalesce(
-      (select t.lang from login_tokens t
-        where t.email = p.email and t.used_at is not null and t.lang in ${known}
-        order by t.used_at desc limit 1),
-      (select r.lang from role_invitations r
-        where r.person_id = p.id and r.lang in ${known}
-        order by r.created_at desc limit 1),
-      (select i.lang from invitation_tokens i
-        where i.person_id = p.id and i.lang in ${known}
-        order by i.created_at desc limit 1)
-    )
-    where p.site_language is null
+    update people p set site_language = found.lang
+    from (
+      select q.id, coalesce(
+        (select t.lang from login_tokens t
+          where t.email = q.email and t.used_at is not null and t.lang in ${known}
+          order by t.used_at desc limit 1),
+        (select r.lang from role_invitations r
+          where r.person_id = q.id and r.lang in ${known}
+          order by r.created_at desc limit 1),
+        (select i.lang from invitation_tokens i
+          where i.person_id = q.id and i.lang in ${known}
+          order by i.created_at desc limit 1)
+      ) as lang
+      from people q
+      where q.site_language is null
+    ) found
+    where found.id = p.id and found.lang is not null and p.site_language is null
   `);
 }
 
