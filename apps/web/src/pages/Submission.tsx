@@ -42,6 +42,7 @@ import {
 } from "../api";
 import { dropEntryText, PersonEntry, sweepEntryTexts } from "../entries";
 import { FilesField, SessionEnded, sweepPictureTexts } from "../files";
+import { FormAnswers } from "../formAnswers";
 import { deadlineText, hasMinimum, numberLimits, ownTime } from "../format";
 import {
   cleanName,
@@ -1969,6 +1970,10 @@ function ReadOnly({
           <p className="prose" lang={sub.language}>
             {sub.abstract}
           </p>
+          {/* Someone who has confirmed reads everything its owner entered on the form, as
+              they read the abstract: the answers to the format's own questions, with their
+              pictures. Someone who is only invited is shown what they were before. */}
+          {sub.view === "submitter" && <FormAnswers sub={sub} config={config} />}
           <h2>{t("editPeople")}</h2>
           <p className="meta">
             {t(

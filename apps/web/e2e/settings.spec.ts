@@ -1558,6 +1558,64 @@ test.describe("conference settings", () => {
     const fileOf = (key: string) => mine.files.find((f) => f.fieldKey === key)?.id ?? "";
     expect(mine.files.map((f) => f.fieldKey).sort()).toEqual(["diagram", "images"]);
 
+    // Someone else on the proposal (the user tests of 2026-12-04, problem 8: a panelist who
+    // had confirmed could read the panel's rationale, and neither the answers to the
+    // format's own questions nor the pictures). The owner adds the conference's other test
+    // author, who answers in the app.
+    const NOTES = "One socket, low light.";
+    await chair.getByRole("button", { name: "Add a person" }).click();
+    await chair.getByLabel("Email", { exact: true }).fill(`${ROOM}.author2@testpeople.invalid`);
+    await chair.getByLabel("Name (optional)").fill("Second on the work");
+    await chair.getByRole("button", { name: "Send invitation", exact: true }).click();
+    await expect(chair.locator(".people > li")).toHaveCount(2);
+    await chair.getByRole("button", { name: "Return to yourself" }).click();
+    await expect(chair).toHaveURL(new RegExp(`/en/c/${ROOM}/test-users$`));
+    await chair.getByRole("button", { name: "View as Test author 2" }).click();
+    await expect(chair.locator(".acting-bar")).toContainText("Viewing as Test author 2");
+    await chair.goto(proposal);
+    // Only invited: what such a person was shown before, and no more. The abstract and the
+    // people; nothing of the format's own questions.
+    await expect(
+      chair.getByText("You have been invited to take part in this proposal."),
+    ).toBeVisible();
+    await expect(chair.getByRole("heading", { level: 2, name: "People" })).toBeVisible();
+    for (const heading of ["Technical notes", "Pictures of the work", "A diagram of the space"]) {
+      await expect(chair.getByRole("heading", { level: 2, name: heading })).toHaveCount(0);
+    }
+    await expect(chair.getByText(NOTES)).toHaveCount(0);
+    await expect(chair.locator("main img")).toHaveCount(0);
+    for (const box of await chair.getByRole("checkbox", { name: /^I accept:/ }).all()) {
+      await box.check();
+    }
+    await chair.getByRole("button", { name: "Confirm my participation" }).click();
+    await expect(chair.getByText("You are confirmed. The owner has been told.")).toBeVisible();
+    // Confirmed: everything the owner entered on the form, to read, as the abstract is. The
+    // answer that was typed, and each picture under its question with what it is said to
+    // show, a way to see it larger and a way to save it.
+    await expect(chair.getByRole("heading", { level: 2, name: "Technical notes" })).toBeVisible();
+    await expect(chair.getByText(NOTES)).toBeVisible();
+    for (const [heading, alt] of [
+      ["Pictures of the work", STILL],
+      ["A diagram of the space", PLAN],
+    ] as const) {
+      await expect(chair.getByRole("heading", { level: 2, name: heading })).toBeVisible();
+      await expect(chair.getByRole("img", { name: alt })).toBeVisible();
+      await expectTouchTarget(chair.getByRole("link", { name: `Save this picture: ${alt}` }));
+      await expectTouchTarget(chair.getByRole("button", { name: `Show larger: ${alt}` }));
+    }
+    await expect(chair.getByText("In person", { exact: true })).toBeVisible();
+    // To read, and not to change: no field to type into but their own card's, no picture to
+    // add or to remove.
+    await expect(chair.getByLabel("Technical notes")).toHaveCount(0);
+    await expect(chair.getByRole("button", { name: "Add this picture" })).toHaveCount(0);
+    await expect(chair.getByRole("button", { name: /^Remove: / })).toHaveCount(0);
+    await expect(chair.getByLabel("Choose a picture")).toHaveCount(0);
+    await expect(chair.getByRole("button", { name: "Save draft" })).toHaveCount(0);
+    await expect(chair.getByRole("button", { name: "Save changes" })).toHaveCount(0);
+    await expectAccessibleInBothThemes(chair);
+    await expectNoHorizontalScroll(chair);
+    await expectFitsLargeText("Test author 2");
+
     // The chair, on the proposal's page: the pictures inside the page, under their fields,
     // each with what it is said to show, and a way to save one.
     await chair.getByRole("button", { name: "Return to yourself" }).click();
