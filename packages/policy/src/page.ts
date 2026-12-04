@@ -1,4 +1,10 @@
-import { type ConferencePage, type FileKind, pageImageIds } from "@elochair/schema";
+import {
+  type ConferenceLook,
+  type ConferencePage,
+  type FileKind,
+  type LookBase,
+  pageImageIds,
+} from "@elochair/schema";
 import { actingPerson, isConferenceChair, type PersonViewer, PUBLIC, type Viewer } from "./viewer";
 
 /*
@@ -14,12 +20,15 @@ import { actingPerson, isConferenceChair, type PersonViewer, PUBLIC, type Viewer
  * - **The draft**, the page that was published before, and everything about who changed what
  *   are for the same chairs, in person, and nobody else: an agent is given the published page
  *   only.
- * - **A picture** is public only while the published page of a public conference uses it:
- *   only then is the answer the same for everyone, and only then may it be kept by a browser
- *   or by anything on the way. A chair in person is also given the pictures no published page
- *   uses (the draft's, the previous page's, one that was just added and is not placed yet),
- *   and whoever may see a draft conference the pictures of its page: each as an answer of
- *   their own, which nothing keeps (pageImageAccess).
+ * - **A picture** is public only while a public conference shows it to everyone: its
+ *   published page uses it, or its look has it as its logo. Only then is the answer the same
+ *   for everyone, and only then may it be kept by a browser or by anything on the way. A chair
+ *   in person is also given the pictures no published page uses (the draft's, the previous
+ *   page's, one that was just added and is not placed yet), and whoever may see a draft
+ *   conference the pictures of its page: each as an answer of their own, which nothing keeps
+ *   (pageImageAccess).
+ * - **The look** (spec 06, step 3) is read by everyone who may see the conference, and changed
+ *   by the same chairs, in person.
  */
 
 /** A chair of the conference, in person: who may change its page and read its draft. */
@@ -51,6 +60,8 @@ export type PageRecord = {
   /** Whether the draft is the published page, to the letter. */
   draftIsPublished: boolean;
   images: PageImage[];
+  /** The picture the conference's look has as its logo, if it has one. */
+  logo?: string | null;
 };
 
 /** A picture the conference added for its page, as the server holds it. */
@@ -163,9 +174,57 @@ export function projectPageDraft(viewer: Viewer, rec: PageRecord): PageDraftView
 export type PageImageAccess = "public" | "private" | "none";
 export function pageImageAccess(viewer: Viewer, rec: PageRecord, imageId: string): PageImageAccess {
   if (!rec.images.some((i) => i.id === imageId)) return "none";
-  const shown = rec.published ? pageImageIds(rec.published).includes(imageId) : false;
+  // Shown to everyone who may see the conference: a picture the published page uses, and
+  // the logo of the conference's look, which is in the header of its pages.
+  const shown =
+    (rec.published ? pageImageIds(rec.published).includes(imageId) : false) || rec.logo === imageId;
   // Decided as for someone with no session, whoever is asking.
   if (shown && seesConference(PUBLIC, rec.conference)) return "public";
   if (canEditPage(viewer, rec.conference.id)) return "private";
   return shown && seesConference(viewer, rec.conference) ? "private" : "none";
 }
+
+/** A conference's look as the server holds it. */
+export type LookRecord = {
+  conference: { id: string; phase: string };
+  /** The look the conference's own is laid over: the app's plain one, or one it ships. */
+  base: LookBase;
+  version: number;
+  look: ConferenceLook;
+  /** The logo, if the look names one that the conference holds. */
+  logo: PageImage | null;
+};
+
+/** A conference's look as everyone is given it. */
+export type LookView = {
+  base: LookBase;
+  version: number;
+  look: ConferenceLook;
+  /** The logo: its id, its size, and what it shows (its text alternative). */
+  logo: { id: string; width: number; height: number; description: string } | null;
+};
+
+/**
+ * The look of a conference, for whoever may see the conference; null for whoever may not. It
+ * is what its pages wear, so it is as public as they are. An allow-list: the choices, and of
+ * the logo what a page needs to show it.
+ */
+export function projectLook(viewer: Viewer, rec: LookRecord): LookView | null {
+  if (!seesConference(viewer, rec.conference)) return null;
+  return {
+    base: rec.base,
+    version: rec.version,
+    look: rec.look,
+    logo: rec.logo
+      ? {
+          id: rec.logo.id,
+          width: rec.logo.width,
+          height: rec.logo.height,
+          description: rec.logo.description,
+        }
+      : null,
+  };
+}
+
+/** A chair of the conference, in person: who may change its look. The page's own rule. */
+export const canEditLook = canEditPage;

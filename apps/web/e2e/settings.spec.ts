@@ -407,7 +407,7 @@ test.describe("conference settings", () => {
     // The header's entry is for the list, which is not this page.
     await expect(entry).not.toHaveAttribute("aria-current", "page");
 
-    // The menu, under the conference's name: eight pages and, for someone who manages more
+    // The menu, under the conference's name: nine pages and, for someone who manages more
     // than one conference, the way to the list. In the order they are seen, each tall enough.
     const PAGES = [
       ["Manage conference", "manage", "Manage conference"],
@@ -418,6 +418,8 @@ test.describe("conference settings", () => {
       ["Settings", "settings", "Conference settings"],
       // The conference's own page (spec 06), which has a test of its own below.
       ["Conference page", "page", "Conference page"],
+      // How the conference's pages look (spec 06, step 3), with a test of its own below too.
+      ["Look", "look", "Look"],
       // The conference's test people (spec 04), which has a test of its own below.
       ["Test users", "test-users", "Test users"],
     ] as const;
@@ -6756,6 +6758,184 @@ test.describe("conference settings", () => {
     await chair.goto(`/en/c/${ROOM}`);
     await expect(chair.getByRole("heading", { level: 1 })).toBeVisible();
     await expect(chair.locator(".own-page")).toHaveCount(0);
+  });
+
+  /*
+   * The look of a conference (spec 06, step 3), on `files-room`, like the editor of its page
+   * above: the chair chooses an accent, fonts, and sees them before saving; a colour that
+   * would be hard to read is not saved, and the page says which pair fails and by how much.
+   * The test leaves the conference with the look it always had.
+   */
+  test("a chair gives the conference a look of its own: an accent that is refused where it cannot be read, fonts from the app's list, a preview in both themes, and the way back", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const ROOM = "files-room";
+    const at = `/api/conferences/${ROOM}/look`;
+    const origin = new URL(chair.url()).origin;
+    type Look = { version: number; look: Record<string, unknown> };
+    const lookNow = async () => (await (await chair.request.get(at)).json()) as Look;
+    // Whatever an earlier attempt left is put back.
+    const left = await lookNow();
+    if (Object.keys(left.look).length > 0) {
+      const put = await chair.request.put(at, {
+        data: { version: left.version, look: {} },
+        headers: { origin },
+      });
+      expect(put.status()).toBe(200);
+    }
+
+    await chair.goto(`/en/c/${ROOM}/manage`);
+    await chair
+      .getByRole("navigation", { name: "Conference management" })
+      .getByRole("link", { name: "Look", exact: true })
+      .click();
+    await expect(chair.getByRole("heading", { level: 1, name: "Look" })).toBeVisible();
+    await expect(
+      chair.getByText(
+        "How the conference’s pages look: an accent colour, a pair of fonts and a logo. A colour that would make text hard to read is not taken. Nothing changes until you save.",
+      ),
+    ).toBeVisible();
+    await expectAccessibleInBothThemes(chair);
+    await expectNoHorizontalScroll(chair);
+
+    const status = chair.locator(".look-page > .status-line");
+    const light = chair.getByLabel("Accent in the light theme");
+    const dark = chair.getByLabel("Accent in the dark theme");
+    const sample = (theme: "light" | "dark") =>
+      chair.locator(`.look-sample[data-theme="${theme}"]`);
+    const rgb = (el: Locator, property: "backgroundColor" | "color" | "fontFamily") =>
+      el.evaluate((node, name) => getComputedStyle(node)[name], property);
+
+    // Before anything is chosen, the sample shows the fonts the conference has: its heading
+    // in the font of headings, and its text in the font of text.
+    const fonts = chair.getByLabel("Fonts for headings and for text");
+    await expect(fonts.locator("option").first()).toHaveText("The fonts the conference always had");
+    await expect(fonts).toHaveValue("");
+    const headingFont = await rgb(sample("light").locator(".look-sample-heading"), "fontFamily");
+    expect(headingFont).toBe("system-ui, sans-serif");
+    expect(await rgb(sample("light"), "fontFamily")).toContain("Segoe UI");
+    expect(await rgb(sample("dark").locator(".look-sample-heading"), "fontFamily")).toBe(
+      headingFont,
+    );
+    // Beside the button that saves, before anything is saved: a look has no draft.
+    const saveLook = chair.getByRole("button", { name: "Save the look" });
+    await expect(saveLook).toHaveAccessibleDescription(
+      "A look has no draft: once saved, everyone sees it at once.",
+    );
+    await expect(chair.locator("#look-save-note")).toBeVisible();
+
+    // A pale yellow cannot be read as a link on the light grounds: said, pair by pair, with
+    // what it measures and what text needs; and not saved.
+    await chair.getByLabel("Use an accent colour of the conference’s own").check();
+    await light.fill("#ffe98a");
+    await dark.fill("#f2b8dc");
+    const problems = chair.locator(".look-problems li");
+    await expect(problems).toHaveText([
+      /^Light theme: links and numbers in this colour on the page’s background have a contrast of 1\.\d to 1\. Text needs 4\.5 to 1\.$/,
+      /^Light theme: links and numbers in this colour on a card have a contrast of 1\.\d to 1\. Text needs 4\.5 to 1\.$/,
+      /^Light theme: links and numbers in this colour on a shaded panel have a contrast of 1\.\d to 1\. Text needs 4\.5 to 1\.$/,
+    ]);
+    // The preview shows it all the same: that is what it is for.
+    expect(await rgb(sample("light").locator(".look-sample-button"), "backgroundColor")).toBe(
+      "rgb(255, 233, 138)",
+    );
+    await chair.getByRole("button", { name: "Save the look" }).click();
+    // What is wrong takes the focus, and nothing was sent.
+    const refusal = chair.locator(".look-page form > [role=alert]");
+    await expect(refusal).toBeFocused();
+    await expect(refusal).toContainText("This colour cannot be saved yet");
+    expect((await lookNow()).look).toEqual({});
+    await expectAccessibleInBothThemes(chair);
+
+    // A logo is added from the device, and its upload takes a while. The chair goes on
+    // choosing meanwhile: a colour that can be read in both themes, and fonts from the
+    // app's own list. When the logo arrives, what was chosen meanwhile is still chosen.
+    const slowUpload = `**/api/conferences/${ROOM}/page/images`;
+    await chair.route(slowUpload, async (route) => {
+      await new Promise((done) => setTimeout(done, 1500));
+      await route.continue();
+    });
+    const logoField = chair.getByRole("group", { name: "Logo in the header" });
+    await logoField.getByLabel(/^Or add a picture from this device/).setInputFiles({
+      name: "mark.png",
+      mimeType: "image/png",
+      buffer: pngOf(64, 24, [122, 31, 92]),
+    });
+    await logoField.getByLabel("What the new picture shows").fill("The mark of a made-up meeting");
+    await logoField.getByRole("button", { name: "Add the picture" }).click();
+    await light.fill("#7a1f5c");
+    await expect(problems).toHaveCount(0);
+    await fonts.selectOption({ label: "Brygada 1918 for headings, Schibsted Grotesk for text" });
+    await expect(sample("light").locator("img.conference-logo")).toHaveAttribute(
+      "alt",
+      "The mark of a made-up meeting",
+    );
+    await chair.unroute(slowUpload);
+    await expect(fonts).toHaveValue("serif");
+    await expect(light).toHaveValue("#7a1f5c");
+    await expect(problems).toHaveCount(0);
+    expect(await rgb(sample("light").locator(".look-sample-button"), "backgroundColor")).toBe(
+      "rgb(122, 31, 92)",
+    );
+    expect(await rgb(sample("dark").locator(".look-sample-button"), "backgroundColor")).toBe(
+      "rgb(242, 184, 220)",
+    );
+    expect(await rgb(sample("light").locator(".look-sample-heading"), "fontFamily")).toContain(
+      "Brygada 1918",
+    );
+    // Not saved yet: the page itself still wears what it wore.
+    const saveButton = chair.getByRole("button", { name: "Save the look" });
+    expect(await rgb(saveButton, "backgroundColor")).not.toBe("rgb(122, 31, 92)");
+    await saveButton.click();
+    await expect(status).toHaveText("Saved. The conference’s pages wear this look now.");
+    await expect(status).toBeFocused();
+    expect((await lookNow()).look).toEqual({
+      accent: { light: "#7a1f5c", dark: "#f2b8dc" },
+      fonts: "serif",
+      logo: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    });
+    // The frame wears it at once: its buttons, and its headings.
+    await expect.poll(() => rgb(saveButton, "backgroundColor")).toBe("rgb(122, 31, 92)");
+    expect(await rgb(chair.getByRole("heading", { level: 1 }), "fontFamily")).toContain(
+      "Brygada 1918",
+    );
+    await expectAccessibleInBothThemes(chair);
+
+    // Everyone sees it, on the conference's pages, in the theme their device asks for; no
+    // font comes from anywhere but the app.
+    const visitor = await newPhone(browser);
+    const elsewhere: string[] = [];
+    visitor.on("request", (request) => {
+      if (new URL(request.url()).origin !== origin) elsewhere.push(request.url());
+    });
+    await visitor.goto(`/en/c/${ROOM}`);
+    const heading = visitor.getByRole("heading", { level: 1 });
+    await expect(heading).toBeVisible({ timeout: 20_000 });
+    const accent = () =>
+      visitor.evaluate(() =>
+        getComputedStyle(document.querySelector(".shell") as Element)
+          .getPropertyValue("--accent")
+          .trim(),
+      );
+    await expect.poll(accent).toBe("#7a1f5c");
+    expect(await rgb(heading, "fontFamily")).toContain("Brygada 1918");
+    await visitor.emulateMedia({ colorScheme: "dark" });
+    await expect.poll(accent).toBe("#f2b8dc");
+    await visitor.emulateMedia({ colorScheme: "light" });
+    await expectAccessibleInBothThemes(visitor);
+    expect(elsewhere).toEqual([]);
+    // A conference that chose nothing looks as it did.
+    await visitor.goto(`/en/c/${CALL}`);
+    await expect(visitor.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(visitor.locator(".shell")).not.toHaveAttribute("data-look");
+    await visitor.context().close();
+
+    // And back to the look the conference had.
+    await chair.getByRole("button", { name: "Go back to the look the conference had" }).click();
+    await expect(status).toHaveText("The conference’s pages look as they did before.");
+    expect((await lookNow()).look).toEqual({});
+    await expect(chair.locator(".shell")).not.toHaveAttribute("data-look");
   });
 
   test("a chair sees what awaits a decision, records one on the proposal's page, changes it and takes it back", async () => {

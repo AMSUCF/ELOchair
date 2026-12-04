@@ -1,4 +1,5 @@
 import { dressedAs } from "@elochair/schema/pure";
+import { useContext, useEffect } from "react";
 import { Link } from "react-router";
 import type { ConferenceDetail, ConferenceList, ConferenceSummary } from "../api";
 import { formatDateRange, themeClass } from "../format";
@@ -6,7 +7,7 @@ import { useT } from "../i18n";
 import { invites } from "../invitation";
 import { AlreadyInvolved, InvitationHero, WaysToContribute } from "../invitationParts";
 import { chipKey, chipTone, modalityKey } from "../labels";
-import { FooterLink, Localized, LocalizedEcho, PageHeading, Sheet } from "../ui";
+import { FooterLink, FrontConference, Localized, LocalizedEcho, PageHeading, Sheet } from "../ui";
 import { useApi } from "../useApi";
 import { ConferenceView } from "./Conference";
 
@@ -55,6 +56,12 @@ export function HomePage() {
     featured && !single ? `/api/conferences/${featured.slug}` : null,
   );
   const others = all.filter((k) => k !== featured);
+  // The frame wears the look of the conference the front address shows (spec 06, step 3).
+  const wears = useContext(FrontConference);
+  useEffect(() => {
+    wears(single);
+    return () => wears(null);
+  }, [wears, single]);
 
   if (single) {
     return (

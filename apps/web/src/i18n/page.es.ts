@@ -247,4 +247,54 @@ export const pageEs: Record<keyof typeof pageEn, string> = {
   pageFieldDescription: "Una frase sobre el congreso",
   pageFieldPreviewPicture: "Imagen que muestra un enlace compartido",
   pageShareSave: "Guardar en el borrador",
+  // The conference's look (spec 06, step 3).
+  manageLookLink: "Aspecto",
+  lookTitle: "Aspecto",
+  lookGuide:
+    "Cómo se ven las páginas del congreso: un color de acento, un par de tipografías y un logotipo. No se acepta un color que dificulte la lectura. Nada cambia hasta que guardes.",
+  lookNoAccess: "Solo quienes presiden este congreso pueden cambiar su aspecto.",
+  lookAccentTitle: "Color de acento",
+  lookAccentOwn: "Usar un color de acento propio del congreso",
+  lookAccentHint:
+    "El color de los enlaces, los números y los botones. Uno para el tema claro y otro para el oscuro: cada persona ve el que pide su dispositivo.",
+  lookAccentLight: "Acento en el tema claro",
+  lookAccentDark: "Acento en el tema oscuro",
+  lookFontsTitle: "Tipografías",
+  lookFontsLabel: "Tipografías para títulos y para texto",
+  lookFontsAsNow: "Las tipografías que el congreso siempre tuvo",
+  lookFonts_system: "La tipografía del dispositivo, para títulos y para texto",
+  lookFonts_grotesque: "Bricolage Grotesque para títulos, Schibsted Grotesk para texto",
+  lookFonts_serif: "Brygada 1918 para títulos, Schibsted Grotesk para texto",
+  lookFonts_reading: "Bricolage Grotesque para títulos, Brygada 1918 para texto",
+  lookLogoTitle: "Logotipo en el encabezado",
+  lookLogoHint:
+    "Se muestra junto a «ELOchair» en la parte superior de las páginas del congreso. Lo que se escribe de la imagen se lee a quienes no pueden verla.",
+  lookPreviewTitle: "Vista previa",
+  lookPreviewHint: "Las opciones de arriba tal como se verían, antes de guardar nada.",
+  lookThemeLight: "Tema claro",
+  lookThemeDark: "Tema oscuro",
+  lookPreviewHeading: "Un título del congreso",
+  lookPreviewText: "Texto del congreso, con",
+  lookPreviewLink: "un enlace",
+  lookPreviewNumber: "y un número:",
+  lookPreviewButton: "Un botón",
+  lookPreviewCard: "En una tarjeta",
+  lookPreviewPanel: "En un panel sombreado",
+  lookProblemsTitle: "Este color aún no se puede guardar",
+  lookProblem_background:
+    "{theme}: los enlaces y números de este color sobre el fondo de la página tienen un contraste de {ratio} a 1. El texto necesita {needed} a 1.",
+  lookProblem_surface:
+    "{theme}: los enlaces y números de este color sobre una tarjeta tienen un contraste de {ratio} a 1. El texto necesita {needed} a 1.",
+  lookProblem_sunken:
+    "{theme}: los enlaces y números de este color sobre un panel sombreado tienen un contraste de {ratio} a 1. El texto necesita {needed} a 1.",
+  lookProblem_button:
+    "{theme}: el texto de un botón de este color tiene un contraste de {ratio} a 1, en blanco o en oscuro. El texto necesita {needed} a 1.",
+  lookSave: "Guardar el aspecto",
+  lookSaveNote: "El aspecto no tiene borrador: al guardarlo, todo el mundo lo ve de inmediato.",
+  lookSaved: "Guardado. Las páginas del congreso tienen ahora este aspecto.",
+  lookReset: "Volver al aspecto que tenía el congreso",
+  lookResetDone: "Las páginas del congreso se ven como antes.",
+  lookStale:
+    "Otra persona cambió el aspecto entretanto. Tus opciones siguen aquí: revísalas y guarda de nuevo.",
+  lookFailed: "No se pudo guardar el aspecto. Inténtalo de nuevo en un momento.",
 };

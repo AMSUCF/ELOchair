@@ -1,0 +1,118 @@
+/*
+ * A conference's own look (spec 06, step 3), laid over the look it wears. The frame is given
+ * the conference's accent for each theme and the colour of the words on it (App.tsx,
+ * lookStyle); this sheet takes them up for the theme that is on. The accent is the page's
+ * own: links, numbers and buttons on the paper. On the plain look the band wears it too; a
+ * band of a look the app ships (ELO 2027's forest) keeps its own.
+ *
+ * Its fonts are set on the frame directly, each from the app's list. After tokens.css, which
+ * it overrides.
+ */
+.shell[data-look] {
+  --accent: var(--look-accent-light);
+  --accent-text: var(--look-accent-text-light);
+  --numeral: var(--look-accent-light);
+}
+
+.shell[data-look="plain"] {
+  --band-accent: var(--look-accent-light);
+  --band-accent-text: var(--look-accent-text-light);
+}
+
+@media (prefers-color-scheme: dark) {
+  .shell[data-look] {
+    --accent: var(--look-accent-dark);
+    --accent-text: var(--look-accent-text-dark);
+    --numeral: var(--look-accent-dark);
+  }
+
+  .shell[data-look="plain"] {
+    --band-accent: var(--look-accent-dark);
+    --band-accent-text: var(--look-accent-text-dark);
+  }
+}
+
+/* The conference's own mark in the header, beside the site's: as tall as a line of it. */
+.conference-logo {
+  display: block;
+  flex: none;
+  width: auto;
+  height: 1.75rem;
+  max-width: 7rem;
+  object-fit: contain;
+}
+
+/*
+ * "Manage conference → Look" (pages/Look.tsx): the choices as they would look, in the light
+ * theme and in the dark one, side by side where there is room. The colours of a sample are
+ * the look's own values for that theme (LOOK_GROUNDS), whichever theme the device is in.
+ */
+.look-previews {
+  display: grid;
+  gap: 12px;
+}
+
+@media (min-width: 46rem) {
+  .look-previews {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.look-sample {
+  display: grid;
+  gap: 10px;
+  padding: 18px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+}
+
+.look-sample p {
+  margin: 0;
+}
+
+.look-sample-theme {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.look-sample-heading {
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.look-sample-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch);
+  padding: 0 20px;
+  border-radius: var(--radius-pill);
+  font-weight: 600;
+}
+
+.look-sample-ground {
+  padding: 12px 14px;
+  border-radius: var(--radius-s);
+}
+
+.look-problems {
+  margin: 0;
+  padding-left: 1.2em;
+}
+
+.look-page input[type="color"] {
+  width: 5.5rem;
+  min-height: var(--touch);
+  padding: 4px;
+}
+
+.look-page select {
+  width: 100%;
+  max-width: 100%;
+}
+
+.look-page fieldset {
+  min-width: 0;
+}

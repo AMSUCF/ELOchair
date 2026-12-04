@@ -1011,3 +1011,29 @@ export const pageImages = pgTable(
     check("page_images_small_sha256_check", sql`${t.smallSha256} ~ '^[0-9a-f]{64}$'`),
   ],
 );
+
+/*
+ * A conference's look (spec 06, step 3): an accent colour for each theme, a pair of fonts
+ * from the app's list, and a logo (a picture of `page_images`). One row for a conference that
+ * has chosen any of them; a conference without a row looks as it always did. `version`
+ * counts the saves, and a save names the version it was made on.
+ *
+ * A version of the app from before this table reads and writes none of it: every conference
+ * then wears the look it wore before (spec 06, §3).
+ */
+export const conferenceLooks = pgTable(
+  "conference_looks",
+  {
+    conferenceId: uuid("conference_id")
+      .primaryKey()
+      .references(() => conferences.id, { onDelete: "cascade" }),
+    version: integer("version").notNull().default(1),
+    /** A validated ConferenceLook. */
+    look: jsonb("look").notNull(),
+    savedAt: ts("saved_at").notNull().defaultNow(),
+    savedByPersonId: uuid("saved_by_person_id").references(() => people.id, {
+      onDelete: "set null",
+    }),
+  },
+  (t) => [check("conference_looks_version_check", sql`${t.version} >= 1`)],
+);

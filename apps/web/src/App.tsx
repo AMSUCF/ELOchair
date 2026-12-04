@@ -1,5 +1,13 @@
-import { dressedAs } from "@elochair/schema/pure";
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { accentTextFor, dressedAs, FONT_PAIRS, LOOK_GROUNDS } from "@elochair/schema/pure";
+import {
+  type CSSProperties,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   Link,
   Navigate,
@@ -11,7 +19,7 @@ import {
   useNavigate,
   useParams,
 } from "react-router";
-import { api } from "./api";
+import { api, type LookView, pageImageAddress } from "./api";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { detectLang, isLang, LANG_NAMES, LANGS, LangContext, translate, useT } from "./i18n";
 import { AssignmentsPage } from "./pages/Assignments";
@@ -20,6 +28,7 @@ import { ConferencePage } from "./pages/Conference";
 import { DecisionsPage } from "./pages/Decisions";
 import { HomePage } from "./pages/Home";
 import { InvitationPage } from "./pages/Invitation";
+import { LookPage } from "./pages/Look";
 import { ManagePage } from "./pages/Manage";
 import { ManagedPage } from "./pages/Managed";
 import { MePage } from "./pages/Me";
@@ -38,7 +47,16 @@ import { TestUsersPage } from "./pages/TestUsers";
 import { VerifyPage } from "./pages/Verify";
 import { FrameMenu, type Menu, sessionChanged, useMenu, useSessionElsewhere } from "./session";
 import { PageRestart } from "./signIn";
-import { FOOTER_SLOT, FocusPending, isSameView, Localized, PageHeading } from "./ui";
+import {
+  FOOTER_SLOT,
+  FocusPending,
+  FrontConference,
+  isSameView,
+  LOOK_SAVED,
+  Localized,
+  PageHeading,
+} from "./ui";
+import { useApi } from "./useApi";
 
 export function App() {
   return (
@@ -60,6 +78,7 @@ export function App() {
           <Route path="c/:slug/settings" element={<SettingsPage />} />
           <Route path="c/:slug/page" element={<PageEditorPage />} />
           <Route path="c/:slug/page/preview" element={<PagePreviewPage />} />
+          <Route path="c/:slug/look" element={<LookPage />} />
           <Route path="c/:slug/test-users" element={<TestUsersPage />} />
           <Route path="c/:slug/people" element={<PeoplePage />} />
           <Route path="c/:slug/assignments" element={<AssignmentsPage />} />
@@ -314,6 +333,30 @@ function ActingBar({ acting, name }: { acting: Menu["acting"]; name: string }) {
   );
 }
 
+/**
+ * A conference's look as the frame wears it (spec 06, step 3): its accent for each theme,
+ * with the colour of the words on it, as values the style sheet takes up (look.css, which
+ * knows which theme is on), and its fonts, each one the app ships. Nothing else of the frame
+ * can be set by a look.
+ */
+function lookStyle({ base, look }: LookView): CSSProperties {
+  const style: Record<string, string> = {};
+  if (look.accent) {
+    for (const theme of ["light", "dark"] as const) {
+      style[`--look-accent-${theme}`] = look.accent[theme];
+      style[`--look-accent-text-${theme}`] = accentTextFor(
+        look.accent[theme],
+        LOOK_GROUNDS[base][theme].ink,
+      );
+    }
+  }
+  if (look.fonts) {
+    style["--font-display"] = FONT_PAIRS[look.fonts].display;
+    style["--font-sans"] = FONT_PAIRS[look.fonts].text;
+  }
+  return style as CSSProperties;
+}
+
 function Shell() {
   const { lang, t } = useT();
   const { slug } = useParams<{ slug?: string }>();
@@ -325,6 +368,19 @@ function Shell() {
   // slug is only set on /c/:slug routes; dressed is undefined for a plain conference, and on
   // home, which says itself whose identity it wears while it is an invitation (Home.tsx).
   const dressed = slug ? dressedAs(slug) : undefined;
+  // The conference a page of the front address shows (Home.tsx), which the address does not
+  // name; and the look of the conference the page is about (spec 06, step 3), read again once
+  // a chair has saved it. A server from before looks has no such address: no look, then.
+  const [front, setFront] = useState<string | null>(null);
+  const [lookSaves, setLookSaves] = useState(0);
+  useEffect(() => {
+    const saved = () => setLookSaves((n) => n + 1);
+    window.addEventListener(LOOK_SAVED, saved);
+    return () => window.removeEventListener(LOOK_SAVED, saved);
+  }, []);
+  const wearer = slug ?? front;
+  const lookAnswer = useApi<LookView>(wearer ? `/api/conferences/${wearer}/look` : null, lookSaves);
+  const look = wearer && lookAnswer?.ok ? lookAnswer.data : null;
   // Who is signed in, and which of their own pages have something on them.
   const menu = useMenu();
   const manages = (menu?.manages.count ?? 0) > 0;
@@ -362,7 +418,12 @@ function Shell() {
 
   return (
     <FocusPending.Provider value={focusPending}>
-      <div className={hero ? "shell shell-hero" : "shell"} data-dressed={dressed}>
+      <div
+        className={hero ? "shell shell-hero" : "shell"}
+        data-dressed={dressed}
+        data-look={look?.look.accent ? look.base : undefined}
+        style={look ? lookStyle(look) : undefined}
+      >
         <BandArt />
         <a className="skip-link" href="#main">
           {t("skipToContent")}
@@ -373,6 +434,16 @@ function Shell() {
             <Link to={`/${lang}/`} className="brand">
               <Wordmark />
             </Link>
+            {/* The conference's own mark, where its look has one: beside the site's. */}
+            {look?.logo && wearer && (
+              <img
+                className="conference-logo"
+                src={pageImageAddress(wearer, look.logo.id)}
+                alt={look.logo.description}
+                width={look.logo.width}
+                height={look.logo.height}
+              />
+            )}
             {/* A person's own pages, once there is something on them (session.ts). */}
             {links && (
               <nav aria-label={t("navMain")} className="site-nav">
@@ -437,12 +508,14 @@ function Shell() {
         </header>
         {/* Hero pages render their hero and their own sheet; every other page is the sheet. */}
         <FrameMenu.Provider value={menu}>
-          <main id="main" className={hero ? undefined : "sheet"}>
-            {/* A new page (not a language switch) gets a fresh boundary. */}
-            <ErrorBoundary key={withoutLang(location.pathname)} fallback={crashed}>
-              <Outlet />
-            </ErrorBoundary>
-          </main>
+          <FrontConference.Provider value={setFront}>
+            <main id="main" className={hero ? undefined : "sheet"}>
+              {/* A new page (not a language switch) gets a fresh boundary. */}
+              <ErrorBoundary key={withoutLang(location.pathname)} fallback={crashed}>
+                <Outlet />
+              </ErrorBoundary>
+            </main>
+          </FrontConference.Provider>
         </FrameMenu.Provider>
         <footer className="site-footer">
           <span className="contours" aria-hidden="true" />

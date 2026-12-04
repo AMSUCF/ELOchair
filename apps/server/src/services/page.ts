@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { PageImage, PageRecord, PersonViewer } from "@elochair/policy";
 import {
+  ConferenceLook,
   ConferencePage,
   EMPTY_PAGE,
   type FileKind,
@@ -12,7 +13,7 @@ import {
 import { and, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
 import { audit } from "../audit";
 import type { Db } from "../db/client";
-import { conferencePages, pageImages } from "../db/schema";
+import { conferenceLooks, conferencePages, pageImages } from "../db/schema";
 import type { ConferenceRow } from "../repo";
 import { Refusal } from "../routes/common";
 import type { FileStore } from "./fileStore";
@@ -114,7 +115,36 @@ export async function loadPageRecord(
     .from(pageImages)
     .where(eq(pageImages.conferenceId, conference.id))
     .orderBy(pageImages.seq);
-  return toRecord(conference, row, images);
+  return { ...toRecord(conference, row, images), logo: await logoOf(db, conference.id) };
+}
+
+/**
+ * The picture a conference's look has as its logo (spec 06, step 3), by its id. It is in the
+ * header of the conference's pages for everyone, so it is a picture everyone is given, and
+ * one that is kept, whether or not a page uses it.
+ */
+async function logoOf(db: Db, conferenceId: string): Promise<string | null> {
+  return (await storedLook(db, conferenceId)).logo;
+}
+
+/**
+ * A conference's look as it is stored: its logo, and whether this version can read it. One
+ * it cannot read is a later version's, after going back to this one: it is shown as no look,
+ * and it is somebody's look all the same (letGoUnusedImages).
+ */
+async function storedLook(
+  db: Db,
+  conferenceId: string,
+): Promise<{ logo: string | null; unreadable: boolean }> {
+  const [row] = await db
+    .select({ look: conferenceLooks.look })
+    .from(conferenceLooks)
+    .where(eq(conferenceLooks.conferenceId, conferenceId));
+  const logo = (row?.look as { logo?: unknown } | undefined)?.logo;
+  return {
+    logo: typeof logo === "string" ? logo : null,
+    unreadable: row !== undefined && !ConferenceLook.safeParse(row.look ?? {}).success,
+  };
 }
 
 /** The published page alone, for what needs no picture of it (the document's title). */
@@ -237,8 +267,17 @@ export async function letGoUnusedImages(
   now: Date,
 ): Promise<number> {
   if (stored.some(isUnreadablePage)) return 0;
+  // The logo of the conference's look is a picture in use. A look that cannot be read (a
+  // later version's) may use pictures in ways this version cannot tell: nothing is let go.
+  const look = await storedLook(tx, conferenceId);
+  if (look.unreadable) return 0;
   const pages = stored.map(readStoredPage);
-  const used = [...new Set(pages.flatMap((page) => (page ? pageImageIds(page) : [])))];
+  const used = [
+    ...new Set([
+      ...pages.flatMap((page) => (page ? pageImageIds(page) : [])),
+      ...(look.logo ? [look.logo] : []),
+    ]),
+  ];
   const old = new Date(now.getTime() - PAGE.unplacedHours * 60 * 60 * 1000);
   const gone = await tx
     .delete(pageImages)

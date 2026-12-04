@@ -1,6 +1,6 @@
 # Spec 06: The conference's own page
 
-Status: steps 1 and 2 built (the page, its pictures, the front address; the editor). Step 3 (the look) follows in its own pull request and is described in §5.
+Status: built, in three steps: the page, its pictures and the front address; the editor (§7); the look (§8).
 
 ## Why
 
@@ -195,7 +195,7 @@ Decided in `packages/policy/src/page.ts` (`canEditPage`, `seesConference`, `proj
 
 **A stored page this version cannot read** (a later version's, after going back to this one) is shown as no page: the conference is shown as one without a page of its own, and nothing fails. It is somebody's page all the same, and is kept for the version that can read it:
 
-- **No picture is let go while any stored page of the conference cannot be read** (its draft, its published page, the page before). Which pictures such a page uses cannot be told, so none is taken for unused (`letGoUnusedImages`).
+- **No picture is let go while any stored page of the conference cannot be read** (its draft, its published page, the page before), **or its look** (§8). Which pictures such a page uses cannot be told, so none is taken for unused (`letGoUnusedImages`).
 - **`load-page` takes it for the chairs' own**: it stops and says that what is stored cannot be read by this version. With `--overwrite`, what was public is kept as the page before exactly as it is stored.
 - A publish over it keeps it, as stored, as the page before. What a chair can still do on the older version is save a draft over a draft they cannot see: the editor shows such a draft as empty.
 
@@ -223,7 +223,7 @@ Then:
 
 1. **The page** (this pull request): the sections, the pictures, the draft and the published page on the server, the public page, the front address, what a shared link is told, ELO 2027's page and the command that loads it.
 2. **The editor** (built; §7): "Manage conference → Conference page".
-3. **The look**: settings for a conference's accent colour in the light and the dark theme, a pair of fonts from a short list the app ships, and a header picture or logo, each checked for contrast before it is saved.
+3. **The look** (built; §8): "Manage conference → Look".
 
 ## 6. ELO 2027's page and the chairs' draft
 
@@ -257,3 +257,20 @@ The repository's page has the draft's sections in the draft's order, its words i
 - **"For shared links and search engines"**: one sentence about the conference, per language, and the picture a shared link shows, chosen among the pictures the page uses (§1.8). What is typed there and not saved is kept the way a section's form keeps its text: it stays while sections are saved, moved and removed, is put back on the next visit, and is held against what is saved now in the same way.
 - **What the server refuses is said for what it is.** "Try again in a moment" is said only of what a moment can change (no answer, or a server that failed). A page the server did not take is said with what it named, and that the same again will get the same answer (`refusalWords`).
 - **Keyboard and screen reader**: every control is a button, a box or a choice with a label; a group of boxes has a legend; what happened is said in one status line that takes the focus; a confirmation's first button takes the focus; nothing needs a pointer.
+
+## 8. The look (step 3)
+
+"Manage conference → Look" (`/:lang/c/:slug/look`), for the conference's chairs in person. Three choices, and nothing else: no style sheet, no colour for anything but the accent, no font of one's own.
+
+- **A look is laid over one of the looks the app has**: the plain one, or ELO 2027's forest and paper, which a conference wears by `dressedAs` as before. **A conference that chooses nothing looks as it does today**, ELO 2027 included: its present look is where its choices begin.
+- **An accent colour for the light theme and one for the dark theme.** The accent is the colour of links, numbers and buttons on the page's own grounds. Each person sees the one their device asks for. The colour of the words on a button is chosen for the chairs: white, or the look's dark ink, whichever reads better on the accent. On the plain look the band at the top wears the accent too; ELO 2027's band keeps its own.
+- **A colour that would make text or a control fail WCAG 2.1 AA is refused**, with a sentence for each pair that fails: which pair (links and numbers on the page's background, on a card, on a shaded panel; the words on a button), in which theme, what it measures and what is needed ("Light theme: links and numbers in this colour on the page's background have a contrast of 1.2 to 1. Text needs 4.5 to 1."). The screen says so as the colour is chosen and does not send it; the server measures again and refuses the save whole (422 `look_contrast`). What the accent sits on is in one table, `LOOK_GROUNDS` in `packages/schema/src/lookParts.ts`, which a test holds to the style sheet.
+- **A pair of fonts**, one for headings and one for text, from the four pairs the app ships (`FONT_PAIRS`): every font is served from the app's own origin, and a test holds the list to the fonts that are bundled. No font is ever loaded from outside.
+- **A logo**: a picture the conference added, through the pipeline of every picture (§1.4), with what it shows as its text alternative. It stands in the header of the conference's pages, beside the site's own mark. As the look's logo it is a picture everyone is given, whether or not a page uses it, and one that is kept.
+- **Preview before saving**: a sample in the light theme and one in the dark, side by side, with a heading and text in the fonts, a link, a number and a button in the accent, on each ground, and the logo. Where no fonts are chosen, the sample is drawn in the fonts the conference's look has (`LOOK_BASE_FONTS`, held to the style sheet by a test): its heading in the font of headings, its text in the font of text. Nothing changes for anyone until "Save the look".
+- **Saved, it is public at once** (a look has no draft): the frame of every page of the conference wears it, and of the front address where the site is about that conference. The screen says so beside "Save the look", before anything is saved. "Go back to the look the conference had" removes the choices.
+- **A choice is made on the choices as they are when it lands.** A logo's upload takes a while; what is chosen while it is on its way (a colour, the fonts) is still chosen when it arrives.
+- **A save of the look and a change to the page wait for each other**, under the page's row (locks in one order everywhere: the roles, the page's row, the look's row). A look names a picture as its logo, and a change to the page lets go of pictures nothing uses: side by side, a look could be saved with a logo that was just let go, or a picture let go that was just made the logo. Either the picture goes and the look is refused (422 `look_logo_unknown`), or the look is saved and the picture is kept. Both orders are tested on Postgres.
+- **A stored look this version cannot read** (a later version's, after going back to this one) is shown as no look, and nothing fails. While it is there, no picture of the conference is let go (§3): what it uses cannot be told.
+- **Who**: everyone who may see the conference reads its look (`GET /api/conferences/:slug/look`, as public as its pages); a chair in person changes it (`PUT`, with the version it was chosen on: 409 `stale`); never an agent. Audited as `look.saved`, with the choices.
+- **Table** `conference_looks` (migration `0020_conference_looks`): one row a conference, `look`, `version`, who and when. **A version from before** reads and writes none of it: every conference wears what it wore, and the row stays for when the app goes forward again. Going back loses nothing of the look but the logo's file, as for every picture of a page (§3).

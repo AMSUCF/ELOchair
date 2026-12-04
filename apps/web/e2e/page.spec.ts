@@ -368,6 +368,8 @@ test("the public page and its pictures need no session: a browser that has never
   // Nothing the page asked for is about who is asking, but the header's own question.
   expect([...new Set(asked.map((r) => r.path.replace(/[0-9a-f-]{36}$/, ":id")))].sort()).toEqual([
     `/api/conferences/${CALL}`,
+    // How the conference's pages look (spec 06, step 3): as public as the page.
+    `/api/conferences/${CALL}/look`,
     `/api/conferences/${CALL}/page`,
     `/api/conferences/${CALL}/page/images/:id`,
     "/api/me/menu",
