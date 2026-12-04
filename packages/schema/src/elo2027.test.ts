@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { elo2027 } from "./conferences";
 import { ConferenceConfig, type ConferenceConfigInput, effectiveBlindMode } from "./config";
 import { statedDeadline } from "./deadline";
+import { FILE_KINDS, FILES, fileRules, MEGABYTE } from "./files";
 import { invitableRoles, rolesOffered, startingRole } from "./roles";
 import { validateSubmission } from "./validate";
 
@@ -437,16 +438,227 @@ describe("submitting to ELO 2027", () => {
     expect(withPeople(30.5).map((i) => i.code)).toEqual(["not_integer", "out_of_range"]);
   });
 
-  it("readings, performances and exhibition works need only an abstract; a link is optional", () => {
-    for (const key of ["performance", "exhibition", "artist_talk"]) {
+  it("readings, performances and artist talks need only an abstract; a link is optional", () => {
+    for (const key of ["performance", "artist_talk"]) {
       expect(codes(config, submission(key, { abstract: words(300) }), lead)).toEqual([]);
     }
-    const linked = submission("exhibition", { fields: { work_url: "https://example.net/work" } });
+    const linked = submission("performance", { fields: { work_url: "https://example.net/work" } });
     expect(codes(config, linked, lead)).toEqual([]);
     const bad = submission("performance", { fields: { work_url: "not a link" } });
     expect(codes(config, bad, lead)).toEqual(["fields.work_url: wrong_kind"]);
     // The 2026 formats are gone.
     expect(codes(config, submission("experimental"), lead)).toEqual(["typeKey: unknown_type"]);
+  });
+});
+
+/*
+ * The exhibition's form (spec 05, §1.6), from the owner's notes of 2026-12-01: technical
+ * requirements as four short answers, a diagram of the space, images of the work, and what
+ * the exhibition means to the artist, after the link the form already had. Which answers are
+ * required, the limits and who reads what are defaults, the owner's to change (spec 05,
+ * questions 6 to 9): a change there is a change here.
+ */
+describe("a work for the ELO 2027 exhibition", () => {
+  const fields = type("exhibition").fields;
+  const field = (key: string) => {
+    const found = fields.find((f) => f.key === key);
+    if (!found) throw new Error(`no field ${key}`);
+    return found;
+  };
+  const TECHNICAL = [
+    "tech_space",
+    "tech_equipment",
+    "tech_artist_brings",
+    "tech_conference_provides",
+  ];
+  const needs = { tech_space: "A table against a wall.", tech_equipment: "none" };
+  const picture = (
+    fieldKey: string,
+    more: { kind?: "jpeg" | "png" | "webp"; bytes?: number } = {},
+  ) => ({
+    fieldKey,
+    kind: more.kind ?? ("jpeg" as const),
+    bytes: more.bytes ?? 200_000,
+  });
+
+  it("asks, in this order, for the link, four technical answers, a diagram, images and what it means", () => {
+    expect(fields.map((f) => [f.key, f.kind, f.required])).toEqual([
+      ["work_url", "url", false],
+      ["tech_space", "longtext", true],
+      ["tech_equipment", "longtext", true],
+      ["tech_artist_brings", "longtext", false],
+      ["tech_conference_provides", "longtext", false],
+      ["space_diagram", "files", false],
+      ["work_images", "files", false],
+      ["exhibition_meaning", "longtext", false],
+    ]);
+    expect(Object.fromEntries(fields.map((f) => [f.key, f.label.en]))).toEqual({
+      work_url: "Link to the work or to documentation of it (optional)",
+      tech_space: "The space the work needs",
+      tech_equipment: "The computers and equipment the work runs on",
+      tech_artist_brings: "What you will bring (optional)",
+      tech_conference_provides: "What you need the conference to provide (optional)",
+      space_diagram: "A diagram of the space (optional)",
+      work_images: "Images of the work (optional)",
+      exhibition_meaning:
+        "What does this exhibition mean to you, and how could it help you? (optional)",
+    });
+    expect(field("exhibition_meaning").label.es).toBe(
+      "¿Qué significa para ti esta exposición y cómo podría ayudarte? (opcional)",
+    );
+  });
+
+  it("says under every new field what to write, and that “none” is a fine technical answer", () => {
+    for (const f of fields.filter((x) => x.key !== "work_url")) {
+      for (const lang of ["en", "es", "pt"]) expect(f.help?.[lang]?.trim(), f.key).toBeTruthy();
+    }
+    for (const key of TECHNICAL) {
+      expect(field(key).help?.en).toContain("“None” is a fine answer.");
+      expect(field(key).help?.es).toContain("“Nada” es una respuesta válida.");
+      expect(field(key).help?.pt).toContain("“Nada” é uma resposta válida.");
+    }
+    expect(field("space_diagram").help?.en).toContain(
+      "A phone photo of a sketch on paper is fine.",
+    );
+    // An optional field says so in its label, in each language; a required one does not.
+    for (const f of fields) {
+      expect(f.label.en?.endsWith("(optional)"), f.key).toBe(!f.required);
+      expect(f.label.es?.endsWith("(opcional)"), f.key).toBe(!f.required);
+      expect(f.label.pt?.endsWith("(opcional)"), f.key).toBe(!f.required);
+    }
+  });
+
+  it("needs the space and the equipment, and “none” is an answer; the rest is optional", () => {
+    expect(codes(config, submission("exhibition"), lead)).toEqual([
+      "fields.tech_space: required",
+      "fields.tech_equipment: required",
+    ]);
+    expect(codes(config, submission("exhibition", { fields: { tech_space: "  " } }), lead)).toEqual(
+      ["fields.tech_space: required", "fields.tech_equipment: required"],
+    );
+    expect(
+      codes(
+        config,
+        submission("exhibition", { fields: { tech_space: "none", tech_equipment: "None" } }),
+        lead,
+      ),
+    ).toEqual([]);
+    const everything = submission("exhibition", {
+      abstract: words(300),
+      fields: {
+        ...needs,
+        work_url: "https://example.net/work",
+        tech_artist_brings: "A laptop.",
+        tech_conference_provides: "none",
+        exhibition_meaning: words(200),
+      },
+      files: [
+        picture("space_diagram", { kind: "png" }),
+        ...Array.from({ length: 5 }, () => picture("work_images", { kind: "webp" })),
+      ],
+    });
+    expect(codes(config, everything, lead)).toEqual([]);
+  });
+
+  it("takes up to 100 words for each technical answer and 200 for what it means", () => {
+    expect(fields.filter((f) => f.kind === "longtext").map((f) => [f.key, f.maxWords])).toEqual([
+      ["tech_space", 100],
+      ["tech_equipment", 100],
+      ["tech_artist_brings", 100],
+      ["tech_conference_provides", 100],
+      ["exhibition_meaning", 200],
+    ]);
+    for (const key of TECHNICAL) {
+      const at = (n: number) =>
+        codes(config, submission("exhibition", { fields: { ...needs, [key]: words(n) } }), lead);
+      expect(at(100)).toEqual([]);
+      expect(at(101)).toEqual([`fields.${key}: too_many_words`]);
+    }
+    const meaning = (n: number) =>
+      codes(
+        config,
+        submission("exhibition", { fields: { ...needs, exhibition_meaning: words(n) } }),
+        lead,
+      );
+    expect(meaning(200)).toEqual([]);
+    expect(meaning(201)).toEqual(["fields.exhibition_meaning: too_many_words"]);
+  });
+
+  it("takes one diagram and up to five images, each a JPEG, PNG or WebP of up to 10 MB", () => {
+    const files = fields.filter((f) => f.kind === "files");
+    expect(files.map((f) => [f.key, f.accept, f.maxFiles, f.maxMegabytes])).toEqual([
+      ["space_diagram", ["jpeg", "png", "webp"], 1, 10],
+      ["work_images", ["jpeg", "png", "webp"], 5, 10],
+    ]);
+    // Pictures only (spec 05, question 7): every kind the app takes today, named one by one.
+    for (const f of files) expect([...(f.accept ?? [])].sort()).toEqual([...FILE_KINDS].sort());
+
+    const withFiles = (list: ReturnType<typeof picture>[]) =>
+      validateSubmission(config, submission("exhibition", { fields: needs, files: list }), lead);
+    expect(withFiles([picture("space_diagram"), picture("space_diagram")])).toEqual([
+      { path: "fields.space_diagram", code: "too_many_files", params: { count: 2, max: 1 } },
+    ]);
+    expect(withFiles(Array.from({ length: 6 }, () => picture("work_images")))).toEqual([
+      { path: "fields.work_images", code: "too_many_files", params: { count: 6, max: 5 } },
+    ]);
+    expect(withFiles([picture("work_images", { bytes: 10 * MEGABYTE })])).toEqual([]);
+    expect(withFiles([picture("work_images", { bytes: 10 * MEGABYTE + 1 })])).toEqual([
+      { path: "fields.work_images", code: "file_too_large", params: { count: 1, max: 10 } },
+    ]);
+    // A picture answers its own field, never another, and is never a typed value.
+    expect(withFiles([picture("work_url")]).map((i) => `${i.path}: ${i.code}`)).toEqual([
+      "fields.work_url: unknown_field",
+    ]);
+    expect(
+      codes(
+        config,
+        submission("exhibition", { fields: { ...needs, space_diagram: "sketch.png" } }),
+        lead,
+      ),
+    ).toEqual(["fields.space_diagram: wrong_kind"]);
+  });
+
+  it("stays within what the app takes of files, for a field and for a whole proposal", () => {
+    const rules = fields.filter((f) => f.kind === "files").map((f) => fileRules(f));
+    for (const r of rules) {
+      expect(r.maxFiles).toBeLessThanOrEqual(FILES.maxFilesPerField);
+      expect(r.maxMegabytes).toBeLessThanOrEqual(FILES.maxMegabytes);
+    }
+    // Six pictures in all, of the twenty a proposal holds.
+    expect(rules.reduce((n, r) => n + r.maxFiles, 0)).toBe(6);
+    expect(6).toBeLessThanOrEqual(FILES.maxFilesPerProposal);
+    // A stored picture is written again no larger than 2560 pixels on a side, so six of them
+    // come nowhere near what a proposal may hold on the disk. As they arrive, at the most each
+    // field takes, they would be 60 MB against that 50: the one ceiling the fields' own
+    // numbers do not keep under by themselves, and the proposal's ceiling is what holds then.
+    expect(rules.reduce((n, r) => n + r.maxFiles * r.maxMegabytes, 0)).toBe(60);
+    expect(FILES.maxProposalMegabytes).toBe(50);
+  });
+
+  it("keeps from anonymized reviewers what may say who the artist is, should names ever be hidden", () => {
+    // Today the artistic committee reads with names shown, so every answer reaches it.
+    expect(effectiveBlindMode(config, "exhibition")).toBe("single");
+    expect(Object.fromEntries(fields.map((f) => [f.key, f.identifying]))).toEqual({
+      work_url: true,
+      // About a room and its equipment, and what reviewers judge feasibility by.
+      tech_space: false,
+      tech_equipment: false,
+      tech_artist_brings: false,
+      tech_conference_provides: false,
+      // Pictures: nobody can search one for a name (spec 05, §1.5), so they say nothing and
+      // are identifying.
+      space_diagram: true,
+      work_images: true,
+      // About the person, by the question itself.
+      exhibition_meaning: true,
+    });
+    const said = elo2027.submissionTypes.find((t) => t.key === "exhibition")?.fields ?? [];
+    expect(said.filter((f) => f.kind === "files").map((f) => f.identifying)).toEqual([
+      undefined,
+      undefined,
+    ]);
+    // Only the link is for the public program; a files field cannot be.
+    expect(fields.filter((f) => f.public).map((f) => f.key)).toEqual(["work_url"]);
   });
 });
 

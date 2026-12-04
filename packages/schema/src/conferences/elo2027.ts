@@ -488,6 +488,25 @@ export const elo2027: ConferenceConfigInput = {
         },
         { key: "coauthor", label: { en: "Artist", es: "Artista", pt: "Artista" } },
       ],
+      /*
+       * The exhibition's form (spec 05, §1.6), from the owner's notes of 2026-12-01. What is not
+       * his is a default, and his to change (spec 05, questions 6 to 9): which answers are
+       * required, the word limits, the numbers of pictures, and who reads the last answer.
+       *
+       * - Technical requirements are four short answers of up to 100 words each. The first two
+       *   (the space, the equipment) are required: no work can be placed without them, and
+       *   "none" is an answer. The other two are optional.
+       * - `identifying` says what is true of each answer, whatever the committee's mode. The
+       *   artistic committee reads with names shown (blindMode "single"), so today it changes
+       *   nothing. The four technical answers are about a room and its equipment, not about a
+       *   person, and reviewers judge feasibility by them: not identifying, as the workshop's
+       *   and the performance's are. The two files fields say nothing and so are identifying,
+       *   the rule for pictures (§1.5): a picture of a work or of a room can show who made it,
+       *   and nobody can search a picture for names. The last answer is identifying because
+       *   the question is about the person: an honest answer says who they are.
+       * - The pictures: JPEG, PNG or WebP, named one by one, so that a kind the app learns
+       *   later (a PDF) is not taken here before someone decides it should be.
+       */
       fields: [
         {
           key: "work_url",
@@ -499,6 +518,118 @@ export const elo2027: ConferenceConfigInput = {
           kind: "url",
           identifying: true,
           public: true,
+        },
+        {
+          key: "tech_space",
+          label: {
+            en: "The space the work needs",
+            es: "El espacio que necesita la obra",
+            pt: "O espaço de que a obra precisa",
+          },
+          help: {
+            en: "Say how much room the work takes and what the room has to be like: floor or wall, light, sound, power, internet. “None” is a fine answer.",
+            es: "Di cuánto espacio ocupa la obra y cómo tiene que ser la sala: suelo o pared, luz, sonido, electricidad, internet. “Nada” es una respuesta válida.",
+            pt: "Diga quanto espaço a obra ocupa e como tem de ser a sala: chão ou parede, luz, som, eletricidade, internet. “Nada” é uma resposta válida.",
+          },
+          kind: "longtext",
+          required: true,
+          maxWords: 100,
+        },
+        {
+          key: "tech_equipment",
+          label: {
+            en: "The computers and equipment the work runs on",
+            es: "Los computadores y equipos con los que funciona la obra",
+            pt: "Os computadores e equipamentos com que a obra funciona",
+          },
+          help: {
+            en: "List the computers, screens, headphones, projectors and other equipment the work runs on, and any software or internet connection it needs. “None” is a fine answer.",
+            es: "Enumera los computadores, pantallas, audífonos, proyectores y demás equipos con los que funciona la obra, y el software o la conexión a internet que necesite. “Nada” es una respuesta válida.",
+            pt: "Indique os computadores, ecrãs, auscultadores, projetores e outros equipamentos com que a obra funciona, e o software ou a ligação à internet de que precise. “Nada” é uma resposta válida.",
+          },
+          kind: "longtext",
+          required: true,
+          maxWords: 100,
+        },
+        {
+          key: "tech_artist_brings",
+          label: {
+            en: "What you will bring (optional)",
+            es: "Lo que vas a traer (opcional)",
+            pt: "O que vai trazer (opcional)",
+          },
+          help: {
+            en: "Say which of that equipment you will bring with you. “None” is a fine answer.",
+            es: "Di cuáles de esos equipos vas a traer. “Nada” es una respuesta válida.",
+            pt: "Diga quais desses equipamentos vai trazer consigo. “Nada” é uma resposta válida.",
+          },
+          kind: "longtext",
+          maxWords: 100,
+        },
+        {
+          key: "tech_conference_provides",
+          label: {
+            en: "What you need the conference to provide (optional)",
+            es: "Lo que necesitas que proporcione el congreso (opcional)",
+            pt: "O que precisa que o congresso disponibilize (opcional)",
+          },
+          help: {
+            en: "Say what you need the conference to have ready for the work: equipment, furniture, power, internet, help with setting it up. “None” is a fine answer.",
+            es: "Di qué necesitas que el congreso tenga listo para la obra: equipos, mobiliario, electricidad, internet, ayuda con el montaje. “Nada” es una respuesta válida.",
+            pt: "Diga o que precisa que o congresso tenha pronto para a obra: equipamentos, mobiliário, eletricidade, internet, ajuda na montagem. “Nada” é uma resposta válida.",
+          },
+          kind: "longtext",
+          maxWords: 100,
+        },
+        {
+          key: "space_diagram",
+          label: {
+            en: "A diagram of the space (optional)",
+            es: "Un diagrama del espacio (opcional)",
+            pt: "Um diagrama do espaço (opcional)",
+          },
+          help: {
+            en: "One picture that shows how the work is laid out in the room. A phone photo of a sketch on paper is fine.",
+            es: "Una imagen que muestre cómo se dispone la obra en la sala. Sirve la foto de un boceto en papel, tomada con el teléfono.",
+            pt: "Uma imagem que mostre como a obra se dispõe na sala. Serve a fotografia de um esboço em papel, tirada com o telemóvel.",
+          },
+          kind: "files",
+          accept: ["jpeg", "png", "webp"],
+          maxFiles: 1,
+          maxMegabytes: 10,
+        },
+        {
+          key: "work_images",
+          label: {
+            en: "Images of the work (optional)",
+            es: "Imágenes de la obra (opcional)",
+            pt: "Imagens da obra (opcional)",
+          },
+          help: {
+            en: "Pictures of the work itself, of its screens, or of an earlier showing of it.",
+            es: "Imágenes de la obra misma, de sus pantallas o de una exposición anterior.",
+            pt: "Imagens da própria obra, dos seus ecrãs ou de uma exposição anterior.",
+          },
+          kind: "files",
+          accept: ["jpeg", "png", "webp"],
+          maxFiles: 5,
+          maxMegabytes: 10,
+        },
+        {
+          key: "exhibition_meaning",
+          label: {
+            en: "What does this exhibition mean to you, and how could it help you? (optional)",
+            es: "¿Qué significa para ti esta exposición y cómo podría ayudarte? (opcional)",
+            pt: "O que significa esta exposição para si, e de que forma poderia ser-lhe útil? (opcional)",
+          },
+          help: {
+            en: "In your own words. The reviewers of the artistic committee and the chairs read your answer.",
+            es: "Con tus propias palabras. Leen tu respuesta quienes revisan en el comité artístico y quienes presiden el congreso.",
+            pt: "Pelas suas próprias palavras. A sua resposta é lida por quem revê na comissão artística e por quem preside ao congresso.",
+          },
+          kind: "longtext",
+          identifying: true,
+          maxWords: 200,
         },
       ],
     },

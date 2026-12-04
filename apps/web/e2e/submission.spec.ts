@@ -1077,6 +1077,17 @@ test("an exhibition work submitted by URL, on a phone whose clock is wrong", asy
   await page
     .getByLabel("Link to the work or to documentation of it (optional)")
     .fill("https://example.net/garden");
+  // The exhibition's form (spec 05, §1.6): the two technical answers it cannot be submitted
+  // without, where "none" is an answer, and its two places for pictures, which are optional
+  // and left empty here (adding one is tried on files-room, in settings.spec.ts).
+  await page.getByLabel("The space the work needs").fill("A table against a wall, near a socket.");
+  await page.getByLabel("The computers and equipment the work runs on").fill("none");
+  const diagram = page.getByRole("group", { name: "A diagram of the space (optional)" });
+  await expect(diagram).toContainText("One picture");
+  await expect(diagram).toContainText("A phone photo of a sketch on paper is fine.");
+  await expect(page.getByRole("group", { name: "Images of the work (optional)" })).toContainText(
+    "Up to 5 pictures (JPEG, PNG or WebP), of up to 10 MB each.",
+  );
 
   // Leaving with unsaved changes asks first; staying keeps the text.
   let asked = "";
