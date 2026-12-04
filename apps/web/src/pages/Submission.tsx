@@ -56,7 +56,7 @@ import {
 import { LANG_NAMES, useT } from "../i18n";
 import { baseQuestionKey, beforeColon, questionLabel, withFieldKinds } from "../issues";
 import { contribStatusKey, contribTone, modeKey, selfIdKey } from "../labels";
-import { capSentence, peopleStanding, roleName, withLeadName } from "../roles";
+import { capSentence, onProposal, peopleStanding, roleName, withLeadName } from "../roles";
 import { nobodySignedIn, SignInHere } from "../signIn";
 import { Localized, PageHeading, StatusBadge } from "../ui";
 import { browserStore, clearUnsaved, type UnsavedValues } from "../unsaved";
@@ -99,8 +99,13 @@ type AddressAnswer =
 type AddressCheck =
   | { state: "idle" }
   | { state: "checking"; email: string }
-  /** `final`: the server's answer for that address, which asking again would not change. */
-  | { state: "answered"; email: string; text: string; final: boolean };
+  /**
+   * `final`: the answer for that address, which asking again would not change. `refused`: an
+   * invitation to that address would be refused (it cannot be invited, it is no test user of
+   * a test proposal, or its person is on the proposal already): "Send invitation" is then
+   * not available, and the answer is why.
+   */
+  | { state: "answered"; email: string; text: string; final: boolean; refused?: true };
 const PLAIN_KEYS = [
   "title",
   "abstract",
@@ -1430,6 +1435,26 @@ function People({
       }
       return;
     }
+    // Someone who is on the proposal already, the owner among them: the page knows it from
+    // the people it lists, and says so without asking the server anything. It tells the owner
+    // nothing they cannot already see: these are the addresses on their own page.
+    const onIt = onProposal(people, now);
+    if (onIt) {
+      setAddress({
+        state: "answered",
+        email: now,
+        text: t(
+          onIt.isOwner
+            ? "addressCheckYou"
+            : onIt.status === "confirmed"
+              ? "addressCheckConfirmed"
+              : "addressCheckInvited",
+        ),
+        final: true,
+        refused: true,
+      });
+      return;
+    }
     // One address is asked about once: not again while its answer is on its way, and not again
     // once the server has answered. Asking for it asks again where the answer did not arrive.
     if (asking.current?.address === now) return;
@@ -1447,6 +1472,10 @@ function People({
     // The form was closed meanwhile, or the field has moved on (another address, or the
     // invitation went out and it is empty): the answer is about nothing on the page.
     if (closed.current !== form || typed.current !== now) return;
+    // An address the invitation would be refused for: said in the refusal's own words, and
+    // "Send invitation" is not available while it is the address in the field.
+    const refused =
+      res.ok && (res.data.answer === "cannot_be_invited" || res.data.answer === "test_people_only");
     const text = res.ok
       ? res.data.answer === "cannot_be_invited" || res.data.answer === "test_people_only"
         ? t(`issue_${res.data.answer}`)
@@ -1459,7 +1488,13 @@ function People({
             res.error === "invalid"
             ? t("signInInvalid")
             : t(res.status === 0 ? "verifyNetwork" : "errorGeneric");
-    setAddress({ state: "answered", email: now, text, final: res.ok });
+    setAddress({
+      state: "answered",
+      email: now,
+      text,
+      final: res.ok,
+      ...(refused ? { refused: true as const } : {}),
+    });
   }
 
   /**
@@ -1533,9 +1568,13 @@ function People({
     return done === true;
   }
 
+  /** The answer for the address in the field says that an invitation to it would be refused. */
+  const sendRefused =
+    address.state === "answered" && address.refused === true && address.email === email.trim();
+
   async function invite() {
     pressed.current = false;
-    if (!email.trim() || !inviteRole) return;
+    if (!email.trim() || !inviteRole || sendRefused) return;
     const ok = await act(
       "/contributors",
       "POST",
@@ -1683,10 +1722,14 @@ function People({
               </option>
             ))}
           </select>
+          {/* Not available while the address in the field is one the invitation would be
+              refused for: the answer above says why, and is what the button is described by.
+              aria-disabled, so that it keeps its place and the focus. */}
           <button
             type="button"
             disabled={!email.trim()}
-            aria-disabled={lockedAttr}
+            aria-disabled={sendRefused ? "true" : lockedAttr}
+            aria-describedby={sendRefused ? "address-check" : undefined}
             onPointerDown={() => {
               pressed.current = true;
             }}

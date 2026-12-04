@@ -109,3 +109,17 @@ export function withLeadName(issues: Issue[], lang: string, fallback: string, ty
   const role = localize(own, lang, fallback);
   return issues.map((i) => (LEAD_CODES.has(i.code) ? { ...i, params: { ...i.params, role } } : i));
 }
+
+/**
+ * The person on a proposal whose address this is, if the page lists one: the owner, someone
+ * who has confirmed, or someone invited (by the address the owner typed for them). Addresses
+ * are compared as the server compares them, without capitals and outer spaces.
+ */
+export function onProposal<P extends { email: string | null }>(
+  people: readonly P[],
+  address: string,
+): P | undefined {
+  const asked = address.trim().toLowerCase();
+  if (!asked) return undefined;
+  return people.find((p) => (p.email ?? "").trim().toLowerCase() === asked);
+}

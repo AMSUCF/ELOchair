@@ -3,7 +3,14 @@ import { CONTRIBUTION_ROLES } from "@elochair/schema/pure";
 import { describe, expect, it } from "vitest";
 import { isMessageKey, LANGS, type Lang, type MessageKey, translate } from "./i18n";
 import { issueMessageKey } from "./issues";
-import { capSentence, peopleStanding, roleName, startPeopleSentence, withLeadName } from "./roles";
+import {
+  capSentence,
+  onProposal,
+  peopleStanding,
+  roleName,
+  startPeopleSentence,
+  withLeadName,
+} from "./roles";
 
 /*
  * What the pages say of a proposal's people (spec 05, §1.1 and §1.2): a role under the format's
@@ -303,5 +310,33 @@ describe("every role has a name in every language", () => {
       );
       expect(new Set(names).size, lang).toBe(CONTRIBUTION_ROLES.length);
     }
+  });
+});
+
+/*
+ * "Add a person" (the live pass of 2026-12-04, item 16): checking one's own address, or the
+ * address of someone already on the proposal, said only whether it has an account. The page
+ * knows who is on the proposal, and says so without asking the server.
+ */
+describe("whose address it is, of the people a proposal's page lists", () => {
+  const people = [
+    { email: "Owner@Example.org", isOwner: true, status: "confirmed" },
+    { email: "co@example.org", isOwner: false, status: "confirmed" },
+    { email: "waiting@example.org", isOwner: false, status: "invited" },
+    { email: null, isOwner: false, status: "invited" },
+  ];
+
+  it("finds the owner, someone confirmed and someone invited, whatever the capitals and spaces", () => {
+    expect(onProposal(people, " owner@example.org ")?.isOwner).toBe(true);
+    expect(onProposal(people, "CO@example.org")?.status).toBe("confirmed");
+    expect(onProposal(people, "waiting@example.org")?.status).toBe("invited");
+  });
+
+  it("finds nobody for another address, for none, and never someone without an address", () => {
+    expect(onProposal(people, "someone-else@example.org")).toBeUndefined();
+    expect(onProposal(people, "co@example.org.uk")).toBeUndefined();
+    expect(onProposal(people, "")).toBeUndefined();
+    expect(onProposal(people, "   ")).toBeUndefined();
+    expect(onProposal([], "co@example.org")).toBeUndefined();
   });
 });

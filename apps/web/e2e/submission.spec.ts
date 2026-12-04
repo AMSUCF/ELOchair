@@ -660,6 +660,33 @@ async function expectAddressFieldRules(page: Page) {
     expect(checks.slice(asked)).toEqual(["e2e-other-window@example.org"]);
   });
 
+  await test.step("the owner's own address: the page knows, asks nobody, and sends nothing", async () => {
+    // Checking one's own address said only that it has an account (the live pass of
+    // 2026-12-04, item 16). The page lists who is on the proposal: it says so itself, without
+    // a request, and "Send invitation" is not available while that address is in the field.
+    const mine = (
+      (await (await page.request.get("/api/me")).json()) as {
+        person: { email: string };
+      }
+    ).person.email;
+    const asked = checks.length;
+    await address.fill(mine.toUpperCase());
+    await page.keyboard.press("Enter");
+    await expect(answer).toHaveText("This is your own address: you are already on this proposal.");
+    const send = page.getByRole("button", { name: "Send invitation", exact: true });
+    await expect(send).toHaveAttribute("aria-disabled", "true");
+    await expect(send).toHaveAttribute("aria-describedby", "address-check");
+    await send.click();
+    await settled(page);
+    expect(checks).toHaveLength(asked);
+    await expect(page.locator(".people > li")).toHaveCount(1);
+    await expect(page.getByText("That person is already listed.")).toHaveCount(0);
+    // Another address in the field: the button is available again.
+    await address.fill("e2e-someone-new@example.org");
+    await expect(send).not.toHaveAttribute("aria-disabled", "true");
+    await expect(answer).toHaveText("");
+  });
+
   await test.step("closing the form asks nothing, and a late answer says nothing", async () => {
     // By "Close", with an address that was not asked about: nothing is asked for it.
     await address.fill("e2e-close-unasked@example.org");

@@ -149,6 +149,9 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
     "Nenhuma conta usa ainda este endereço. A pessoa receberá um convite por email, e criará a sua conta ao aceitá-lo.",
   addressCheck_test_person:
     "É um dos utilizadores de teste deste congresso. Não é enviado nenhum email: o convite fica guardado na página «Utilizadores de teste».",
+  addressCheckYou: "Este é o seu próprio endereço: já está nesta proposta.",
+  addressCheckConfirmed: "Esta pessoa já está nesta proposta, e confirmou.",
+  addressCheckInvited: "Esta pessoa já está nesta proposta: o convite aguarda resposta.",
   addressCheckInvalid: "Escreva primeiro um endereço de email completo, como nome@example.org.",
   addressCheckLimited:
     "Demasiadas verificações por agora. Tente novamente dentro de alguns minutos; pode enviar o convite sem verificar.",

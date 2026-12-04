@@ -150,6 +150,9 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
     "Ninguna cuenta usa todavía esta dirección. Recibirá una invitación por correo, y creará su cuenta al aceptarla.",
   addressCheck_test_person:
     "Es uno de los usuarios de prueba de este congreso. No se envía ningún correo: la invitación se guarda en la página «Usuarios de prueba».",
+  addressCheckYou: "Esta es tu propia dirección: ya estás en esta propuesta.",
+  addressCheckConfirmed: "Esta persona ya está en esta propuesta, y ha confirmado.",
+  addressCheckInvited: "Esta persona ya está en esta propuesta: su invitación espera respuesta.",
   addressCheckInvalid: "Escribe primero una dirección de correo completa, como nombre@example.org.",
   addressCheckLimited:
     "Demasiadas comprobaciones por ahora. Inténtalo dentro de unos minutos; puedes enviar la invitación sin comprobar.",

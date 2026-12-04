@@ -145,6 +145,10 @@ export const submissionEn = {
     "No account uses this address yet. They will be sent an invitation by email, and make their account when they accept.",
   addressCheck_test_person:
     "This is one of this conference's test users. No email is sent: the invitation is kept on the page “Test users”.",
+  addressCheckYou: "This is your own address: you are already on this proposal.",
+  addressCheckConfirmed: "This person is already on this proposal, and has confirmed.",
+  addressCheckInvited:
+    "This person is already on this proposal: their invitation is waiting for an answer.",
   addressCheckInvalid: "Type a whole email address first, such as name@example.org.",
   addressCheckLimited:
     "Too many checks for now. Try again in a few minutes; you can send the invitation without checking.",
