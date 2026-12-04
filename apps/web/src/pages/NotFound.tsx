@@ -15,7 +15,9 @@ export function NotFoundPage() {
       <PageHeading>{t("notFoundTitle")}</PageHeading>
       <p>{t("notFoundText")}</p>
       <p>
-        <Link to={`/${lang}/`}>{t("notFoundHome")}</Link>
+        <Link className="block-link" to={`/${lang}/`}>
+          {t("notFoundHome")}
+        </Link>
       </p>
     </>
   );

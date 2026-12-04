@@ -837,11 +837,13 @@ describe("chairs change the wording, and people are sent it", () => {
     expect(confirmed.json).toEqual({ answer: "confirmed" });
     const proposal = `${ORIGIN}/en/s/${s.id}`;
     expect((await mailTo(writer)).slice(-2).map((m) => m.text)).toEqual([
-      `[invitation_answered] person: Typed Name | answer: declined | conference: Test call | link: ${proposal}`,
-      `[invitation_answered] person: Typed Name | answer: confirmed | conference: Test call | link: ${proposal}`,
+      `[invitation_answered] person: Typed Name | answer: declined to take part in | conference: Test call | link: ${proposal}`,
+      `[invitation_answered] person: Typed Name | answer: confirmed taking part in | conference: Test call | link: ${proposal}`,
     ]);
     // The subject was not reworded: it is the standard one.
-    expect((await latest(writer)).subject).toBe("Test call: Typed Name confirmed your proposal");
+    expect((await latest(writer)).subject).toBe(
+      "Test call: Typed Name confirmed taking part in your proposal",
+    );
 
     // Submitted: a receipt to the owner and to the co-author who confirmed.
     s = (await call(t.public, "GET", `/api/submissions/${s.id}`, { cookie: cookies.writer })).json;

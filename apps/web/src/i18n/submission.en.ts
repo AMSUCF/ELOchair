@@ -42,7 +42,7 @@ export const submissionEn = {
   status_submitted: "Submitted",
   status_withdrawn: "Withdrawn",
   status_accepted: "Accepted",
-  status_waitlisted: "Waitlisted",
+  status_waitlisted: "On the waiting list",
   status_rejected: "Not accepted",
   status_confirmed: "Confirmed",
   status_published: "Published",
@@ -128,6 +128,8 @@ export const submissionEn = {
     "This proposal was changed elsewhere, and has been loaded again. What you typed is still in the form: check it, then save again.",
   peopleNeedsMore:
     "This proposal has {count} of the {min} people it needs. Add {missing} more before you submit.",
+  peopleNeedsMoreSubmitted:
+    "This proposal has {count} of the {min} people it needs. It stays submitted, and the chairs see it as incomplete: add {missing} more.",
   peopleOfMax: "This proposal has {count} of the {max} people it can have.",
   peopleFull: "This proposal has all {max} people it can have.",
   peopleOnlyOne: "This format is for one person.",
@@ -193,10 +195,13 @@ export const submissionEn = {
   unsavedDiscard: "Discard unsaved changes",
   unsavedDiscarded: "Unsaved changes discarded.",
   editAgreements: "Before submitting, please read and accept:",
+  invAgreements: "Before confirming, please read and accept:",
   editAgree: "I accept: {title}",
   editRead: "Read",
   editErrors: "Please fix the following before submitting:",
+  formErrors: "Please fix the following:",
   editReadOnly: "Only the owner can edit this proposal.",
+  editWithdrawn: "This proposal was withdrawn. It can be read here, and can no longer be changed.",
   editReadOnlyCoauthor:
     "Only the owner can edit this proposal. Under People, you can correct what it will print about you.",
   editInviteeIntro: "You have been invited to take part in this proposal.",
@@ -208,6 +213,8 @@ export const submissionEn = {
   editConfirm: "Confirm my participation",
   editDecline: "Decline",
   editDeadline: "Submissions close {date}.",
+  editDeadlinePast: "Submissions closed {date}.",
+  editDeadlineYours: "your time: {when}",
   editDeadlineSoon: "Submissions close in {hours} hours.",
   editYes: "Yes",
   editNo: "No",
@@ -466,6 +473,8 @@ export const submissionEn = {
   manageListChanged:
     "The list has changed since it was loaded. Reload the page to see it as it is now.",
   manageExcluded: "{n} you cannot manage (your own or conflicted)",
+  manageCountsNote:
+    "“Proposals received” counts every proposal that was sent in, including those withdrawn since. Under consideration now: {submitted}; the Submissions list opens on these. “Drafts in progress” are proposals that were started and never sent in.",
   manageDrafts: "{n} drafts in progress",
   manageIncomplete: "{n} incomplete",
   managePending: "{n} with pending invitations",

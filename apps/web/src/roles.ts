@@ -72,13 +72,19 @@ export function peopleStanding(
   t: T,
   type: Pick<SubmissionType, "team">,
   count: number,
+  /** The proposal was sent in already (someone left it since): there is nothing to submit. */
+  submitted = false,
 ): { text: string; blocks: boolean; canAdd: boolean } {
   const { min, max } = type.team;
   const issue = teamSizeIssue(type, count);
   const canAdd = count < max;
   if (issue && count < min) {
     return {
-      text: t("peopleNeedsMore", { count, min, missing: min - count }),
+      text: t(submitted ? "peopleNeedsMoreSubmitted" : "peopleNeedsMore", {
+        count,
+        min,
+        missing: min - count,
+      }),
       blocks: true,
       canAdd,
     };

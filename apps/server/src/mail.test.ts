@@ -523,7 +523,7 @@ describe("review fixes, round 4: titles and names in mail to the people on a pro
       answer: "confirmed",
       link: ctx.link,
     });
-    expect(named.subject).toBe("ELO 2027: Nina Nuñez confirmed your proposal");
+    expect(named.subject).toBe("ELO 2027: Nina Nuñez confirmed taking part in your proposal");
   });
 
   it("invitations still strip links and addresses from the owner's name (#2)", () => {

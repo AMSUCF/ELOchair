@@ -194,7 +194,17 @@ export function submittedWorkGains(
   for (const record of records) {
     const status = record.submission.status;
     if (status !== "draft" && !LIVE_STATUSES.includes(status)) continue;
-    const codes = [...new Set(gained(record, after).map((i) => i.code))];
+    const found = gained(record, after);
+    // An abstract over its limit in words is as a rule over the limit in characters that
+    // follows from it too (sizeIssues): one problem, counted once, by the limit people set.
+    const overWords = found.some((i) => i.path === "abstract" && i.code === "too_many_words");
+    const codes = [
+      ...new Set(
+        found
+          .filter((i) => !(overWords && i.path === "abstract" && i.code === "too_long"))
+          .map((i) => i.code),
+      ),
+    ];
     if (codes.length === 0) continue;
     if (status === "draft") drafts += 1;
     else blocked.push({ record, codes });

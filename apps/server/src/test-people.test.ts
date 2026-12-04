@@ -233,7 +233,8 @@ describe("test people", () => {
   it("acting is being the test person: nothing of the chair's, and the way back", async () => {
     const [first] = authors;
     const before = await me(cookies.chair);
-    expect(before.roles).toEqual([{ conference: K, role: "chair", scope: [] }]);
+    expect(before.roles).toMatchObject([{ conference: K, role: "chair", scope: [] }]);
+    expect(before.roles).toHaveLength(1);
     await act(cookies.chair, first?.id ?? "");
     const acting = await me(cookies.chair);
     expect(acting).toMatchObject({

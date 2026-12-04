@@ -147,6 +147,15 @@ describe("how many people are on a proposal", () => {
     );
   });
 
+  it("fewer than the format needs after it was sent in: nobody is told to add them before submitting", () => {
+    // A panelist left a submitted panel (the user tests of 2026-12-04, problem 12).
+    expect(peopleStanding(en, table, 2, true)).toEqual({
+      text: "This proposal has 2 of the 3 people it needs. It stays submitted, and the chairs see it as incomplete: add 1 more.",
+      blocks: true,
+      canAdd: true,
+    });
+  });
+
   it("enough: how many of how many it can have", () => {
     expect(peopleStanding(en, table, 3)).toEqual({
       text: "This proposal has 3 of the 24 people it can have.",

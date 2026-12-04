@@ -305,7 +305,7 @@ function StartForm({
       <form onSubmit={start} className="stack wide" noValidate>
         <ErrorSummary
           issues={issues}
-          title={t("editErrors")}
+          title={t("formErrors")}
           where={(_, issue) => {
             const key = baseQuestionKey(issue);
             return key && beforeColon(t(key));

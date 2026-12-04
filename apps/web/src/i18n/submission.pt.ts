@@ -132,6 +132,8 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
     "Esta proposta foi alterada noutro lugar e voltou a ser carregada. O que escreveu continua no formulário: reveja-o e guarde de novo.",
   peopleNeedsMore:
     "Esta proposta tem {count} das {min} pessoas de que precisa. Acrescente mais {missing} antes de a submeter.",
+  peopleNeedsMoreSubmitted:
+    "Esta proposta tem {count} das {min} pessoas de que precisa. Continua submetida, e quem preside vê-a como incompleta: acrescente mais {missing}.",
   peopleOfMax: "Esta proposta tem {count} das {max} pessoas que pode ter.",
   peopleFull: "Esta proposta já tem as {max} pessoas que pode ter.",
   peopleOnlyOne: "Este formato é para uma só pessoa.",
@@ -200,10 +202,13 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   unsavedDiscard: "Descartar as alterações por guardar",
   unsavedDiscarded: "Alterações por guardar descartadas.",
   editAgreements: "Antes de submeter, leia e aceite:",
+  invAgreements: "Antes de confirmar, leia e aceite:",
   editAgree: "Aceito: {title}",
   editRead: "Ler",
   editErrors: "Corrija o seguinte antes de submeter:",
+  formErrors: "Corrija o seguinte:",
   editReadOnly: "Só quem criou a proposta a pode editar.",
+  editWithdrawn: "Esta proposta foi retirada. Pode ser lida aqui, e já não pode ser alterada.",
   editReadOnlyCoauthor:
     "Só quem criou a proposta a pode editar. Em Pessoas pode corrigir o que ela vai imprimir sobre si.",
   editInviteeIntro: "Foi convidado/a a participar nesta proposta.",
@@ -215,6 +220,8 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   editConfirm: "Confirmar a minha participação",
   editDecline: "Recusar",
   editDeadline: "As submissões encerram a {date}.",
+  editDeadlinePast: "As submissões encerraram a {date}.",
+  editDeadlineYours: "a sua hora: {when}",
   editDeadlineSoon: "As submissões encerram dentro de {hours} horas.",
   editYes: "Sim",
   editNo: "Não",
@@ -477,6 +484,8 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   manageListChanged:
     "A lista mudou desde que foi carregada. Recarregue a página para a ver como está agora.",
   manageExcluded: "{n} que não pode gerir (próprias ou em conflito)",
+  manageCountsNote:
+    "«Propostas recebidas» conta todas as propostas que foram submetidas, incluindo as que foram retiradas depois. Em apreciação agora: {submitted}; a lista de Submissões abre com estas. Os «rascunhos em curso» são propostas que foram começadas e nunca submetidas.",
   manageDrafts: "{n} rascunhos em curso",
   manageIncomplete: "{n} incompletas",
   managePending: "{n} com convites pendentes",

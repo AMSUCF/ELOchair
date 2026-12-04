@@ -294,11 +294,14 @@ function Deadline({ config, open }: { config: ConferenceConfig; open: boolean })
   // As the call states it, then on the visitor's own clock where that says something else.
   const at = deadlineText(config.deadlines.submissionsClose, lang, config.timezone, t);
   const own = ownTime(config.deadlines.submissionsClose, lang, config.timezone);
-  const mine = own ? ` · ${own}` : "";
+  // The second time says whose clock it is on: it may show the very hour the first does.
+  const mine = own ? ` · ${t("editDeadlineYours", { when: own })}` : "";
+  // Once that day has passed the line says so, in the past tense.
+  const past = !open && Date.now() >= close;
   return (
     <p className="meta">
       {hours >= 0 && hours < 72 ? `${t("editDeadlineSoon", { hours })} ` : ""}
-      {t("editDeadline", { date: `${at}${mine}` })}
+      {t(past ? "editDeadlinePast" : "editDeadline", { date: `${at}${mine}` })}
     </p>
   );
 }
@@ -618,6 +621,13 @@ function Editor({
   /** Restored onto a newer copy: the buffer keeps its old version until the owner has chosen. */
   const [heldVersion, setHeldVersion] = useState(restore?.moved ? restore.version : null);
   const [issues, setIssues] = useState<Issue[]>([]);
+  /** The problems listed were found by "Submit": the list then says "before submitting". */
+  const [onSubmit, setOnSubmit] = useState(false);
+  /**
+   * Another address was typed in "Add a person" since the problems were found: what was said
+   * of the one before ("That person is already listed.") is not about it, and leaves the list.
+   */
+  const [retyped, setRetyped] = useState(false);
   const [message, setMessage] = useState("");
   const [stale, setStale] = useState(false);
   /**
@@ -712,9 +722,21 @@ function Editor({
       return res.data;
     }
     if (res.error === "stale") setStale(true);
-    else if (res.issues.length) setIssues(res.issues);
+    else if (res.issues.length) otherIssues(res.issues);
     else setMessage(res.error === "call_closed" ? t("editClosed") : t("errorGeneric"));
     return null;
+  }
+
+  /**
+   * Problems found by anything but "Submit": a save, an invitation, a role, a picture. The
+   * list is then headed "Please fix the following:", since nothing is being submitted, and
+   * what the status line said of an earlier step ("Saved.") does not stay beside them.
+   */
+  function otherIssues(found: Issue[]) {
+    setOnSubmit(false);
+    setRetyped(false);
+    setIssues(found);
+    if (found.length) setMessage("");
   }
 
   /** Save the form. Returns the saved submission, or null when the save did not happen. */
@@ -777,8 +799,12 @@ function Editor({
         setIssues([]);
         setMessage(t("editSubmitted"));
       } else if (res.error === "stale") setStale(true);
-      else if (res.issues.length) setIssues(res.issues);
-      else setMessage(res.error === "call_closed" ? t("editClosed") : t("errorGeneric"));
+      else if (res.issues.length) {
+        setOnSubmit(true);
+        setRetyped(false);
+        setIssues(res.issues);
+        setMessage("");
+      } else setMessage(res.error === "call_closed" ? t("editClosed") : t("errorGeneric"));
     });
   }
 
@@ -867,8 +893,17 @@ function Editor({
   // long as the problems are the same, so that it takes the focus once.
   // And an answer of the wrong kind is told what kind its question takes (a link, a number).
   const shownIssues = useMemo(
-    () => withFieldKinds(withLeadName(issues, lang, config.defaultLanguage, type), type?.fields),
-    [issues, lang, config.defaultLanguage, type],
+    () =>
+      withFieldKinds(
+        withLeadName(
+          retyped ? issues.filter((i) => i.path !== "email") : issues,
+          lang,
+          config.defaultLanguage,
+          type,
+        ),
+        type?.fields,
+      ),
+    [issues, retyped, lang, config.defaultLanguage, type],
   );
   // And an issue about a question by that question's label, as the form shows it: two answers
   // that are both missing are otherwise two lines of the same words. A question of the
@@ -901,7 +936,15 @@ function Editor({
       <Deadline config={config} open={openFor(conf)} />
       {!editable && (
         <p className="notice">
-          {decided ? t("editDecided") : openFor(conf) ? t("editReadOnly") : t("editClosed")}
+          {/* This is the owner's own page: a proposal they withdrew is said to be that, and
+              not that only its owner can edit it. */}
+          {decided
+            ? t("editDecided")
+            : sub.status === "withdrawn"
+              ? t("editWithdrawn")
+              : openFor(conf)
+                ? t("editReadOnly")
+                : t("editClosed")}
         </p>
       )}
       {/* Once the chairs have sent the decision: what was decided, and the reviewers' comments. */}
@@ -926,7 +969,13 @@ function Editor({
       <p className="status-line" role="status" tabIndex={-1} ref={statusRef}>
         {message}
       </p>
-      <ErrorSummary issues={shownIssues} title={t("editErrors")} where={question} />
+      <ErrorSummary
+        issues={shownIssues}
+        title={t(onSubmit ? "editErrors" : "formErrors")}
+        where={question}
+        // A line that leaves the list (retyped) is no new list: the focus stays in the field.
+        focusOn={issues}
+      />
 
       <form onSubmit={save} className="stack wide" noValidate>
         <label htmlFor={fieldId("title")}>{t("editTitleLabel")}</label>
@@ -1057,7 +1106,7 @@ function Editor({
                 setSub(s);
                 refreshCheck(s.version);
               }}
-              onIssues={setIssues}
+              onIssues={otherIssues}
               onStale={() => setStale(true)}
               sessionEnded={sessionEnded}
               onSessionEnded={() => setSessionEnded(true)}
@@ -1100,7 +1149,10 @@ function Editor({
           setSub(s);
           refreshCheck(s.version);
         }}
-        onIssues={setIssues}
+        onIssues={otherIssues}
+        // Another address is being typed: what was said of the one before ("That person is
+        // already listed.") is not about it.
+        onAddressTyped={() => setRetyped(true)}
         onStale={() => setStale(true)}
       />
 
@@ -1263,6 +1315,7 @@ function People({
   run,
   onChange,
   onIssues,
+  onAddressTyped,
   onStale,
 }: {
   sub: MySubmission;
@@ -1275,6 +1328,8 @@ function People({
   run: Exclusive;
   onChange: (s: MySubmission) => void;
   onIssues: (i: Issue[]) => void;
+  /** The address in "Add a person" was changed: a problem said of the one before is over. */
+  onAddressTyped: () => void;
   onStale: () => void;
 }) {
   const { lang, t } = useT();
@@ -1324,7 +1379,7 @@ function People({
   // The roles are the format's own; nobody is invited as the lead.
   const invitable = invitableRoles(type);
   const inviteRole = chosenRole && invitable.includes(chosenRole) ? chosenRole : addedRole(type);
-  const standing = type ? peopleStanding(t, type, people.length) : null;
+  const standing = type ? peopleStanding(t, type, people.length, sub.status !== "draft") : null;
   const capNote = capSentence(t, lang, config, type);
   const canAdd = editable && inviteRole !== null && (standing?.canAdd ?? true);
 
@@ -1353,6 +1408,7 @@ function People({
   }, [adding]);
 
   function typeEmail(value: string) {
+    if (value.trim() !== typed.current) onAddressTyped();
     setEmail(value);
     typed.current = value.trim();
     // What was said was about the address as it was: it does not describe another.
@@ -2078,7 +2134,7 @@ function ReadOnly({
               )}
               {canConfirm && config.agreements.length > 0 && (
                 <fieldset>
-                  <legend>{t("editAgreements")}</legend>
+                  <legend>{t("invAgreements")}</legend>
                   {config.agreements.map((a) => (
                     <div key={a.key} className="agreement">
                       <label className="choice">

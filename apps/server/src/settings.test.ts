@@ -900,6 +900,22 @@ describe("submitted work stays valid", () => {
     });
   });
 
+  it("says an abstract that is over a much lower limit once: too many words, and not also too long", async () => {
+    // Far below what was sent in, the abstracts are over the limit in words and over the
+    // limit in characters that follows from it (eight for each word). It is one problem, and
+    // the refusal counts it once, by the limit a chair sets (it read "Too long: 1 · Too many
+    // words: 1" for one proposal: the user tests of 2026-12-04, problem 12).
+    const { config, token } = await edited("chair", (c) => {
+      typeOf(c, "talk").abstract.maxWords = 100;
+      typeOf(c, "talk").abstract.minWords = 50;
+    });
+    expect((await preview("chair", config, token)).json.blocked).toEqual({
+      count: 2,
+      byCode: { too_many_words: 2 },
+      submissionIds: [theirs],
+    });
+  });
+
   it("holds a chair to it beyond what the screen offers: a format in use cannot be removed", async () => {
     const rowsBefore = (await configAudit()).length;
     const { config, token } = await edited("chair", (c) => {

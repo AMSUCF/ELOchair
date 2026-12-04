@@ -1,3 +1,4 @@
+import { localize } from "@elochair/schema/pure";
 import {
   type ChangeEvent,
   type FormEvent,
@@ -243,8 +244,14 @@ export function MePage() {
         <ul>
           {me.roles.map((r) => (
             <li key={`${r.conference}-${r.role}`}>
-              {r.conference}: {t(conferenceRoleKey(r.role))}
-              {r.scope.length > 0 && ` (${r.scope.join(", ")})`}
+              {/* The conference by its title and a committee or a track by its name, as
+                  every other page calls them: not by the short names the addresses use. */}
+              {r.title ? localize(r.title, lang, r.defaultLanguage) : r.conference}:{" "}
+              {t(conferenceRoleKey(r.role))}
+              {r.scope.length > 0 &&
+                ` (${(r.scopeNames ?? r.scope.map((key) => ({ key, name: null })))
+                  .map((s) => (s.name ? localize(s.name, lang, r.defaultLanguage) : s.key))
+                  .join(", ")})`}
             </li>
           ))}
         </ul>
@@ -599,7 +606,7 @@ function ProfileForm({
         onKeepMine={keepMine}
         onKeepSaved={keepSaved}
       />
-      <ErrorSummary issues={issues} title={t("editErrors")} />
+      <ErrorSummary issues={issues} title={t("formErrors")} />
       {field("displayName", t("profileName"), { autoComplete: "name" })}
       {field("affiliation", t("profileAffiliation"), { autoComplete: "organization" })}
       {/* The browser's own field with suggestions: the names are offered as the person types,

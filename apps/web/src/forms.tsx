@@ -45,6 +45,7 @@ export function ErrorSummary({
   issues,
   title,
   where,
+  focusOn,
 }: {
   issues: Issue[];
   title: string;
@@ -55,12 +56,22 @@ export function ErrorSummary({
    * (`Localized`). Nothing for an issue whose message names its value already.
    */
   where?: (path: string, issue: Issue) => ReactNode;
+  /**
+   * What makes the list take the focus when it changes: by default the issues themselves. A
+   * page that only takes a line out of the list (a problem that is over) hands in what it
+   * was told, which has not changed, so that the focus stays where the person is working.
+   */
+  focusOn?: unknown;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const text = useIssueText();
+  const told = focusOn ?? issues;
+  const any = useRef(false);
+  any.current = issues.length > 0;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new list is what takes the focus
   useEffect(() => {
-    if (issues.length) ref.current?.focus();
-  }, [issues]);
+    if (any.current) ref.current?.focus();
+  }, [told]);
   if (!issues.length) return null;
   // One line for each thing to fix: a value that broke two rules with one sentence is said once.
   const lines = issues.filter(

@@ -139,6 +139,8 @@ export function ManagePage() {
           <li className="notice">{t("manageNoChair", { n: o.withoutAvailableChair })}</li>
         )}
       </ul>
+      {/* What the first two figures count, and why the list may show fewer than the first. */}
+      <p className="meta">{t("manageCountsNote", { submitted: o.byStatus.submitted ?? 0 })}</p>
     </>
   );
 }

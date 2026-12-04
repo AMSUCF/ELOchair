@@ -133,6 +133,8 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
     "Esta propuesta cambió en otro lugar y se ha vuelto a cargar. Lo que escribiste sigue en el formulario: revísalo y guarda de nuevo.",
   peopleNeedsMore:
     "Esta propuesta tiene {count} de las {min} personas que necesita. Añade {missing} más antes de enviarla.",
+  peopleNeedsMoreSubmitted:
+    "Esta propuesta tiene {count} de las {min} personas que necesita. Sigue enviada, y quienes presiden la ven como incompleta: añade {missing} más.",
   peopleOfMax: "Esta propuesta tiene {count} de las {max} personas que puede tener.",
   peopleFull: "Esta propuesta ya tiene las {max} personas que puede tener.",
   peopleOnlyOne: "Este formato es para una sola persona.",
@@ -200,10 +202,13 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   unsavedDiscard: "Descartar los cambios sin guardar",
   unsavedDiscarded: "Cambios sin guardar descartados.",
   editAgreements: "Antes de enviar, lee y acepta:",
+  invAgreements: "Antes de confirmar, lee y acepta:",
   editAgree: "Acepto: {title}",
   editRead: "Leer",
   editErrors: "Corrige lo siguiente antes de enviar:",
+  formErrors: "Corrige lo siguiente:",
   editReadOnly: "Solo quien creó la propuesta puede editarla.",
+  editWithdrawn: "Esta propuesta se retiró. Aquí se puede leer, y ya no se puede cambiar.",
   editReadOnlyCoauthor:
     "Solo quien creó la propuesta puede editarla. En Personas puedes corregir lo que imprimirá sobre ti.",
   editInviteeIntro: "Te han invitado a participar en esta propuesta.",
@@ -215,6 +220,8 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   editConfirm: "Confirmar mi participación",
   editDecline: "Rechazar",
   editDeadline: "Los envíos cierran el {date}.",
+  editDeadlinePast: "Los envíos cerraron el {date}.",
+  editDeadlineYours: "tu hora: {when}",
   editDeadlineSoon: "Los envíos cierran en {hours} horas.",
   editYes: "Sí",
   editNo: "No",
@@ -479,6 +486,8 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   manageListChanged:
     "La lista cambió desde que se cargó. Recarga la página para verla como está ahora.",
   manageExcluded: "{n} que no puedes gestionar (propias o en conflicto)",
+  manageCountsNote:
+    "«Propuestas recibidas» cuenta todas las propuestas que se enviaron, también las que se retiraron después. En consideración ahora: {submitted}; la lista de Envíos se abre con estas. Los «borradores en curso» son propuestas que se empezaron y nunca se enviaron.",
   manageDrafts: "{n} borradores en curso",
   manageIncomplete: "{n} incompletas",
   managePending: "{n} con invitaciones pendientes",

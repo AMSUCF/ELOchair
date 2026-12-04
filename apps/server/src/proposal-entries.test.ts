@@ -951,7 +951,7 @@ describe("when someone declines, leaves or is removed", () => {
     const notices = (await mailTo(address("owner"))).slice(-2);
     expect(notices.map((m) => m.subject)).toEqual([
       "Test call: GONE-name of co left your proposal",
-      "Test call: GONE-name of invitee declined your proposal",
+      "Test call: GONE-name of invitee declined to take part in your proposal",
     ]);
 
     // Sent in, its chair sees the two who left as the owner typed them when inviting: no

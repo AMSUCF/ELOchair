@@ -289,7 +289,7 @@ describe("a text cannot build a link out of the owner's name (RC-github---amsucf
       TO,
       { conference: "Made-up Meeting", who: "bruno@example.net", answer: "declined", link: LINK },
     );
-    expect(sent.subject).toBe("(bruno@example.net) declined");
+    expect(sent.subject).toBe("(bruno@example.net) declined to take part in");
   });
 });
 

@@ -865,7 +865,20 @@ describe("the invitation's link", () => {
     expect(page.invitations.filter((i) => i.email === email)).toEqual([]);
     // And the address signs in to what it was given.
     const me = await call(t.public, "GET", "/api/me", { cookie: await signIn(t, email) });
-    expect(me.json.roles).toEqual([{ conference: SLUG, role: "reviewer", scope: [POOL_A] }]);
+    // Each role comes with what the account page calls it: the conference's title and the
+    // committee's name, not the short names the addresses use (problem 12 of the user tests).
+    expect(me.json.roles).toEqual([
+      {
+        conference: SLUG,
+        role: "reviewer",
+        scope: [POOL_A],
+        title: fixtureCall.title,
+        defaultLanguage: fixtureCall.defaultLanguage,
+        scopeNames: [
+          { key: POOL_A, name: fixtureCall.reviewPools.find((p) => p.key === POOL_A)?.name },
+        ],
+      },
+    ]);
   });
 
   it("cannot be turned toward another person, role or pool by what the request says", async () => {

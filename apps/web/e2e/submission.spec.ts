@@ -1031,11 +1031,15 @@ test("a panel of three: one invitee declines and is replaced", async ({
 
   await answerByLink(browser, request, "e2e-panelist-one@example.org", "decline");
   // The owner hears about the decline at once.
-  expect((await latestMail(request, owner)).subject).toContain("declined your proposal");
+  expect((await latestMail(request, owner)).subject).toContain(
+    "declined to take part in your proposal",
+  );
   await answerByLink(browser, request, "e2e-panelist-two@example.org", "confirm", {
     name: "Panelist Two",
   });
-  expect((await latestMail(request, owner)).subject).toContain("confirmed your proposal");
+  expect((await latestMail(request, owner)).subject).toContain(
+    "confirmed taking part in your proposal",
+  );
 
   await page.reload();
   await addPerson(page);

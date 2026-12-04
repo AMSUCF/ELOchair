@@ -208,7 +208,10 @@ test("sign in with a magic link after confirming, then sign out", async ({ page,
   await expect(page).toHaveURL(/\/en\/me$/);
   await expect(page.getByRole("heading", { level: 1, name: "Your account" })).toBeVisible();
   await expect(page.getByText(email)).toBeVisible();
-  await expect(page.getByText("sandbox: Chair")).toBeVisible();
+  // Their role, by the conference's title: not by the short name its address uses (it read
+  // "sandbox: Chair"; problem 12 of the user tests of 2026-12-04).
+  await expect(page.getByText("Sandbox: synthetic ELO 2026-shaped data: Chair")).toBeVisible();
+  await expect(page.getByText("sandbox: Chair")).toHaveCount(0);
   await expectAccessible(page);
 
   // The same link cannot be used twice.
@@ -234,7 +237,11 @@ test("sign in by typing the code (for the installed app)", async ({ page, reques
   await page.getByLabel("Code from the email").fill(`${m?.[1]} ${m?.[2]}`);
   await page.getByRole("button", { name: "Sign in with code" }).click();
   await expect(page).toHaveURL(/\/en\/me$/);
-  await expect(page.getByText("sandbox: Reviewer")).toBeVisible();
+  // The conference by its title, and the committee by its name where the role has one.
+  await expect(
+    page.getByText(/^Sandbox: synthetic ELO 2026-shaped data: Reviewer( \(.+\))?$/),
+  ).toBeVisible();
+  await expect(page.getByText(/^sandbox: Reviewer/)).toHaveCount(0);
 
   // Checked here because this test has a reviewer of the sandbox's scientific pool signed in, and
   // the suite is close to the server's limit on sign-in links: the chairs wrote no guidelines
@@ -435,7 +442,9 @@ test("retrying after a network error keeps the link working", async ({ page, req
   // server's limit on sign-in links: a track chair manages submissions, and is offered neither
   // the conference's settings nor the moving of its phase (those are the chairs'; see
   // submission.spec.ts).
-  await expect(page.getByText(/^sandbox: Track chair/)).toBeVisible();
+  await expect(
+    page.getByText(/^Sandbox: synthetic ELO 2026-shaped data: Track chair/),
+  ).toBeVisible();
   // The header has "Manage conference" for them (spec 03, §1.9). They manage one conference,
   // so it opens that one straight away, with no list of conferences between.
   const me = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/me");
@@ -495,15 +504,15 @@ test("retrying after a network error keeps the link working", async ({ page, req
     "Only the chairs of this conference can see and change its people.",
   );
   await expect(menu).toHaveCount(0);
-  // The list of conferences, by its address: the one they manage, with its phase in words.
+  // The list of conferences, by its address. They manage one, so it leads straight to that
+  // one's own page, as the header's entry does: the list is for choosing among several.
+  // (It showed a list of one, which had to be pressed; changed with problem 11 of the user
+  // tests of 2026-12-04, where "Organizer sign-in" came to lead here. What the list shows
+  // for several is in "someone who manages one conference is taken to it".)
   await page.goto("/en/manage");
-  await expect(
-    page.getByRole("heading", { level: 1, name: "Conferences you manage" }),
-  ).toBeVisible();
-  const theirs = page.locator("ul.cards > li");
-  await expect(theirs).toHaveCount(1);
-  await expect(theirs.getByRole("link")).toHaveAttribute("href", "/en/c/sandbox/manage");
-  await expect(theirs).toContainText("In review");
+  await expect(page).toHaveURL(/\/en\/c\/sandbox\/manage$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Manage conference" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Conference phase" })).toContainText("In review");
 });
 
 test("a code from an earlier email still works after reloading the sign-in page", async ({

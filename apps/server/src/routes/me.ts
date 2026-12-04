@@ -85,7 +85,9 @@ export const meRoutes = new Hono<AppEnv>()
     const { db } = c.get("deps");
     if (viewer.kind === "public") return c.json({ error: "unauthenticated" }, 401);
 
-    const slugs = new Map((await listConferences(db)).map((k) => [k.id, k.slug]));
+    const conferences = await listConferences(db);
+    const slugs = new Map(conferences.map((k) => [k.id, k.slug]));
+    const byId = new Map(conferences.map((k) => [k.id, k]));
     if (viewer.kind === "agent") {
       return c.json({
         kind: "agent",
@@ -99,11 +101,33 @@ export const meRoutes = new Hono<AppEnv>()
       kind: "person",
       person: p && projectSelf(viewer, p),
       siteAdmin: viewer.siteAdmin,
-      roles: viewer.grants.map((g) => ({
-        conference: slugs.get(g.conferenceId) ?? null,
-        role: g.role,
-        scope: g.scope,
-      })),
+      // Each role of theirs, with what the account page calls it: the conference by its
+      // title, and what the role is for (a reviewer's committees, a track chair's tracks) by
+      // their names. Their own roles, at conferences they hold one at: nothing else is read.
+      roles: viewer.grants.map((g) => {
+        const config = byId.get(g.conferenceId)?.config;
+        const named =
+          g.role === "reviewer"
+            ? config?.reviewPools
+            : g.role === "track_chair"
+              ? config?.tracks
+              : undefined;
+        return {
+          conference: slugs.get(g.conferenceId) ?? null,
+          role: g.role,
+          scope: g.scope,
+          ...(config
+            ? {
+                title: config.title,
+                defaultLanguage: config.defaultLanguage,
+                scopeNames: g.scope.map((key) => ({
+                  key,
+                  name: named?.find((x) => x.key === key)?.name ?? null,
+                })),
+              }
+            : {}),
+        };
+      }),
       // Test people (spec 04): the conference this person is a test person of, and whether
       // this is a chair's session acting as them. A page reads the first to know that the
       // call does not bind them there; the frame reads the second, from /menu.

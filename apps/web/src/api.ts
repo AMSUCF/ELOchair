@@ -106,6 +106,13 @@ export type Me =
         conference: string | null;
         role: "admin" | "chair" | "track_chair" | "reviewer";
         scope: string[];
+        /**
+         * What the account page calls them: the conference's title, and the name of each
+         * committee or track the role is for. Absent from a server that does not say them.
+         */
+        title?: LocalizedText;
+        defaultLanguage?: string;
+        scopeNames?: { key: string; name: LocalizedText | null }[];
       }[];
       /** Test people (spec 04): the conference this person is a test person of, if any. */
       testOf?: string | null;

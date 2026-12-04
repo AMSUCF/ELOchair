@@ -575,7 +575,8 @@ export type InvitationAnswer = "confirmed" | "declined" | "left";
  * Spanish, "tu propuesta"; in Portuguese, "a sua proposta"), so each brings its own preposition.
  */
 export const ANSWER_WORDS: Record<MailLang, Record<InvitationAnswer, string>> = {
-  en: { confirmed: "confirmed", declined: "declined", left: "left" },
+  // "Ana confirmed your proposal" read as if she had approved it: she confirmed taking part.
+  en: { confirmed: "confirmed taking part in", declined: "declined to take part in", left: "left" },
   es: {
     confirmed: "confirmó su participación en",
     declined: "rechazó participar en",
