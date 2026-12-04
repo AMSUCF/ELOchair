@@ -143,8 +143,11 @@ const BY_STATUS: Record<number, PictureRefusal> = {
   403: { at: "file", key: "filesNotYours" },
   404: { at: "file", key: "filesGone" },
   408: { at: "file", key: "filesSlow" },
-  // A body over the proxy's own limit, with a page of its own for an answer.
-  413: { at: "file", key: "filesTooLarge" },
+  // A body over the limit of a server in front of the app, with a page of its own for an
+  // answer: the file never reached the app. The page says that, and never the field's own
+  // limit, which the file may be well within (the app's own refusal comes with its code,
+  // `too_large`, and is the one that names the field's limit).
+  413: { at: "file", key: "filesBeforeSite" },
   415: { at: "file", key: "filesPageOld" },
   // A submitted proposal that the change would leave incomplete: the form says with what.
   422: { at: "file", key: "filesWouldBreak" },

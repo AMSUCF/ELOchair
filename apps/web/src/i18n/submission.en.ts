@@ -355,6 +355,8 @@ export const submissionEn = {
     "This proposal has been submitted, and this change would leave it incomplete, so nothing was changed. The form says what would be missing.",
   filesNoConnection:
     "The site could not be reached, so nothing was done: the connection was lost on the way. Check your connection, then try again.",
+  filesBeforeSite:
+    "The server in front of the site refused this file before it reached the site, as too large for it. Try a smaller picture, and tell {email} what size it was.",
   filesUnreachable:
     "The site is not answering at the moment, so nothing was done. Try again in a few minutes.",
   filesDailyLimit:

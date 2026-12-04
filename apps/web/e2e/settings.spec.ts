@@ -1499,6 +1499,38 @@ test.describe("conference settings", () => {
       diagram.getByText("This field takes one picture. Remove it to add another."),
     ).toBeVisible();
     await expect(diagram.getByLabel("Choose a picture")).toHaveCount(0);
+    // A server in front of the site refuses a picture before it reaches the site: a 413 with
+    // a page of its own for an answer (stood in for here). The page says that, truthfully,
+    // and not the field's own limit, which this picture is far within; the picture that was
+    // chosen and what was written about it stay. (It said "This file is too large. A picture
+    // here can be 10 MB at most." of a picture of 2 MB: the live pass of 2026-12-04.)
+    const ON_ITS_WAY = /\/fields\/images\/files/;
+    await chair.route(ON_ITS_WAY, (route) =>
+      route.request().method() === "POST"
+        ? route.fulfill({
+            status: 413,
+            contentType: "text/html",
+            body: "<html><body><h1>413 Request Entity Too Large</h1></body></html>",
+          })
+        : route.continue(),
+    );
+    await choose.setInputFiles({
+      name: "c.png",
+      mimeType: "image/png",
+      buffer: pngOf(30, 30, [10, 20, 30]),
+    });
+    await says.fill("Refused on the way.");
+    await add.click();
+    await expect(
+      images.getByText(
+        /^The server in front of the site refused this file before it reached the site, as too large for it\. Try a smaller picture, and tell \S+@\S+ what size it was\.$/,
+      ),
+    ).toBeVisible();
+    await expect(images.getByText(/This file is too large/)).toHaveCount(0);
+    await expect(says).toHaveValue("Refused on the way.");
+    expect(await choose.evaluate((input: HTMLInputElement) => input.files?.length)).toBe(1);
+    await expect(first).toHaveCount(1);
+    await chair.unroute(ON_ITS_WAY);
     // A second picture of the work, and one taken off again: asked first, then said.
     await choose.setInputFiles({
       name: "b.png",

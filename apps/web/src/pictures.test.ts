@@ -207,8 +207,20 @@ describe("what the page says of a refused upload", () => {
   });
 
   it("goes by the status where a proxy answered in the app's place, or nothing answered", () => {
-    // A body over the proxy's own limit: its page, and no code of the app's.
-    expect(refusalOfUpload(refused(413, "error")).key).toBe("filesTooLarge");
+    // A body over the limit of a server in front of the app: its page, and no code of the
+    // app's. The file never reached the app, and the page says that: it said "A picture here
+    // can be 10 MB at most" of a picture of 2 MB (the live pass of 2026-12-04).
+    expect(refusalOfUpload(refused(413, "error"))).toEqual({ at: "file", key: "filesBeforeSite" });
+    for (const lang of ["en", "es", "pt"] as const) {
+      const said = translate(lang, "filesBeforeSite", { email: "meeting@example.org" });
+      expect(said).toContain("meeting@example.org");
+      expect(said).not.toMatch(/MB|[{}]/);
+    }
+    // The app's own refusal comes with its code, and is the one that names the field's limit.
+    expect(refusalOfUpload(refused(413, "too_large")).key).toBe("filesTooLarge");
+    // A site that does not answer through the server in front of it: said as that.
+    expect(refusalOfUpload(refused(502, "error")).key).toBe("filesUnreachable");
+    expect(refusalOfUpload(refused(504, "error")).key).toBe("filesUnreachable");
     expect(refusalOfUpload(refused(429, "error")).key).toBe("filesRateLimited");
     expect(refusalOfUpload(refused(503, "error")).key).toBe("filesBusy");
     expect(refusalOfUpload(refused(0, "network")).key).toBe("filesNoConnection");

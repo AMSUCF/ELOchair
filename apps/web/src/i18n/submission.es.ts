@@ -367,6 +367,8 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
     "Esta propuesta ya está enviada y este cambio la dejaría incompleta, así que no se cambió nada. El formulario dice qué faltaría.",
   filesNoConnection:
     "No se pudo llegar al sitio, así que no se hizo nada: la conexión se perdió por el camino. Revisa tu conexión e inténtalo de nuevo.",
+  filesBeforeSite:
+    "El servidor que está delante del sitio rechazó este archivo antes de que llegara al sitio, por ser demasiado grande para él. Prueba con una imagen más pequeña, y dile a {email} qué tamaño tenía.",
   filesUnreachable:
     "El sitio no responde en este momento, así que no se hizo nada. Inténtalo de nuevo dentro de unos minutos.",
   filesDailyLimit:
