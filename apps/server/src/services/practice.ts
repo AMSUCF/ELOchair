@@ -8,6 +8,7 @@ import {
   type FileKind,
   lookBaseFor,
   lookProblems,
+  MEGABYTE,
   PRACTICE_SUFFIX,
   pageImageIds,
   pageProblems,
@@ -258,7 +259,11 @@ export async function copyConference(
   // The pictures before the transaction: reading them takes a moment.
   const from = await readSource(db, store, source);
 
-  return db.transaction(async (txRaw) => {
+  // All of it, or nothing: the files this run writes are remembered, and taken away again
+  // if the transaction does not commit. Never a file that was there before.
+  const stored: string[] = [];
+  const heldRoom: (() => void)[] = [];
+  const copied = db.transaction(async (txRaw) => {
     const tx = txRaw as unknown as Db;
     const done: Copied = {
       created: !before,
@@ -394,38 +399,80 @@ export async function copyConference(
       );
     }
 
-    // ---- the pictures, each as one the practice conference holds: one it has already, to
-    // the byte, or a new row and a new file of its own
+    // ---- the pictures: one of the copy's own for each picture of the source, with that
+    // picture's own words (two pictures of the source that are the same file to the byte are
+    // still two, each said to show what it shows). A picture the copy holds already, with
+    // those bytes and those words, is that one, and each of the copy's stands for one of the
+    // source's only: so a second run finds them all there, and stores nothing.
     const ids = new Map<string, string>();
-    const pictureOf = async (picture: SourcePicture) => {
-      const [held] = await tx
-        .select({ id: pageImages.id })
-        .from(pageImages)
-        .where(and(eq(pageImages.conferenceId, target.id), eq(pageImages.sha256, picture.sha256)));
-      if (held) {
-        done.pictures.reused += 1;
-        return held.id;
-      }
-      if (!store) throw new Error("pictures were read without a place to keep them");
-      const name = await store.put(picture.kind, picture.data, picture.small, now);
-      const [added] = await tx
-        .insert(pageImages)
-        .values({
-          conferenceId: target.id,
-          kind: picture.kind,
-          bytes: picture.bytes,
-          width: picture.width,
-          height: picture.height,
-          description: picture.description,
-          storageName: name,
-          addedAt: now,
-          sha256: picture.sha256,
-          smallSha256: picture.smallSha256,
+    const copyPictures = async () => {
+      const held = await tx
+        .select({
+          id: pageImages.id,
+          sha256: pageImages.sha256,
+          description: pageImages.description,
         })
-        .returning({ id: pageImages.id });
-      if (!added) throw new Error("the picture's row was not written");
-      done.pictures.stored += 1;
-      return added.id;
+        .from(pageImages)
+        .where(eq(pageImages.conferenceId, target.id))
+        .orderBy(pageImages.seq);
+      const taken = new Set<string>();
+      const fresh: SourcePicture[] = [];
+      for (const picture of from.pictures) {
+        const own = held.find(
+          (h) =>
+            !taken.has(h.id) &&
+            h.sha256 === picture.sha256 &&
+            h.description === picture.description,
+        );
+        if (!own) {
+          fresh.push(picture);
+          continue;
+        }
+        taken.add(own.id);
+        ids.set(picture.sourceId, own.id);
+        done.pictures.reused += 1;
+      }
+      if (fresh.length === 0) return;
+      if (!store) throw new Error("pictures were read without a place to keep them");
+      // Room for them is asked of the store before one is written, as for an upload: what
+      // the directory may hold, and what the disk must keep free, hold for this too.
+      const bytes = fresh.reduce((sum, p) => sum + p.data.byteLength + p.small.byteLength, 0);
+      const room = await store.reserve(bytes);
+      if (!room.ok) {
+        throw new NotCopied(
+          `there is no room for the pictures of ${source.slug} (${fresh.length}, ${(bytes / MEGABYTE).toFixed(1)} MB): ${
+            room.room === "store_full"
+              ? `the directory of files may hold ${store.limits.maxTotalMegabytes} MB in all (FILES_MAX_TOTAL_MB), and is at it (store_full)`
+              : room.room === "disk_low"
+                ? `the disk would be left with less than the ${store.limits.minFreeMegabytes} MB it keeps free (FILES_MIN_FREE_MB; disk_low)`
+                : "how much the disk has free cannot be read (disk_unknown)"
+          }. Nothing was changed.`,
+        );
+      }
+      heldRoom.push(room.release);
+      for (const picture of fresh) {
+        const name = await store.put(picture.kind, picture.data, picture.small, now);
+        // Remembered, so that it is taken away again should anything after it fail.
+        stored.push(name);
+        const [added] = await tx
+          .insert(pageImages)
+          .values({
+            conferenceId: target.id,
+            kind: picture.kind,
+            bytes: picture.bytes,
+            width: picture.width,
+            height: picture.height,
+            description: picture.description,
+            storageName: name,
+            addedAt: now,
+            sha256: picture.sha256,
+            smallSha256: picture.smallSha256,
+          })
+          .returning({ id: pageImages.id });
+        if (!added) throw new Error("the picture's row was not written");
+        ids.set(picture.sourceId, added.id);
+        done.pictures.stored += 1;
+      }
     };
     const withOwnPictures = <T>(value: T): T =>
       JSON.parse(JSON.stringify(value), (_key, inner) =>
@@ -451,7 +498,7 @@ export async function copyConference(
       );
     }
     if (pageMatters || lookMatters) {
-      for (const picture of from.pictures) ids.set(picture.sourceId, await pictureOf(picture));
+      await copyPictures();
     }
     let pages: unknown[] = [];
     if (row && pageMatters) {
@@ -532,4 +579,12 @@ export async function copyConference(
     }
     return done;
   });
+  try {
+    return await copied;
+  } catch (err) {
+    for (const name of stored) await store?.discard(name).catch(() => {});
+    throw err;
+  } finally {
+    for (const release of heldRoom) release();
+  }
 }
