@@ -17,6 +17,7 @@ import { deliverPending } from "./mail";
 import { createConferenceIfMissing, getConference, markReviewBegun } from "./repo";
 import { moveOverEntries } from "./services/entries";
 import { openFileStore } from "./services/fileStore";
+import { recordMissingHashes } from "./services/files";
 import { runNotifications } from "./services/notifications";
 
 const env = loadEnv();
@@ -57,6 +58,24 @@ await markReviewBegun(database.db, new Date());
 // has always run on there is nothing to do; after a roll-back to a version from before the
 // entries, this puts right what that version left (services/entries.ts).
 await moveOverEntries(database.db);
+// A file's row holds the SHA-256 of what was stored, which the backups hold their copies to.
+// A row from before that was recorded, or written by a version from before it, gets its own
+// now, from the file on the disk: once, since a recorded one is never written again. A
+// picture that is not there keeps none, and is said here (services/files.ts).
+if (files) {
+  await recordMissingHashes(database.db, files)
+    .then(({ recorded, lacking }) => {
+      if (recorded > 0) console.log(`files: recorded the SHA-256 of ${recorded} stored before`);
+      if (lacking.length > 0) {
+        console.error(
+          `files: ${lacking.length} that a proposal holds are not in ${files.dir} or cannot be read, ${lacking[0]} for one: no SHA-256 was recorded for them, and a backup will fail on them and say so`,
+        );
+      }
+    })
+    .catch((err) =>
+      console.error("files: the SHA-256 of files stored before was not recorded", err),
+    );
+}
 
 if (env.SEED_ON_START) {
   await createConferenceIfMissing(database.db, conferences.elo2026, "archived");

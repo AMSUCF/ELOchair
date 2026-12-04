@@ -8,11 +8,11 @@ import {
   MEGABYTE,
   type SubmissionFile,
 } from "@elochair/schema";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { submissionFiles } from "../db/schema";
 import { Refusal } from "../routes/common";
-import type { FileStore, Room } from "./fileStore";
+import { type FileStore, type Room, smallNameOf } from "./fileStore";
 
 /*
  * A proposal's files (spec 05, §1.5): the rows, and what an upload is held to before and
@@ -148,6 +148,107 @@ export async function storedNameIsUsed(db: Db, name: string): Promise<boolean> {
     .from(submissionFiles)
     .where(eq(submissionFiles.storageName, name));
   return row !== undefined;
+}
+
+/**
+ * Give a SHA-256 to every file whose row has none (the picture's, its small copy's, or both),
+ * from the file as it is on the disk now. A row has none where it was written before the two
+ * columns came, or by a version of the app from before them, which goes on running on a
+ * database that has them. Run when the server starts, before anything is served; on a
+ * database this version has always written to there is nothing to do.
+ * - A hash that is recorded is never written again: only a column that is still empty is
+ *   filled (the update says so itself), so two runs at once, and a run after an upload, are
+ *   safe.
+ * - A picture that is not on the disk, or cannot be read, keeps its empty column and is
+ *   returned in `lacking`: nothing is made up for it, the next start tries again, and the
+ *   backup that names it fails and says which. A small copy that is not there is no fault (a
+ *   picture without one is still a picture): its column stays empty.
+ * What this records is the file as it is today: a file that was damaged before it was hashed
+ * is hashed as it is.
+ */
+export async function recordMissingHashes(
+  db: Db,
+  store: FileStore,
+): Promise<{ recorded: number; lacking: string[] }> {
+  const rows = await db
+    .select({
+      id: submissionFiles.id,
+      name: submissionFiles.storageName,
+      sha256: submissionFiles.sha256,
+      smallSha256: submissionFiles.smallSha256,
+    })
+    .from(submissionFiles)
+    .where(or(isNull(submissionFiles.sha256), isNull(submissionFiles.smallSha256)))
+    .orderBy(submissionFiles.seq);
+  let recorded = 0;
+  const lacking: string[] = [];
+  for (const row of rows) {
+    if (row.sha256 === null) {
+      const sha256 = await store.hashOf(row.name).catch(() => null);
+      if (sha256 === null) {
+        lacking.push(row.name);
+      } else {
+        await db
+          .update(submissionFiles)
+          .set({ sha256 })
+          .where(and(eq(submissionFiles.id, row.id), isNull(submissionFiles.sha256)));
+        recorded += 1;
+      }
+    }
+    if (row.smallSha256 === null) {
+      const smallSha256 = await store.hashOf(row.name, "small").catch(() => null);
+      if (smallSha256 !== null) {
+        await db
+          .update(submissionFiles)
+          .set({ smallSha256 })
+          .where(and(eq(submissionFiles.id, row.id), isNull(submissionFiles.smallSha256)));
+      }
+    }
+  }
+  return { recorded, lacking };
+}
+
+/**
+ * Read every stored picture, and its small copy, back from the disk and hold it to the
+ * SHA-256 in its row: for an operator who wants to know that the files on the server are the
+ * ones that were stored (`check-files`). It changes nothing and puts nothing right.
+ * - `wrong`: a picture that is not on the disk or cannot be read (`missing`), and a picture
+ *   or a small copy that is not the file that was stored (`changed`).
+ * - `unhashed`: pictures that are there and whose rows have no SHA-256 yet.
+ * A small copy that is gone is no fault: a picture without one is still a picture.
+ */
+export async function checkFiles(
+  db: Db,
+  store: FileStore,
+): Promise<{
+  checked: number;
+  unhashed: number;
+  wrong: { name: string; why: "missing" | "changed" }[];
+}> {
+  const rows = await db
+    .select({
+      name: submissionFiles.storageName,
+      sha256: submissionFiles.sha256,
+      smallSha256: submissionFiles.smallSha256,
+    })
+    .from(submissionFiles)
+    .orderBy(submissionFiles.seq);
+  let checked = 0;
+  let unhashed = 0;
+  const wrong: { name: string; why: "missing" | "changed" }[] = [];
+  for (const row of rows) {
+    const found = await store.hashOf(row.name).catch(() => null);
+    if (found === null) wrong.push({ name: row.name, why: "missing" });
+    else if (row.sha256 === null) unhashed += 1;
+    else if (found !== row.sha256) wrong.push({ name: row.name, why: "changed" });
+    else checked += 1;
+    if (row.smallSha256 === null) continue;
+    const small = await store.hashOf(row.name, "small").catch(() => null);
+    if (small !== null && small !== row.smallSha256) {
+      wrong.push({ name: smallNameOf(row.name), why: "changed" });
+    }
+  }
+  return { checked, unhashed, wrong };
 }
 
 /**
