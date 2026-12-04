@@ -2556,7 +2556,11 @@ test.describe("conference settings", () => {
     await expect(section.getByLabel("What it includes (Español)")).toHaveValue(
       way.summary.es ?? "",
     );
-    await expect(section.getByRole("textbox")).toHaveCount(4);
+    // Its name and its line, each in every language a text can be shown in: the call's own
+    // two, and Portuguese, which the site is also offered in (it was four boxes, the call's
+    // languages only: the user tests of 2026-12-04, problem 2).
+    await expect(section.getByRole("textbox")).toHaveCount(6);
+    await expect(section.getByLabel("Name (Portugu\u00EAs)")).toBeVisible();
 
     await spanish.fill(added);
     await expect(chair.getByText("Values changed and not saved yet: 1.")).toBeVisible();
@@ -6704,7 +6708,7 @@ test.describe("conference settings", () => {
     await chair.goto(`/en/s/${ids.waits}#decision`);
     await expect(
       section.getByText(
-        /^The authors were told on .+: “Waitlisted”\. You can record the decision that ends the waiting list, accept or reject\. It is sent like the first one\.$/,
+        /^The authors were told on .+: “On the waiting list”\. You can record the decision that ends the waiting list, accept or reject\. It is sent like the first one\.$/,
       ),
     ).toBeVisible();
     await expect(
