@@ -106,6 +106,14 @@ du -sh deploy/backups/files                                                # wha
 
 A proposal can hold 50 MB at the very most, and a picture as it is stored is usually a few hundred kilobytes; its small copy adds a few tens. The backups keep one copy of each file, so allow twice what the volume holds.
 
+**Whether the files are the ones that were stored.** When the app stores a picture it records the SHA-256 of the picture and of its small copy in the file's row, from the bytes it wrote. The backups hold their copies to it ("Each file once, and held to its SHA-256", below), and one command holds the app's own files to it:
+
+```bash
+elochair check-files        # the alias of "First-time setup"
+```
+
+It reads every stored file, names each one that is missing or is not the file that was stored, says how many are as they were stored, and fails if any is not. It changes nothing: a file it names is put back from a backup (move the damaged file out of the volume, then `restore-files`, under "Restoring"). A picture stored before the app recorded hashes gets its SHA-256 the first time the app starts under this version, from the file as it is then; the app's log says how many (`files: recorded the SHA-256 of …`), and names one where a picture a proposal holds is not on the disk. The SHA-256 is in no page and no answer of the site.
+
 **When a file goes.** Taking a picture off a form, deleting a draft and `reset-test-data` remove the row at once. The file and its small copy leave the disk a day later, by a sweep the app runs when it starts and every hour, so that a backup of the database made just before never names a file that is no longer there to copy. Do not delete files from the volume by hand: a backup whose dump names a file that the volume lacks fails, and says which.
 
 ## Agent tokens for chairs
@@ -156,13 +164,14 @@ docker compose -f deploy/docker-compose.yml ps backup               # Up, and "h
 docker compose -f deploy/docker-compose.yml run --rm backup healthy # the newest backup, its age and its files; fails if the last one failed
 docker compose -f deploy/docker-compose.yml logs --tail 20 backup
 docker compose -f deploy/docker-compose.yml run --rm backup list    # the backups, newest first, and those set aside
+docker compose -f deploy/docker-compose.yml run --rm backup verify  # reads every copy of a file and holds it to its SHA-256: before a backup is trusted
 ```
 
 The service reports `unhealthy`:
 
 - **at once when the last backup failed or was cut off before it finished**, whatever the reason and however recent the one before it (`deploy/backups/last-failure` holds the word until a backup is complete, and `healthy` prints it);
 - when the newest dump is more than two hours and five minutes old;
-- when the newest dump is not a whole backup: it has no list of files beside it (a database-only backup), or a file its list names is missing from `deploy/backups/files/` or is not the size it was;
+- when the newest dump is not a whole backup: it has no list of files beside it (a database-only backup), or a file its list names is missing from `deploy/backups/files/` or is not the size it was (the health check goes by names and sizes and opens no file; `backup verify` is what reads them);
 - when a retention setting is not a whole number.
 
 A backup that fails is logged (`FAILED:` and why), leaves nothing behind, deletes nothing older, and is tried again five minutes later; the service keeps running. Nothing sends an alert: someone has to look, or the server's monitoring has to watch the container's health.
@@ -186,15 +195,35 @@ After each backup, `deploy/backup-retention.sh` decides what stays. It keeps the
 
 that have a dump, all in UTC, and it always keeps the newest dump of all. Hours, days, weeks and months without a dump are not counted, so nothing ages out while backups are stalled.
 
-**With each dump, exactly the files it names.** Which files a dump names is read out of the dump itself (its rows of the table of files, as `pg_restore` prints them), not out of the app's volume and not out of the live database: the list cannot disagree with the dump it stands beside. Each of those files that the backup does not have yet is copied to `deploy/backups/files/` under its own name, with its small copy, and the list (`elochair-<the same date and time>.files`: a name and a size on each line) is checked against the copies before the backup counts. The app keeps a file on its disk for a day after the row that named it went, so everything a dump names is still there to be copied.
+**With each dump, exactly the files it names.** Which files a dump names is read out of the dump itself (its rows of the table of files, as `pg_restore` prints them), not out of the app's volume and not out of the live database: the list cannot disagree with the dump it stands beside. Each of those files that the backup does not have yet is copied to `deploy/backups/files/` under its own name, with its small copy, and the list (`elochair-<the same date and time>.files`: on each line a file's name, its size, and its SHA-256 as the app recorded it) is checked against the copies before the backup counts. The app keeps a file on its disk for a day after the row that named it went, so everything a dump names is still there to be copied.
 
-- A file is copied once: the app never writes a file a second time.
+- A file is copied once, and one copy serves every dump that names it: the app never writes a file a second time.
 - A file in the volume that the dump does not name is not copied. A picture someone took off a form is in no backup taken afterwards, although its bytes stay on the app's disk for a day; and it is gone from the backups when the last dump from before that moment is.
 - The list goes when its dump goes, and a copy goes when no list in the directory names it any more (`deploy/backup-files.sh` says which).
 - **A backup that is not whole never counts as the newest good one.** The retention rule is applied to the whole backups among themselves: one goes only when a newer whole backup takes its place. A dump that is not whole (see the next point) is held to the rule among all the dumps, so it ages out as dumps always did, and never pushes a whole backup out.
 - **A dump with no `.files` beside it is a database-only backup**: it was taken before files were backed up (before the upgrade that brought this in), or was copied here without its list. `backup list` shows it as `database only`, `healthy` says so when it is the newest, and `restore-files` says so and puts nothing back. The first round after the upgrade takes a whole backup without waiting for the hour.
-- `backup list` shows each dump with how many files it names.
-- Where a dump names a file that the volume lacks, or that is not the size its row says, the backup fails and names it. That is a lost or damaged picture on the live site, and worth the alarm: put the file back from the newest backup that has it (`restore-files`), or have the picture taken off its form.
+- `backup list` shows each dump with how many files it names, and whether its list has a SHA-256 for each (`2 files, each with its SHA-256`) or knows some by their size only (`2 files, 3 of its 4 copies known by size only`); `healthy` says the same of the newest.
+- Where a dump names a file that the volume lacks, or that is not the size its row says, or whose copy is not the file that was stored, the backup fails and names it. That is a lost or damaged picture on the live site, and worth the alarm: put the file back from the newest backup that has it (`restore-files`), or have the picture taken off its form.
+
+**Each file once, and held to its SHA-256.** The SHA-256 on a list's line is read out of the dump with the file's row: it is the app's own record of what it stored (see "Files"). A copy of a file is read, and held to it:
+
+- **when it is copied**: the new copy is hashed before it is given its name among the copies. One that is not the file that was stored is not kept, replaces nothing, and fails the backup.
+- **the first time a list names it with a SHA-256**, where the copy was there already: the first backup after the upgrade that brought the hashes in, or a copy that was brought here by hand. It is read once. From then on a list in the directory says that it was checked, and it is not read again.
+- **by `backup verify`**, which reads every copy the backups name (`backup verify elochair-<date and time>.dump`, or `verify latest`, reads one backup's). It prints a line for each backup, `whole` or `NOT WHOLE`, with how many copies it checked by SHA-256 and how many by size only; above it a line for each copy that is missing, is not the size its list says, or is not the file its list names; and it fails if anything is wrong. **Run it before you trust a backup**: before an upgrade, before a restore, after `deploy/backups/` was moved or brought back, and now and then. It reads every copy once, so it takes as long as reading all the pictures takes, and no backup is taken while it runs.
+- **by `restore-files`**, for each file it puts back.
+
+**The hourly backup, the health check, `list` and `prune` open no file**: they go by names and sizes, and cost the same however much the pictures hold. So a copy that goes bad on the backup's disk *after* it was checked is found by `verify`, not by the health check, and not by the next backup.
+
+What the SHA-256 protects against: a copy damaged on the backup's disk, on its way to another machine, or there; a copy that went wrong while it was made; a file put in another's place under its name, in the volume before its first backup or among the copies. What it does not: **a picture that was damaged before the app hashed it.** For a picture stored under this version that is before it was written at all. For a picture from before, whose SHA-256 the app recorded at its first start from the file as it then was, it is everything up to that start. And nothing compares the app's own files with their rows between backups: a picture that goes bad in the volume after its copy was made is found by `check-files` ("Files"), and its copy stays good.
+
+A line with a name and a size only is a line too: every list from before this, and a file whose row has no SHA-256 yet (the app records it at its next start). Such a file is known by its size, as every file was before, and `list`, `healthy` and `verify` say how many are. No backup fails for lack of a SHA-256. The scripts compute one with `sha256sum`, which the backup service's image has; on a machine that has neither it nor `shasum`, `verify` refuses in plain words (status 69) and checks nothing.
+
+**A copy that is not the file its list names.** When a backup fails with `is not the file its row names` or `is not the file that was stored`, or `verify` names a copy, nothing is replaced for you: one of two files is damaged, and which one is for a person to say.
+
+1. Ask the app about its own file: `elochair check-files`.
+2. **The app's file is as it was stored** (the usual case: `check-files` does not name it). Then the copy among the backups is the damaged one. Delete that one file from `deploy/backups/files/`. The backups that name it are then not whole, `healthy` says so, and the service's next round takes a new backup without waiting for the hour, with a new copy that is checked as it is made.
+3. **The app's file is the one that changed** (`check-files` names it). Then run `backup verify`: if the copy is the file its lists name, move the damaged file out of the volume and put the copy back with `restore-files` ("Restoring"). If a backup fails on such a picture before any copy of it was made, there is no copy to put back: the copy kept on another machine, or the picture's owner, has the only other one.
+4. **A picture from before the hashes**, where the app took the SHA-256 from its own file at its first start: `check-files` will not name the app's file, whichever of the two is damaged. Look at both pictures before you delete either.
 
 **The directory never holds more than 82 dumps** (48 + 14 + 8 + 12), however often dumps are taken, and usually fewer, because one dump can be the newest of its hour, its day, its week and its month at once. Only while a new dump is being written is there one more.
 
@@ -229,7 +258,7 @@ docker compose -f deploy/docker-compose.yml run --rm backup now
 There are two ways to copy them, and either one is enough:
 
 - **To a bucket, automatically.** [backup-offsite.md](backup-offsite.md) sets up a second service on the server that uploads every finished dump to S3-compatible object storage, and a pruner on another machine that keeps the bucket to the same rolling set. The uploader reports `unhealthy` when the newest dump is not in the bucket.
-- **To another machine, which pulls them.** No bucket and no extra service: the other machine fetches the dumps over SSH, so that the server holds no key to the place its backups go. Nothing reports when this stops.
+- **To another machine, which pulls them.** No bucket and no extra service: the other machine fetches the dumps over SSH, so that the server holds no key to the place its backups go, and checks what arrived against the SHA-256 in each backup's list. Nothing reports when this stops.
 
 **The bucket takes the database dumps only.** The uploader of [backup-offsite.md](backup-offsite.md) does not copy the files people added to proposals, or the lists of them. Where a conference's form asks for files, copy them off the server the second way, which takes both.
 
@@ -247,11 +276,14 @@ cd ~/elochair-backups
 rsync -a --include='*.dump' --include='*.files' --include='files/' --include='files/*.jpg' --include='files/*.png' --include='files/*.webp' --exclude='*' <user>@<server>:/srv/elochair/deploy/backups/ .
 sh ./backup-files.sh prune . | while IFS= read -r name; do rm -f -- "$name" "${name%.dump}.files"; done
 sh ./backup-files.sh unused . | while IFS= read -r name; do rm -f -- "files/$name"; done
+sh ./backup-files.sh verify . || echo "ELOchair: a backup in $PWD is not what its list says" >&2
 ```
 
 - The `rsync` line copies every finished dump the copy does not have yet, with the list of the files it names and the files themselves, and never a `.partial`. It deletes nothing, in the copy or on the server. A backup is whole in the copy once the line has ended without an error: dumps and lists come over before the files do.
 - The second line keeps the copy to the same rolling set as the server, by the same rule (`backup-files.sh prune` applies `backup-retention.sh`, which has to be beside it): a whole backup goes only when a newer whole one has arrived, so a pull that was cut short before the files came over never costs the copy its last whole backup. It removes the list of a dump with the dump. Set the same four `BACKUP_KEEP_*` values for it if you changed them on the server.
 - The third line removes the copies of files that no list in the copy names any more, as the server does. With no list at all in the copy it removes nothing.
+- The fourth line reads every file the copy's lists name and holds it to its size and its SHA-256, as `backup verify` does on the server: it is how you know that what arrived is what the app stored. It prints a line for each backup (`whole` or `NOT WHOLE`, how many copies it checked by SHA-256 and how many by size only) and a line for each copy that is wrong, and what follows `||` runs when anything is: put there whatever tells you (the line as written says so on standard error, which cron mails). It deletes nothing, and the two lines before it do not wait for it: each file is kept once, so no older backup holds a better copy of a file that is damaged. A copy it names is put right by deleting that file from `files/` here and pulling again; if the server's own `backup verify` names it too, see "A copy that is not the file its list names" above. It reads every file each time: where the pictures come to gigabytes, run that line once a day instead of every hour. It needs `sha256sum` or `shasum` on that machine, and refuses in plain words without one. Right after a pull that was cut short it says `NOT WHOLE` of the backup whose files have not all arrived, until the next pull brings them.
+- **Both scripts have to be this version's.** A `backup-files.sh` from before the SHA-256 does not know a line that ends with one: it takes every backup made since for not whole. Nothing is lost by that (it deletes no file a list names, and never lets a backup it does know as whole go for one it does not), but the copy stops rolling: copy the two scripts over again after every upgrade of the server.
 - A backup you set aside under a name of your own on the server is copied too, dump and list, and is never deleted; its list keeps its files in the copy as it does on the server.
 - If a setting is not a whole number the policy prints nothing, so nothing is deleted.
 - While the server cannot be reached the copy stays as it is. Nothing ages out of it, because the policy counts dumps, not days.
@@ -272,14 +304,15 @@ The dumps hold the database, and `deploy/backups/files/` the files people added 
 ```bash
 docker compose -f deploy/docker-compose.yml stop app
 docker compose -f deploy/docker-compose.yml run --rm backup list
+docker compose -f deploy/docker-compose.yml run --rm backup verify elochair-YYYYMMDDTHHMMSSZ.dump    # its files are there, and are the ones that were stored
 docker compose -f deploy/docker-compose.yml run --rm backup restore elochair-YYYYMMDDTHHMMSSZ.dump   # or: restore latest
 docker compose -f deploy/docker-compose.yml run --rm restore-files elochair-YYYYMMDDTHHMMSSZ.dump    # the same dump: its files
 docker compose -f deploy/docker-compose.yml start app
 ```
 
-The database and the files are restored together, by the two lines in the middle, from the same dump.
+The database and the files are restored together, by the `restore` and the `restore-files` line, from the same dump. The `verify` line before them reads that backup's files and says whether each is there and is the file that was stored, so that a damaged copy is known before the live database is replaced.
 
-`restore-files` puts back every file that dump names and the volume lacks (pictures and their small copies), from `deploy/backups/files/`. It replaces and removes nothing: a file added after the dump has no row once the database is restored, and the app clears it away by itself a day later. It says how many files it put back, how many were there already, and fails if a copy is missing or is not the size it was. It is a service of its own because it is the one thing beside the app that writes to the files: the backup service cannot. A dump with no list beside it is a database-only backup: `restore` says so when it has restored one, and `restore-files` says so and does nothing. On a new server, bring `deploy/backups/` over whole (the dumps, the `.files` lists and `files/`) before these lines.
+`restore-files` puts back every file that dump names and the volume lacks (pictures and their small copies), from `deploy/backups/files/`. It replaces and removes nothing: a file added after the dump has no row once the database is restored, and the app clears it away by itself a day later. Each file it puts back is held to the SHA-256 in the backup's list first, where the list has one: a copy that is not the file the backup names is not put back, the volume is left as it was for that file, and the command fails and names it. It says how many files it put back (and how many of those it held to their SHA-256), how many were there already, and fails if a copy is missing or is not the size it was. A file that was there already is left as it is and is not read: `check-files` ("Files") holds those to their rows once the app runs. It is a service of its own because it is the one thing beside the app that writes to the files: the backup service cannot. A dump with no list beside it is a database-only backup: `restore` says so when it has restored one, and `restore-files` says so and does nothing. On a new server, bring `deploy/backups/` over whole (the dumps, the `.files` lists and `files/`) before these lines.
 
 `restore` loads the dump into a new database and, only if all of it loads, gives that database the name `elochair`. A dump that does not load leaves the live database as it was. The result holds exactly what the dump holds: a table added by a later migration is gone as well, so the version of the app that wrote the dump starts on it cleanly.
 
@@ -326,7 +359,7 @@ One upgrade adds the volume for the files people add to proposals (spec 05, §1.
 5. **Check the backups**: the dumps from before the upgrade are database-only backups (they have no list), so the first round takes a whole backup at once, without waiting for the hour. Within a minute `run --rm backup healthy` ends with `with the 0 files it names`, `ls deploy/backups/` shows a `.files` beside the newest dump, and `run --rm backup list` shows the older ones as `database only`. They age out by the usual rule.
 6. **Backups that were set aside before** (a dump copied to a name of your own) are database-only too, which is all they can be: there were no files then. From now on set a backup aside with `backup set-aside`, never with `cp` of the dump alone.
 7. **The proxy**: where nginx is in front, the `server` block that proxies to ELOchair has to allow a body of 10 MB (`client_max_body_size 10m;` or more). A site that already allows more needs no change. Where it has to be added, test the configuration (`nginx -t`) and reload; this needs an account that may edit nginx, which the one that deploys the app may not be. Until then a picture over 1 MB is refused by nginx, and the page says that the file is too large.
-8. **Off the server**: where another machine pulls the dumps, give it the new `backup-files.sh` beside `backup-retention.sh`, and the three lines of "Off the server" in place of its own. Its first run brings the lists and the files over.
+8. **Off the server**: where another machine pulls the dumps, give it the new `backup-files.sh` beside `backup-retention.sh`, and the lines of "Off the server" in place of its own. Its first run brings the lists and the files over.
 9. **Room, and the two numbers**: pictures take disk in the volume and once more in `deploy/backups/files/`; decoding one takes memory for a moment (two at once at most, a few hundred megabytes each in the worst case). The app keeps the volume to `FILES_MAX_TOTAL_MB` (5 GB by default) and takes no file while fewer than `FILES_MIN_FREE_MB` are free on its disk (5 GB by default): decide before the first conference asks for files whether those defaults suit the server, and set them in `deploy/.env` if not ("The two numbers in `deploy/.env`"). After the app has started, `curl -s localhost:8080/healthz` (or the address the app listens on) shows `"files": "ok"`.
 
 Only then is a conference given a form that asks for files (`import-config`), and from then on there is no way back past this version for that server: see the next section.
@@ -344,6 +377,20 @@ So: **give a conference its first files field only when nobody means to roll bac
 - with this version still running, import the conference's configuration again without its files fields, and only then start the older version. The import is refused while a submitted proposal holds a picture under such a field: those proposals' owners remove them first, or the proposals are withdrawn.
 
 `reset-test-data` before a roll-back past spec 04 is as it was; it takes the test proposals' pictures with them.
+
+### The upgrade that brings in the SHA-256
+
+One upgrade adds two columns to the table of files (migration `0017_submission_file_hashes`, which only adds) and the SHA-256 to the backups. It is an ordinary upgrade, by the lines at the top of "Upgrades"; nothing has to be done by hand on the server, and this is what to expect:
+
+1. **The app, at its first start**, records the SHA-256 of every picture stored before, from the file in the volume, and says so in its log (`files: recorded the SHA-256 of …`). Where a picture a proposal holds is not in the volume it says that instead, and names one: that picture was already failing every backup.
+2. **The backup service has to be restarted** to run the new scripts (the `restart backup` line of "Upgrades"). Its next backup writes a list with a SHA-256 on each line, and reads each copy it already has, once, to hold it to that. From then on a copy is read when it is made and by `verify`.
+3. **Check**: `run --rm backup healthy` ends with `each with its SHA-256` once a backup was taken after the app's start (with `0 files it names` it says nothing of hashes: there is nothing to hash), and the last line of `run --rm backup verify` says `verified: every copy named above is there`. Backups from before the upgrade stay whole, and are listed with their copies `known by size only` until they age out.
+4. **Off the server**: give the other machine the new `backup-files.sh` and `backup-retention.sh`, and the fourth line of "Off the server". Until it has the new script it takes every backup made since the upgrade for not whole, and its copy stops rolling.
+
+### Going back to a version from before the SHA-256
+
+- **The app** from before this version runs on the database as it is: it reads and writes none of the two columns, and a picture it stores has no SHA-256 until this version starts again and records it. Nothing has to be undone in the database.
+- **The backup scripts** from before read a dump of this version as they read their own (they look for the columns they know by name). They do not know a list whose lines end with a SHA-256: `healthy` says that the newest backup is not whole, the next round takes a new one by itself, and the backups this version took age out as dumps that are not whole do. **Do not put files back from a backup this version took with the older `restore-files`**: it passes over every line it does not know, puts nothing back and says `put back 0 files` without an error. Use this version's `backup.sh` and `backup-files.sh` for that (they can be run from a checkout of this version beside the older one).
 
 ## What has been verified
 
@@ -382,7 +429,18 @@ The backup of the files was checked on 2026-12-03, in a development sandbox and 
 
 Not checked for files: the nginx setting on a real server, a volume of real size (how long the first copy takes is unknown), a backup disk that is really full (the tests stand in for it with a `cp` that fails), and the pull over SSH with the three lines.
 
-`npm run check` covers the retention policy and the failure paths of `backup.sh` (`apps/server/src/backup-scripts.test.ts`), among them a dump or a name the disk does not take, with a stand-in for `sync` that fails: nothing older is deleted then. It also checks that a prune run by hand waits for a dump or a restore in progress, and it runs the three commands under "Off the server" as they are written there, between two directories, with files and their lists among the dumps, a backup set aside, and a pull cut short. Which files a dump names, each way a copy can fail (a file that cannot be read, a full disk, a volume that is not mounted or is the wrong one), which backups are whole, setting one aside, the health check and `restore-files` are covered there too, with stand-ins for the Postgres tools.
+The SHA-256 of the files was checked on 2026-12-04, in a development sandbox and in CI, by the same `deploy/test/backup-e2e.sh`, with the real table and its two columns:
+- A backup's list has, for each picture and each small copy, the SHA-256 that its row holds, read out of the dump; a row with none gives a line with a name and a size.
+- A picture whose bytes in the volume are not the ones its row's SHA-256 names, at the same size, fails the backup: the set of dumps is unchanged, no copy of it is kept, nothing half-written is left, and `healthy` fails at once and names it.
+- A copy made before the hashes that has gone bad at its size fails the first backup that names it with a SHA-256, and is left as it is; with the copy taken away, the next backup makes a new one.
+- `backup verify` passes on the backups as they are taken, and names a copy that was changed at its size, one that is missing and one that is cut short, each with the backups that name it, while the health check (which opens no file) still passes for the first of these.
+- `restore-files` does not put back a copy that is not the file the backup names, and fails; the volume has no file under that name afterwards.
+- `backup-files.sh verify` gives the same answers, line for line, in the `postgres:16` image (dash, mawk, coreutils), in the `rclone/rclone` image (busybox) and on the machine that runs the test, for a list whose copies are all the files it names, one with a line of a name and a size whose copy is cut short, and one whose copy is the right size and is not the file it names; so do `complete` and `sha256`.
+- A version of the app from before the two columns runs on a database that has them: its own tests of files pass against a Postgres that this version migrated (run by hand, not in CI).
+
+Not checked for the SHA-256: how long `verify`, and the first backup after the upgrade, take on a volume of real size; `shasum` in place of `sha256sum` (no machine without `sha256sum` was at hand: the tests cover the case where neither is installed); the fourth line of "Off the server" over a real SSH connection.
+
+`npm run check` covers the retention policy and the failure paths of `backup.sh` (`apps/server/src/backup-scripts.test.ts`), among them a dump or a name the disk does not take, with a stand-in for `sync` that fails: nothing older is deleted then. It also checks that a prune run by hand waits for a dump or a restore in progress, and it runs the four commands under "Off the server" as they are written there, between two directories, with files and their lists among the dumps, a backup set aside, a pull cut short, and a file that arrived damaged. Which files a dump names, each way a copy can fail (a file that cannot be read, a full disk, a volume that is not mounted or is the wrong one, a file that is not the one that was stored), which backups are whole, setting one aside, the health check and `restore-files` are covered there too, with stand-ins for the Postgres tools; and that a copy is read once and not every hour (a stand-in for `sha256sum` counts each file it reads), and what happens where no tool computes a SHA-256.
 
 The commands under "Off the server" were run by hand on 2026-11-18 between two directories on one machine: the copy took 60 dumps and one under a name of its own, left the `.partial` behind, and was cut to the 49 the policy keeps of them. With `rrsync -ro` standing where SSH would run it, the copy still worked and a write to the server's directory was refused.
 

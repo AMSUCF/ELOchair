@@ -2252,6 +2252,27 @@ describe.skipIf(!posix)(
           );
           chmodSync(join(dir, "files", B), 0o644);
         }
+        // A SHA-256 is held to another as the word it is, never as a number: two that hold
+        // digits only, and differ in the last, are two (as numbers awk takes them for one).
+        const digits = join(dir, "digits");
+        mkdirSync(digits);
+        writeFileSync(
+          join(digits, "sha256sum"),
+          `#!/bin/sh\ncat >/dev/null\necho "${"1".repeat(64)}  -"\n`,
+        );
+        chmodSync(join(digits, "sha256sum"), 0o755);
+        const withDigits = (last: string) => {
+          list("digits", [[A, A.length, `${"1".repeat(63)}${last}`]]);
+          return spawnSync("sh", [UNUSED, "verify", dir, join(dir, "digits.files")], {
+            env: { PATH: `${digits}:${PATH}` },
+            encoding: "utf8",
+          });
+        };
+        expect(withDigits("1")).toMatchObject({ status: 0 });
+        const other = withDigits("2");
+        expect(other.status).toBe(1);
+        expect(other.stdout).toContain(`${A} is not the file the list names`);
+        rmSync(join(dir, "digits.files"));
         // The SHA-256 of one file, as verify computes it.
         const one = spawnSync("sh", [UNUSED, "sha256", join(dir, "files", A)], {
           env: { PATH },
@@ -2422,6 +2443,7 @@ describe.skipIf(!posix)('deploy/README.md: the commands under "Off the server"',
       );
       const prune = documented("sh ./backup-files.sh prune");
       const sweep = documented("sh ./backup-files.sh unused");
+      const verify = documented("sh ./backup-files.sh verify");
       const stay = expectedToStay(dumps, DEFAULTS);
       const gone = dumps.filter((d) => !stay.includes(d));
       const [old, kept, both, aside] = ["1", "2", "3", "5"].map((d) => `${d.repeat(32)}.png`) as [
@@ -2431,7 +2453,11 @@ describe.skipIf(!posix)('deploy/README.md: the commands under "Off the server"',
         string,
       ];
       const small = `${"2".repeat(32)}-small.webp`;
-      const entry = (name: string) => `${name} ${name.length}\n`;
+      // A list's line as the server writes one: the file's name, its size and its SHA-256
+      // (every file here holds its own name). The backup set aside is from before the
+      // SHA-256: its line has a name and a size.
+      const entry = (name: string, hashed = true) =>
+        `${name} ${name.length}${hashed ? ` ${createHash("sha256").update(name).digest("hex")}` : ""}\n`;
       // On the server: a file only a dump the policy drops names, one a dump it keeps names
       // (with its small copy), one both name, and one that only a backup set aside names; a
       // copy still being written, and a file that is nobody's.
@@ -2450,7 +2476,7 @@ describe.skipIf(!posix)('deploy/README.md: the commands under "Off the server"',
       for (const d of dumps) writeFileSync(join(server, listOf(d)), "");
       writeFileSync(join(server, listOf(gone[0] ?? "")), entry(old) + entry(both));
       writeFileSync(join(server, listOf(stay[0] ?? "")), entry(kept) + entry(small) + entry(both));
-      writeFileSync(join(server, listOf(pinned)), entry(aside));
+      writeFileSync(join(server, listOf(pinned)), entry(aside, false));
 
       expect(inCopy(pull).status).toBe(0);
       // Every list came with its dump, and the files; never the unfinished copy or what is
@@ -2475,6 +2501,37 @@ describe.skipIf(!posix)('deploy/README.md: the commands under "Off the server"',
       expect(readdirSync(join(copy, "files")).sort()).toEqual([kept, small, both, aside].sort());
       // Nothing was deleted on the server.
       expect(readdirSync(join(server, "files"))).toHaveLength(7);
+
+      // The last line reads what arrived and holds it to each list: every backup in the copy
+      // is whole, its files checked by their SHA-256, or by size where a list has none.
+      if (realSha256sum) {
+        const read = inCopy(verify);
+        expect(read).toMatchObject({ status: 0, stderr: "" });
+        expect(read.stdout).toContain(
+          `${listOf(stay[0] ?? "")}: whole: 3 copies, 3 checked by SHA-256, 0 by size only, 0 wrong`,
+        );
+        expect(read.stdout).toContain(
+          `${listOf(pinned)}: whole: 1 copies, 0 checked by SHA-256, 1 by size only, 0 wrong`,
+        );
+        expect(read.stdout).not.toContain("NOT WHOLE");
+        // A file that arrived damaged, at its size: the lines before it see nothing (they go
+        // by names and sizes), and this one names the file and the backup, and says so.
+        writeFileSync(join(copy, "files", both), both.replace(/^./, "X"));
+        expect(inCopy(prune).status).toBe(0);
+        expect(inCopy(sweep).status).toBe(0);
+        const bad = inCopy(verify);
+        expect(bad.stdout).toContain(
+          `${listOf(stay[0] ?? "")}: ${both} is not the file the list names: its SHA-256 differs`,
+        );
+        expect(bad.stdout).toContain(
+          "NOT WHOLE: 3 copies, 2 checked by SHA-256, 0 by size only, 1 wrong",
+        );
+        expect(bad.stderr).toContain("is not what its list says");
+        // Put right as the README says: the file is deleted here, and pulled again.
+        rmSync(join(copy, "files", both));
+        expect(inCopy(pull).status).toBe(0);
+        expect(inCopy(verify)).toMatchObject({ status: 0, stderr: "" });
+      }
 
       // A pull that was cut short: the newest dump and its list are here, one of its files is
       // not. With a policy of one dump, the newest whole backup stays beside it.

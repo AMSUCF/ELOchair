@@ -152,7 +152,8 @@ answer() {
       if (line && ($2 in size) && size[$2] "" == $3 "") {
         if (NF == 3) { sized++; next }
         if (mode == "readable") { if (!($2 in asked)) { asked[$2] = 1; print $2 }; next }
-        if (mode != "verify" || sum[$2] == $4) { hashed++; next }
+        # As words, never as numbers: a SHA-256 that happens to hold digits only is one too.
+        if (mode != "verify" || sum[$2] "" == $4 "") { hashed++; next }
         whole = 0
         print list ": " $2 (sum[$2] == "unreadable" ? " could not be read" : " is not the file the list names: its SHA-256 differs")
         next

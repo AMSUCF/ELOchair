@@ -3525,5 +3525,42 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
       expect(rows).toHaveLength(3);
       for (const row of rows) expect(existsSync(join(pgDir, row.storageName))).toBe(true);
     });
+
+    it("a row that a version from before the SHA-256 wrote gets its own when this version starts, and two starts at once write it once: on the Postgres the migration was run by", async () => {
+      const s = await proposal(true);
+      const store = pg.deps.files as FileStore;
+      const [stored] = await pgRows(s.id);
+      if (!stored?.sha256 || !stored.smallSha256) throw new Error("no SHA-256 was recorded");
+      // The same picture as the version from before leaves it: a row that names the columns
+      // it knows, and nothing in the two it does not.
+      const name = await store.put("png", await png("#135790"), await webp("#097531"), NOW);
+      await pg.db.execute(sql`
+        insert into "submission_files"
+          ("submission_id", "field_key", "kind", "bytes", "width", "height", "description", "storage_name")
+        values (${s.id}, 'images', 'png', 1, 12, 8, 'Stored before', ${name})
+      `);
+      const before = (await pgRows(s.id)).find((r) => r.storageName === name);
+      expect(before).toMatchObject({ sha256: null, smallSha256: null });
+      // Whatever else this database holds without one (rows of other runs, whose files are
+      // gone) is said and left: nothing is made up for it.
+      const [one, two] = await Promise.all([
+        recordMissingHashes(pg.db, store),
+        recordMissingHashes(pg.db, store),
+      ]);
+      expect(one.lacking).not.toContain(name);
+      expect(two.lacking).not.toContain(name);
+      const after = (await pgRows(s.id)).find((r) => r.storageName === name);
+      const sum = (file: string) =>
+        createHash("sha256")
+          .update(readFileSync(join(pgDir, file)))
+          .digest("hex");
+      expect(after).toMatchObject({ sha256: sum(name), smallSha256: sum(smallNameOf(name)) });
+      // The picture this version stored keeps what was recorded when it was stored.
+      expect((await pgRows(s.id)).find((r) => r.id === stored.id)).toMatchObject({
+        sha256: stored.sha256,
+        smallSha256: stored.smallSha256,
+      });
+      expect(await recordMissingHashes(pg.db, store)).toMatchObject({ recorded: 0 });
+    });
   },
 );
