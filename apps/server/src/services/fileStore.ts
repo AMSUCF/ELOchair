@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { constants, lstatSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { link, lstat, open, readdir, statfs, unlink, utimes } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
@@ -43,6 +43,9 @@ import { submissionFiles } from "../db/schema";
  *   back when the upload ends, however it ends; what was stored is on the count by then.
  * - A file is sent as a stream from its open handle, a piece at a time: never read whole
  *   into memory.
+ * - What was stored is told from a damaged or exchanged file by its SHA-256 (`sha256Of`),
+ *   taken from the bytes that are written, in memory, and kept in the file's row. `hashOf`
+ *   reads a file back from the disk for the same number, a piece at a time.
  */
 
 /** A file's name on the disk: made here, and the only kind of name this module opens. */
@@ -57,6 +60,9 @@ const PIECE = 64 * 1024;
 const UNFINISHED = /^tmp-[0-9a-f]{32}$/;
 
 export const isStoredName = (name: string): boolean => STORED.test(name);
+/** The SHA-256 of some bytes, as sixty-four hexadecimal digits. */
+export const sha256Of = (data: Uint8Array): string =>
+  createHash("sha256").update(data).digest("hex");
 /** The name of a picture's small copy. */
 export const smallNameOf = (name: string): string => `${name.slice(0, 32)}-small.webp`;
 
@@ -83,6 +89,11 @@ export type FileStore = {
   open(name: string, size?: "small"): Promise<OpenFile | null>;
   /** How many files are open, being sent, at this moment. */
   readonly sending: number;
+  /**
+   * The SHA-256 of a picture, or of its small copy, as it is on the disk now, read a piece
+   * at a time; null where there is no such file.
+   */
+  hashOf(name: string, size?: "small"): Promise<string | null>;
   /** Bytes the directory holds, everything in it counted. */
   usedBytes(): number;
   /** Bytes held for uploads that are on their way. */
@@ -379,6 +390,29 @@ function makeStore(
 
     get sending() {
       return sending;
+    },
+
+    async hashOf(name, size) {
+      if (!STORED.test(name)) return null;
+      let handle: Awaited<ReturnType<typeof open>>;
+      try {
+        // Never through a link: what is opened is a file in this directory, or nothing.
+        handle = await open(
+          at(size === "small" ? smallNameOf(name) : name),
+          constants.O_RDONLY | constants.O_NOFOLLOW,
+        );
+      } catch {
+        return null;
+      }
+      try {
+        if (!(await handle.stat()).isFile()) return null;
+        const hash = createHash("sha256");
+        const pieces = handle.createReadStream({ highWaterMark: PIECE, autoClose: false });
+        for await (const piece of pieces) hash.update(piece);
+        return hash.digest("hex");
+      } finally {
+        await handle.close();
+      }
     },
 
     usedBytes: () => used,

@@ -34,6 +34,7 @@ import {
 } from "./repo";
 import { everAssigned } from "./services/assignments";
 import { type FileStore, openFileStore } from "./services/fileStore";
+import { checkFiles } from "./services/files";
 import { fieldsRevealed, submittedWorkGains } from "./services/settings";
 import { resetTestData } from "./services/testPeople";
 
@@ -58,6 +59,10 @@ const HELP = `ELOchair command line. Usage: npm run cli -- <command> [options]
   reset-test-data <slug>                    remove a conference's test proposals, the mail kept
                                             for its test people, and the test people (run it
                                             before rolling the app back a version)
+  check-files                               read every file people added to proposals back
+                                            from the disk and hold it to the SHA-256 in its
+                                            row; says what is missing or changed, and changes
+                                            nothing
   site-admin <email>                        make someone a site administrator
   grant <email> <slug> <role> [--scope a,b] roles: ${ConferenceRole.options.join(", ")}
   create-token <email> <slug> --tier M|C --name NAME [--days N]
@@ -475,6 +480,24 @@ async function runCommand(
         out.log(
           `${k.slug}: removed ${gone.proposals} test proposals, ${gone.mail} kept emails and ${gone.people} test people`,
         );
+        break;
+      }
+      case "check-files": {
+        // Every stored file, read back and held to the SHA-256 the app recorded when it
+        // stored it. Nothing is changed or put right here: what is wrong is said, and the
+        // operator puts the file back from a backup (deploy/README.md, "Restoring").
+        const store = fileStore() ?? fail("this server keeps no files: FILES_DIR is not set");
+        const { checked, unhashed, wrong } = await checkFiles(db, store);
+        for (const { name, why } of wrong) {
+          out.log(
+            why === "missing"
+              ? `${name}: not in ${store.dir}, or it cannot be read`
+              : `${name}: not the file that was stored (its SHA-256 is not the one in its row)`,
+          );
+        }
+        const summary = `${checked} files are as they were stored; ${unhashed} have no SHA-256 on record yet (the server records it when it starts); ${wrong.length} are missing or changed`;
+        if (wrong.length > 0) fail(summary);
+        out.log(summary);
         break;
       }
       case "grant": {

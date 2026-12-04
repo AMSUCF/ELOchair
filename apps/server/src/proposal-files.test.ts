@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   symlinkSync,
   utimesSync,
@@ -14,7 +16,7 @@ import { findLeaks } from "@elochair/policy/testing";
 import { type ConferenceConfigInput, FILES, MEGABYTE } from "@elochair/schema";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { and, eq, like } from "drizzle-orm";
+import { and, eq, like, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -32,7 +34,14 @@ import {
   openFileStore,
   smallNameOf,
 } from "./services/fileStore";
-import { readUpload, UPLOAD_PACE, UploadDesk, uploadMs } from "./services/files";
+import {
+  checkFiles,
+  readUpload,
+  recordMissingHashes,
+  UPLOAD_PACE,
+  UploadDesk,
+  uploadMs,
+} from "./services/files";
 import {
   cleanImage,
   ImageFailed,
@@ -2760,6 +2769,202 @@ describe("taking a picture away", () => {
   });
 });
 
+describe("the SHA-256 of what was stored", () => {
+  const sum = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+  const rowOf = async (name: string) => {
+    const [row] = await t.db
+      .select()
+      .from(submissionFiles)
+      .where(eq(submissionFiles.storageName, name));
+    if (!row) throw new Error(`no row names ${name}`);
+    return row;
+  };
+  /**
+   * A row as the version from before the two columns writes one: it names the columns it
+   * knows, and the database leaves the others empty. The picture and its small copy are on
+   * the disk, as that version stored them.
+   */
+  async function storedBefore(s: Sub, picture: Buffer, small: Buffer): Promise<string> {
+    const name = await store.put("png", picture, small, NOW);
+    await t.db.execute(sql`
+      insert into "submission_files"
+        ("submission_id", "field_key", "kind", "bytes", "width", "height", "description", "storage_name")
+      values (${s.id}, 'images', 'png', ${picture.byteLength}, 12, 8, 'Stored before', ${name})
+    `);
+    return name;
+  }
+
+  it("is recorded in the row when a picture is stored: of the picture and of its small copy as they were written, never of the file as it came; and nobody is told it", async () => {
+    let s = await draft(cookies.owner);
+    // A picture that cannot be stored as it came: what a camera hid in it is taken out.
+    const sent = await jpegWithHiddenDetails();
+    const added = await upload({ cookie: cookies.owner }, s, "images", sent, {
+      description: "A picture with a hash",
+    });
+    expect(added.status, JSON.stringify(added.json)).toBe(201);
+    s = added.json;
+    const [row] = await rowsOf(s.id);
+    if (!row) throw new Error("the picture has no row");
+    const stored = readFileSync(join(dir, row.storageName));
+    const small = readFileSync(join(dir, smallNameOf(row.storageName)));
+    expect(row.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(row.sha256).toBe(sum(stored));
+    expect(row.smallSha256).toBe(sum(small));
+    expect(row.sha256).not.toBe(sum(sent));
+    expect(row.sha256).not.toBe(row.smallSha256);
+    // Read back from the disk a piece at a time, it is the same number.
+    expect(await store.hashOf(row.storageName)).toBe(row.sha256);
+    expect(await store.hashOf(row.storageName, "small")).toBe(row.smallSha256);
+    // It is the app's own record, for the backups: in no answer to anyone, and not on record.
+    const sums = [row.sha256 ?? "", row.smallSha256 ?? ""];
+    const file = s.files?.[0] as FileView;
+    const sent200 = await fetchFile({ cookie: cookies.owner }, s.id, file.id);
+    expect(sent200.status).toBe(200);
+    const told = [
+      added.json,
+      (await get({ cookie: cookies.owner }, s.id)).json,
+      (await get({ cookie: cookies.chair }, s.id)).json,
+      (await call(t.public, "GET", "/api/me/submissions", { cookie: cookies.owner })).json,
+      (
+        await call(t.public, "GET", `/api/conferences/${K}/submissions?limit=500`, {
+          cookie: cookies.chair,
+        })
+      ).json,
+      await (
+        await t.public.request(`/api/conferences/${K}/submissions.csv`, {
+          headers: { cookie: cookies.chair },
+        })
+      ).text(),
+      [...sent200.headers],
+      await auditOf(s.id, "%"),
+    ];
+    expect(findLeaks(told, sums)).toEqual([]);
+    expect(JSON.stringify(told)).not.toMatch(/sha256/i);
+  });
+
+  it("is read from a file of the app's own and nothing else: never a link, a directory, another name or a file that is gone", async () => {
+    const name = await store.put("png", await png(), await webp(), NOW);
+    expect(await store.hashOf(name)).toBe(sum(readFileSync(join(dir, name))));
+    const outside = join(mkdtempSync(join(tmpdir(), "elochair-files-outside-")), "secret.txt");
+    writeFileSync(outside, "outside");
+    const linked = `${"9".repeat(32)}.png`;
+    symlinkSync(outside, join(dir, linked));
+    expect(await store.hashOf(linked)).toBeNull();
+    expect(await store.hashOf("../secret.txt")).toBeNull();
+    expect(await store.hashOf(smallNameOf(name))).toBeNull();
+    expect(await store.hashOf(`${"0".repeat(32)}.png`)).toBeNull();
+    await store.discard(name);
+    expect(await store.hashOf(name)).toBeNull();
+    expect(await store.hashOf(name, "small")).toBeNull();
+    rmSync(join(dir, linked));
+  });
+
+  it("a row from before the SHA-256 was recorded, or written by a version from before it, gets its own when the server starts: from the file on the disk, once, and nothing is made up for a file that is gone", async () => {
+    // Whatever the tests above left without one is seen to first.
+    await recordMissingHashes(t.db, store);
+    const s = await draft(cookies.owner);
+    const [picture, small] = [await png("#101010"), await webp("#202020")];
+    const whole = await storedBefore(s, picture, small);
+    const noSmall = await storedBefore(s, await png("#303030"), small);
+    rmSync(join(dir, smallNameOf(noSmall)));
+    const gone = await storedBefore(s, await png("#404040"), small);
+    const lost = readFileSync(join(dir, gone));
+    rmSync(join(dir, gone));
+    // The version from before wrote the rows: neither column holds anything.
+    for (const name of [whole, noSmall, gone]) {
+      expect(await rowOf(name)).toMatchObject({ sha256: null, smallSha256: null });
+    }
+    // And a picture this version stored, whose file was changed on the disk since.
+    const now = await add(await draft(cookies.owner), "images", await png("#505050"));
+    const [hashed] = await rowsOf(now.id);
+    if (!hashed) throw new Error("the picture has no row");
+    writeFileSync(join(dir, hashed.storageName), "changed on the disk");
+
+    const first = await recordMissingHashes(t.db, store);
+    expect(first.recorded).toBe(2);
+    expect(first.lacking).toEqual([gone]);
+    expect(await rowOf(whole)).toMatchObject({ sha256: sum(picture), smallSha256: sum(small) });
+    expect(await rowOf(noSmall)).toMatchObject({
+      sha256: sum(readFileSync(join(dir, noSmall))),
+      smallSha256: null,
+    });
+    // Nothing is made up for the picture that is gone; its small copy, which is there, is
+    // hashed like any other.
+    expect(await rowOf(gone)).toMatchObject({ sha256: null, smallSha256: sum(small) });
+    // What was recorded when the picture was stored is never written again.
+    expect((await rowOf(hashed.storageName)).sha256).toBe(hashed.sha256);
+
+    // A second start has nothing to do, and still says which picture is gone.
+    const before = await rowsOf(s.id);
+    expect(await recordMissingHashes(t.db, store)).toEqual({ recorded: 0, lacking: [gone] });
+    expect(await rowsOf(s.id)).toEqual(before);
+    // The check an operator runs says the same, and changes nothing.
+    const report = await checkFiles(t.db, store);
+    expect(report.wrong).toEqual(
+      expect.arrayContaining([
+        { name: gone, why: "missing" },
+        { name: hashed.storageName, why: "changed" },
+      ]),
+    );
+    expect(report.wrong.map((w) => w.name)).not.toContain(whole);
+    expect(report.wrong.map((w) => w.name)).not.toContain(noSmall);
+    expect(await rowsOf(s.id)).toEqual(before);
+
+    // Put back (from a backup, say), the picture gets its SHA-256 at the next start.
+    writeFileSync(join(dir, gone), lost);
+    expect(await recordMissingHashes(t.db, store)).toEqual({ recorded: 1, lacking: [] });
+    expect((await rowOf(gone)).sha256).toBe(sum(lost));
+    // A file changed after its SHA-256 was recorded is not given a new one: the row says
+    // what was stored, and the check says the file is no longer that.
+    writeFileSync(join(dir, whole), "damaged");
+    writeFileSync(join(dir, smallNameOf(whole)), "damaged too");
+    expect(await recordMissingHashes(t.db, store)).toEqual({ recorded: 0, lacking: [] });
+    expect((await rowOf(whole)).sha256).toBe(sum(picture));
+    expect((await checkFiles(t.db, store)).wrong).toEqual(
+      expect.arrayContaining([
+        { name: whole, why: "changed" },
+        { name: smallNameOf(whole), why: "changed" },
+      ]),
+    );
+  });
+
+  it("check-files says what is missing or changed and fails, says so when every file is as it was stored, and needs somewhere files are kept", async () => {
+    const out: string[] = [];
+    const run = (env: { FILES_DIR?: string }) =>
+      runCli(["check-files"], {
+        db: t.db,
+        env: { NODE_ENV: "test", ...env },
+        migrate: async () => {},
+        out: {
+          log: (x: string) => out.push(x),
+          error: (x: string) => out.push(x),
+          table: () => {},
+        },
+      });
+    expect(await run({})).toBe(1);
+    expect(out.join("\n")).toContain("FILES_DIR is not set");
+    // The test before this one left files changed on the disk: each is named, and it fails.
+    out.length = 0;
+    const { wrong } = await checkFiles(t.db, store);
+    expect(wrong.length).toBeGreaterThan(0);
+    expect(await run({ FILES_DIR: dir })).toBe(1);
+    for (const { name } of wrong) expect(out.join("\n")).toContain(`${name}: not `);
+    expect(out.at(-1)).toMatch(new RegExp(`; ${wrong.length} are missing or changed$`));
+    // With those rows gone, every file is as it was stored.
+    for (const { name } of wrong) {
+      await t.db
+        .delete(submissionFiles)
+        .where(eq(submissionFiles.storageName, name.replace("-small.webp", ".png")));
+    }
+    out.length = 0;
+    expect(await run({ FILES_DIR: dir })).toBe(0);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(
+      /^\d+ files are as they were stored; 0 have no SHA-256 .*; 0 are missing or changed$/,
+    );
+  });
+});
+
 describe("the conference's settings and submitted pictures", () => {
   const slug = "files-settings";
   let s: Sub;
@@ -3319,6 +3524,43 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
       const rows = await pgRows(s.id);
       expect(rows).toHaveLength(3);
       for (const row of rows) expect(existsSync(join(pgDir, row.storageName))).toBe(true);
+    });
+
+    it("a row that a version from before the SHA-256 wrote gets its own when this version starts, and two starts at once write it once: on the Postgres the migration was run by", async () => {
+      const s = await proposal(true);
+      const store = pg.deps.files as FileStore;
+      const [stored] = await pgRows(s.id);
+      if (!stored?.sha256 || !stored.smallSha256) throw new Error("no SHA-256 was recorded");
+      // The same picture as the version from before leaves it: a row that names the columns
+      // it knows, and nothing in the two it does not.
+      const name = await store.put("png", await png("#135790"), await webp("#097531"), NOW);
+      await pg.db.execute(sql`
+        insert into "submission_files"
+          ("submission_id", "field_key", "kind", "bytes", "width", "height", "description", "storage_name")
+        values (${s.id}, 'images', 'png', 1, 12, 8, 'Stored before', ${name})
+      `);
+      const before = (await pgRows(s.id)).find((r) => r.storageName === name);
+      expect(before).toMatchObject({ sha256: null, smallSha256: null });
+      // Whatever else this database holds without one (rows of other runs, whose files are
+      // gone) is said and left: nothing is made up for it.
+      const [one, two] = await Promise.all([
+        recordMissingHashes(pg.db, store),
+        recordMissingHashes(pg.db, store),
+      ]);
+      expect(one.lacking).not.toContain(name);
+      expect(two.lacking).not.toContain(name);
+      const after = (await pgRows(s.id)).find((r) => r.storageName === name);
+      const sum = (file: string) =>
+        createHash("sha256")
+          .update(readFileSync(join(pgDir, file)))
+          .digest("hex");
+      expect(after).toMatchObject({ sha256: sum(name), smallSha256: sum(smallNameOf(name)) });
+      // The picture this version stored keeps what was recorded when it was stored.
+      expect((await pgRows(s.id)).find((r) => r.id === stored.id)).toMatchObject({
+        sha256: stored.sha256,
+        smallSha256: stored.smallSha256,
+      });
+      expect(await recordMissingHashes(pg.db, store)).toMatchObject({ recorded: 0 });
     });
   },
 );
