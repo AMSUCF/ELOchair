@@ -1,5 +1,5 @@
 import { removeStrayInvisible } from "@elochair/schema/pure";
-import { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import type { Issue } from "./api";
 import { isMessageKey, useT } from "./i18n";
 import { issueMessageKey } from "./issues";
@@ -48,8 +48,11 @@ export function ErrorSummary({
 }: {
   issues: Issue[];
   title: string;
-  /** On a long form: the name of the value at a path, said before its message. */
-  where?: (path: string) => string | undefined;
+  /**
+   * On a long form: the name of the value at a path, said before its message. A name that is
+   * shown in another language than the page's comes marked with it (`Localized`).
+   */
+  where?: (path: string) => ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const text = useIssueText();
@@ -67,22 +70,31 @@ export function ErrorSummary({
     >
       <h2 id="error-summary-title">{title}</h2>
       <ul>
-        {issues.map((i) => (
-          <li key={`${i.path}-${i.code}`}>
-            <a
-              href={`#${fieldId(i.path)}`}
-              onClick={(e) => {
-                const el = document.getElementById(fieldId(i.path));
-                if (el) {
-                  e.preventDefault();
-                  el.focus();
-                }
-              }}
-            >
-              {where?.(i.path) ? `${where(i.path)}: ${text(i)}` : text(i)}
-            </a>
-          </li>
-        ))}
+        {issues.map((i) => {
+          const name = where?.(i.path);
+          return (
+            <li key={`${i.path}-${i.code}`}>
+              <a
+                href={`#${fieldId(i.path)}`}
+                onClick={(e) => {
+                  const el = document.getElementById(fieldId(i.path));
+                  if (el) {
+                    e.preventDefault();
+                    el.focus();
+                  }
+                }}
+              >
+                {name ? (
+                  <>
+                    {name}: {text(i)}
+                  </>
+                ) : (
+                  text(i)
+                )}
+              </a>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
