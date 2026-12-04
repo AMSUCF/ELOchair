@@ -262,7 +262,7 @@ export const pageEn = {
   lookAccentDark: "Accent in the dark theme",
   lookFontsTitle: "Fonts",
   lookFontsLabel: "Fonts for headings and for text",
-  lookFontsAsNow: "As the conference has them now",
+  lookFontsAsNow: "The fonts the conference always had",
   lookFonts_system: "The device’s own font, for headings and for text",
   lookFonts_grotesque: "Bricolage Grotesque for headings, Schibsted Grotesk for text",
   lookFonts_serif: "Brygada 1918 for headings, Schibsted Grotesk for text",
@@ -291,6 +291,7 @@ export const pageEn = {
   lookProblem_button:
     "{theme}: the words on a button of this colour have a contrast of {ratio} to 1, in white or in dark. Text needs {needed} to 1.",
   lookSave: "Save the look",
+  lookSaveNote: "A look has no draft: once saved, everyone sees it at once.",
   lookSaved: "Saved. The conference’s pages wear this look now.",
   lookReset: "Go back to the look the conference had",
   lookResetDone: "The conference’s pages look as they did before.",

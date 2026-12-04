@@ -7,6 +7,7 @@ import {
   accentTextFor,
   contrastRatio,
   FONT_PAIRS,
+  LOOK_BASE_FONTS,
   LOOK_BASES,
   LOOK_GROUNDS,
   LOOK_THEMES,
@@ -36,6 +37,21 @@ describe("a conference's look", () => {
     // Said to a person, a ratio is never rounded up over the line.
     expect(shownRatio(4.4999)).toBe(4.4);
     expect(shownRatio(4.5)).toBe(4.5);
+  });
+
+  it("knows the fonts each of the app's looks has before any are chosen, as the style sheet has them: a pair of the list", () => {
+    const value = (block: string, name: string) =>
+      new RegExp(`--${name}:\\s*([^;]+);`).exec(block)?.[1]?.replace(/\s+/g, " ").trim();
+    const plain = TOKENS.split("@media (prefers-color-scheme: dark)", 2)[0] ?? "";
+    const dressed = TOKENS.slice(TOKENS.indexOf('\n.shell[data-dressed="elo2027"],'));
+    const blocks = { plain, elo2027: dressed };
+    for (const base of LOOK_BASES) {
+      const pair = FONT_PAIRS[LOOK_BASE_FONTS[base]];
+      // The sample of a look draws its heading in the one and its text in the other, also
+      // where the conference has chosen no fonts: what it shows is what the frame wears.
+      expect(value(blocks[base], "font-display"), base).toBe(pair.display);
+      expect(value(blocks[base], "font-sans"), base).toBe(pair.text);
+    }
   });
 
   it("knows the grounds of the app's two looks as the style sheet has them", () => {

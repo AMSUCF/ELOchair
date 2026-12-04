@@ -38,6 +38,7 @@ export {
   FONT_PAIRS,
   type FontPair,
   HEX_COLOUR,
+  LOOK_BASE_FONTS,
   LOOK_GROUNDS,
   LOOK_THEMES,
   type LookBase,

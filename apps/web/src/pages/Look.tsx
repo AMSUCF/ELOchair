@@ -5,6 +5,7 @@ import {
   FONT_PAIRS,
   type FontPair,
   HEX_COLOUR,
+  LOOK_BASE_FONTS,
   LOOK_GROUNDS,
   LOOK_THEMES,
   type LookProblem,
@@ -126,7 +127,9 @@ export function LookPage() {
     ...(choices.logo ? { logo: choices.logo } : {}),
   };
   const problems = lookProblems(chosen, view.base);
-  const set = (next: Partial<Choices>) => setChoices({ ...choices, ...next });
+  // A change is made to the choices as they are when it lands, never to the ones a handler
+  // saw when it began: a logo's upload takes a while, and what is chosen meanwhile stays.
+  const set = (next: Partial<Choices>) => setChoices((was) => (was ? { ...was, ...next } : was));
 
   async function save(look: ConferenceLook, done: MessageKey) {
     if (busy) return;
@@ -287,8 +290,12 @@ export function LookPage() {
           )}
         </div>
 
+        {/* Said beside the button, before anything is saved: there is no draft of a look. */}
+        <p className="meta" id="look-save-note">
+          {t("lookSaveNote")}
+        </p>
         <p className="actions">
-          <button type="submit" disabled={busy}>
+          <button type="submit" disabled={busy} aria-describedby="look-save-note">
             {t("lookSave")}
           </button>
           {Object.keys(view.look).length > 0 && (
@@ -330,12 +337,15 @@ function Sample({
   const { t } = useT();
   const ground = LOOK_GROUNDS[base][theme];
   const on = accentTextFor(accent, ground.ink);
+  // The fonts that were chosen, or, where none is, the ones the conference's look has: the
+  // heading in the font of headings and the text in the font of text, either way.
+  const pair = FONT_PAIRS[fonts || LOOK_BASE_FONTS[base]];
   const style = {
     background: ground.bg,
     color: ground.text,
-    ...(fonts ? { fontFamily: FONT_PAIRS[fonts].text } : {}),
+    fontFamily: pair.text,
   } satisfies CSSProperties;
-  const heading = fonts ? { fontFamily: FONT_PAIRS[fonts].display } : undefined;
+  const heading = { fontFamily: pair.display } satisfies CSSProperties;
   const words = (
     <>
       {t("lookPreviewText")}{" "}

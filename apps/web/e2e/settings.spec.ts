@@ -6804,6 +6804,24 @@ test.describe("conference settings", () => {
     const rgb = (el: Locator, property: "backgroundColor" | "color" | "fontFamily") =>
       el.evaluate((node, name) => getComputedStyle(node)[name], property);
 
+    // Before anything is chosen, the sample shows the fonts the conference has: its heading
+    // in the font of headings, and its text in the font of text.
+    const fonts = chair.getByLabel("Fonts for headings and for text");
+    await expect(fonts.locator("option").first()).toHaveText("The fonts the conference always had");
+    await expect(fonts).toHaveValue("");
+    const headingFont = await rgb(sample("light").locator(".look-sample-heading"), "fontFamily");
+    expect(headingFont).toBe("system-ui, sans-serif");
+    expect(await rgb(sample("light"), "fontFamily")).toContain("Segoe UI");
+    expect(await rgb(sample("dark").locator(".look-sample-heading"), "fontFamily")).toBe(
+      headingFont,
+    );
+    // Beside the button that saves, before anything is saved: a look has no draft.
+    const saveLook = chair.getByRole("button", { name: "Save the look" });
+    await expect(saveLook).toHaveAccessibleDescription(
+      "A look has no draft: once saved, everyone sees it at once.",
+    );
+    await expect(chair.locator("#look-save-note")).toBeVisible();
+
     // A pale yellow cannot be read as a link on the light grounds: said, pair by pair, with
     // what it measures and what text needs; and not saved.
     await chair.getByLabel("Use an accent colour of the conference’s own").check();
@@ -6827,12 +6845,33 @@ test.describe("conference settings", () => {
     expect((await lookNow()).look).toEqual({});
     await expectAccessibleInBothThemes(chair);
 
-    // A colour that can be read in both themes, and fonts from the app's own list.
+    // A logo is added from the device, and its upload takes a while. The chair goes on
+    // choosing meanwhile: a colour that can be read in both themes, and fonts from the
+    // app's own list. When the logo arrives, what was chosen meanwhile is still chosen.
+    const slowUpload = `**/api/conferences/${ROOM}/page/images`;
+    await chair.route(slowUpload, async (route) => {
+      await new Promise((done) => setTimeout(done, 1500));
+      await route.continue();
+    });
+    const logoField = chair.getByRole("group", { name: "Logo in the header" });
+    await logoField.getByLabel(/^Or add a picture from this device/).setInputFiles({
+      name: "mark.png",
+      mimeType: "image/png",
+      buffer: pngOf(64, 24, [122, 31, 92]),
+    });
+    await logoField.getByLabel("What the new picture shows").fill("The mark of a made-up meeting");
+    await logoField.getByRole("button", { name: "Add the picture" }).click();
     await light.fill("#7a1f5c");
     await expect(problems).toHaveCount(0);
-    await chair
-      .getByLabel("Fonts for headings and for text")
-      .selectOption({ label: "Brygada 1918 for headings, Schibsted Grotesk for text" });
+    await fonts.selectOption({ label: "Brygada 1918 for headings, Schibsted Grotesk for text" });
+    await expect(sample("light").locator("img.conference-logo")).toHaveAttribute(
+      "alt",
+      "The mark of a made-up meeting",
+    );
+    await chair.unroute(slowUpload);
+    await expect(fonts).toHaveValue("serif");
+    await expect(light).toHaveValue("#7a1f5c");
+    await expect(problems).toHaveCount(0);
     expect(await rgb(sample("light").locator(".look-sample-button"), "backgroundColor")).toBe(
       "rgb(122, 31, 92)",
     );
@@ -6851,6 +6890,7 @@ test.describe("conference settings", () => {
     expect((await lookNow()).look).toEqual({
       accent: { light: "#7a1f5c", dark: "#f2b8dc" },
       fonts: "serif",
+      logo: expect.stringMatching(/^[0-9a-f-]{36}$/),
     });
     // The frame wears it at once: its buttons, and its headings.
     await expect.poll(() => rgb(saveButton, "backgroundColor")).toBe("rgb(122, 31, 92)");

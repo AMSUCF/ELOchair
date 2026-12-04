@@ -96,6 +96,16 @@ export const FONT_PAIRS = {
 export type FontPair = keyof typeof FONT_PAIRS;
 export const FONT_PAIR_KEYS = Object.keys(FONT_PAIRS) as [FontPair, ...FontPair[]];
 
+/**
+ * The pair of fonts each of the app's looks has, before a conference chooses one: what a
+ * conference that chose no fonts wears. For drawing a sample of such a look in its own fonts,
+ * its heading in the one and its text in the other. Held to the style sheet by a test.
+ */
+export const LOOK_BASE_FONTS = {
+  plain: "system",
+  elo2027: "grotesque",
+} as const satisfies Record<LookBase, FontPair>;
+
 /** A colour as the look keeps one: "#" and six hexadecimal digits. */
 export const HEX_COLOUR = /^#[0-9a-fA-F]{6}$/;
 

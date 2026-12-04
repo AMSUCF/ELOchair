@@ -261,7 +261,7 @@ export const pageEs: Record<keyof typeof pageEn, string> = {
   lookAccentDark: "Acento en el tema oscuro",
   lookFontsTitle: "Tipografías",
   lookFontsLabel: "Tipografías para títulos y para texto",
-  lookFontsAsNow: "Como las tiene ahora el congreso",
+  lookFontsAsNow: "Las tipografías que el congreso siempre tuvo",
   lookFonts_system: "La tipografía del dispositivo, para títulos y para texto",
   lookFonts_grotesque: "Bricolage Grotesque para títulos, Schibsted Grotesk para texto",
   lookFonts_serif: "Brygada 1918 para títulos, Schibsted Grotesk para texto",
@@ -290,6 +290,7 @@ export const pageEs: Record<keyof typeof pageEn, string> = {
   lookProblem_button:
     "{theme}: el texto de un botón de este color tiene un contraste de {ratio} a 1, en blanco o en oscuro. El texto necesita {needed} a 1.",
   lookSave: "Guardar el aspecto",
+  lookSaveNote: "El aspecto no tiene borrador: al guardarlo, todo el mundo lo ve de inmediato.",
   lookSaved: "Guardado. Las páginas del congreso tienen ahora este aspecto.",
   lookReset: "Volver al aspecto que tenía el congreso",
   lookResetDone: "Las páginas del congreso se ven como antes.",
