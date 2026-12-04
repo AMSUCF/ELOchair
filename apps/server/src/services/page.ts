@@ -61,6 +61,14 @@ export function readStoredPage(stored: unknown): ConferencePage | null {
   return parsed.success ? parsed.data : null;
 }
 
+/**
+ * Whether something is stored as a page and cannot be read as one by this version: a page a
+ * later version of the app wrote. It is somebody's page all the same: its pictures are kept,
+ * and the `load-page` command takes it for the chairs' own.
+ */
+export const isUnreadablePage = (stored: unknown): boolean =>
+  stored !== null && stored !== undefined && readStoredPage(stored) === null;
+
 const toImage = (r: ImageRow): PageImage => ({
   id: r.id,
   kind: r.kind as FileKind,
@@ -214,15 +222,22 @@ async function heldImages(tx: Db, conferenceId: string): Promise<Set<string>> {
  * published page, not the one before it. A picture that was added within the last day stays
  * (PAGE.unplacedHours): it may be on a form that is not saved yet. The row goes now and the
  * file a day later, as a proposal's does (FileStore.markRemoved). Run inside the transaction
- * that changed the page, with the row as it will be.
+ * that changed the page, with the pages of the row as they will be stored.
+ *
+ * **While a stored page cannot be read, nothing is let go.** A page that a later version of
+ * the app wrote (a kind of section this one does not know) reads as no page here, after going
+ * back to this version; which pictures it uses cannot be told, so none is taken for unused.
+ * Going forward again, that page has its pictures.
  */
 export async function letGoUnusedImages(
   tx: Db,
   store: FileStore | null,
   conferenceId: string,
-  pages: (ConferencePage | null)[],
+  stored: readonly unknown[],
   now: Date,
 ): Promise<number> {
+  if (stored.some(isUnreadablePage)) return 0;
+  const pages = stored.map(readStoredPage);
   const used = [...new Set(pages.flatMap((page) => (page ? pageImageIds(page) : [])))];
   const old = new Date(now.getTime() - PAGE.unplacedHours * 60 * 60 * 1000);
   const gone = await tx
@@ -275,13 +290,7 @@ async function change(
     requireVersion(row, version);
     const next = { ...row, ...(await apply(tx, row, actor)), version: row.version + 1 };
     await writePage(tx, k.id, next);
-    await letGoUnusedImages(
-      tx,
-      files,
-      k.id,
-      [next.draft, next.published, next.previous].map(readStoredPage),
-      now,
-    );
+    await letGoUnusedImages(tx, files, k.id, [next.draft, next.published, next.previous], now);
   });
 }
 

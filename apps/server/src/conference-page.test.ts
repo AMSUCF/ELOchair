@@ -763,6 +763,66 @@ describe("the pictures of a conference's page", () => {
     t.setNow(NOW);
   });
 
+  it("lets go of no picture while a stored page of the conference cannot be read: one a newer version wrote, after going back to this one", async () => {
+    // A conference of its own, with a published page that shows a picture.
+    const slug = "page-newer";
+    const k = await saveConference(t.db, theCall(slug), "cfp_open");
+    await grantRole(t.db, { conferenceId: k.id, personId: ids.chair, role: "chair" });
+    const chair = { cookie: await signIn(t, address("chair")) };
+    const up = await upload(
+      chair,
+      await plainPicture("png", { width: 12, height: 12 }, "#335577"),
+      { slug },
+    );
+    const id = up.json.id as string;
+    expect((await save(pageWith("NEWER-WORDS", id), chair, slug)).status).toBe(200);
+    const first = await api(chair, "POST", `${pageOf(slug)}/publish`, {
+      version: (await draftOf(slug, chair)).version,
+    });
+    expect(first.status, JSON.stringify(first.json)).toBe(200);
+    const rowOf = async () =>
+      (await t.db.select().from(pageImages).where(eq(pageImages.id, id)))[0];
+    // What a later version of the app might have stored: a kind of section this version
+    // does not know, which uses the picture.
+    const newer = {
+      sections: [{ kind: "carousel", anchor: "moving", pictures: [{ id, alt: { en: "x" } }] }],
+    };
+
+    for (const column of ["published", "previous"] as const) {
+      await t.db
+        .update(pageTable)
+        .set({
+          published: column === "published" ? newer : null,
+          previous: column === "previous" ? newer : null,
+        })
+        .where(eq(pageTable.conferenceId, k.id));
+      // This version shows the conference as one without a page of its own, and fails nothing.
+      if (column === "published")
+        expect((await shown({}, slug)).json).toEqual({ page: null, pictures: {} });
+      // Days later a chair saves a draft that does not use the picture. No page that can be
+      // read uses it; one that cannot be read may: nothing is let go.
+      t.setNow(new Date(NOW.getTime() + 72 * HOUR));
+      expect(
+        (await save(pageWith(`A-DRAFT-WITHOUT-IT-${column}`), chair, slug)).status,
+        column,
+      ).toBe(200);
+      t.setNow(NOW);
+      expect(await rowOf(), column).toBeDefined();
+      // And what was stored is still stored, to the letter, for the version that can read it.
+      const [row] = await t.db.select().from(pageTable).where(eq(pageTable.conferenceId, k.id));
+      expect(row?.[column], column).toEqual(newer);
+    }
+    // Once every stored page can be read again, a picture nothing uses goes as before.
+    await t.db
+      .update(pageTable)
+      .set({ published: null, previous: null })
+      .where(eq(pageTable.conferenceId, k.id));
+    t.setNow(new Date(NOW.getTime() + 72 * HOUR));
+    expect((await save(pageWith("ALL-READABLE-AGAIN"), chair, slug)).status).toBe(200);
+    t.setNow(NOW);
+    expect(await rowOf()).toBeUndefined();
+  });
+
   it("is read back by check-files like every stored file", async () => {
     const [row] = await t.db.select().from(pageImages).where(eq(pageImages.id, placed));
     expect((await checkFiles(t.db, store)).wrong).toEqual([]);
@@ -782,8 +842,10 @@ describe("the front address and what a shared link is told", () => {
   it("says in the list of conferences that the site is about no single conference while two are public", async () => {
     const res = await api({}, "GET", "/api/conferences");
     expect(res.json.single).toBeNull();
+    // (The conference of the pictures' test above is public too.)
     expect(res.json.conferences.map((k: { slug: string }) => k.slug).sort()).toEqual([
       K,
+      "page-newer",
       "page-other",
     ]);
   });
@@ -1030,6 +1092,54 @@ describe("loading the page the repository holds into a conference that exists", 
       /cannot be published as it is: it has no top of the page \(its first section\) and no way to start a proposal/,
     );
     expect(await rowOf("elo2027")).toEqual(before);
+  });
+
+  it("takes a stored page it cannot read for the chairs' own: it stops and says so, and with --overwrite keeps what was public, as it is stored, as the page before", async () => {
+    await saveConference(
+      cli.db,
+      { ...conferences.elo2027, slug: "elo2027-newer", aliases: [] },
+      "cfp_open",
+    );
+    const k = await getConference(cli.db, "elo2027-newer");
+    // What a later version of the app stored, and this one cannot read.
+    const newerDraft = {
+      sections: [{ kind: "carousel", anchor: "moving", speed: 3 }],
+      note: "THE-CHAIRS-DRAFT",
+    };
+    const newerPublic = {
+      sections: [{ kind: "carousel", anchor: "moving", speed: 2 }],
+      note: "THE-CHAIRS-PUBLIC-PAGE",
+    };
+    await cli.db.insert(pageTable).values({
+      conferenceId: k?.id ?? "",
+      version: 5,
+      draft: newerDraft,
+      published: newerPublic,
+      publishedAt: NOW,
+    });
+    const before = await rowOf("elo2027-newer");
+
+    for (const flags of [[], ["--publish"]]) {
+      expect(await run(["elo2027-newer", "--page", "elo2027", ...flags]), flags.join(" ")).toBe(1);
+      expect(out.join("\n")).toContain("its draft and its public page");
+      expect(out.join("\n")).toContain("cannot be read by this version of the app");
+      expect(out.join("\n")).toContain("--overwrite");
+      expect(await rowOf("elo2027-newer")).toEqual(before);
+    }
+    expect(
+      await cli.db
+        .select()
+        .from(pageImages)
+        .where(eq(pageImages.conferenceId, k?.id ?? "")),
+    ).toEqual([]);
+
+    expect(await run(["elo2027-newer", "--page", "elo2027", "--publish", "--overwrite"])).toBe(0);
+    const row = await rowOf("elo2027-newer");
+    expect(sectionsOf(row?.published)).toBe(16);
+    // What the chairs had published is the page before, exactly as it was stored: the
+    // version that can read it brings it back.
+    expect(row?.previous).toEqual(newerPublic);
+    expect(row?.previousPublishedAt).toEqual(before?.publishedAt);
   });
 
   it("never replaces a page the chairs have changed since without being told to, and keeps what was public when it is", async () => {

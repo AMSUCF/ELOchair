@@ -193,7 +193,11 @@ Decided in `packages/policy/src/page.ts` (`canEditPage`, `seesConference`, `proj
 - **What going back loses: the pictures' files, after a day.** The older version's sweep removes from `FILES_DIR` every file that no row of `submission_files` names, a day after the file was written. It does not know `page_images`, so within the hour of its first sweep it removes the files of every page picture older than a day. The rows stay; going forward again, those pictures are missing (the page shows their text alternatives, and `check-files` names each). They are put back from a backup taken before the roll-back (`restore-files`), or, for ELO 2027's own, by running `load-page` again. **Before going back, take a backup and keep it** (`backup set-aside`).
 - The older version's backup script reads `submission_files` only: the dumps it takes still hold the rows of both new tables, and their lists name no page picture.
 
-**A stored page this version cannot read** (a later version's, after going back to this one) is no page: the conference is shown as one without a page of its own, and nothing fails.
+**A stored page this version cannot read** (a later version's, after going back to this one) is shown as no page: the conference is shown as one without a page of its own, and nothing fails. It is somebody's page all the same, and is kept for the version that can read it:
+
+- **No picture is let go while any stored page of the conference cannot be read** (its draft, its published page, the page before). Which pictures such a page uses cannot be told, so none is taken for unused (`letGoUnusedImages`).
+- **`load-page` takes it for the chairs' own**: it stops and says that what is stored cannot be read by this version. With `--overwrite`, what was public is kept as the page before exactly as it is stored.
+- A publish over it keeps it, as stored, as the page before. What a chair can still do on the older version is save a draft over a draft they cannot see: the editor shows such a draft as empty.
 
 ## 4. Moving the site to another address or another server
 

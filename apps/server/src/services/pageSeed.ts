@@ -15,7 +15,14 @@ import { pageImages } from "../db/schema";
 import type { ConferenceRow } from "../repo";
 import { type FileStore, sha256Of } from "./fileStore";
 import { type CleanImage, cleanImage } from "./images";
-import { holdPage, letGoUnusedImages, pageSha256, readStoredPage, writePage } from "./page";
+import {
+  holdPage,
+  isUnreadablePage,
+  letGoUnusedImages,
+  pageSha256,
+  readStoredPage,
+  writePage,
+} from "./page";
 
 /*
  * Loading a page the repository holds into a conference that exists (spec 06, §1.9): the
@@ -85,18 +92,26 @@ export async function loadPageSeed(
     const row = await holdPage(tx, k.id, opts.now);
     const draft = readStoredPage(row.draft);
     const published = readStoredPage(row.published);
-    const theirs = (page: ConferencePage | null) =>
-      page !== null && page.sections.length > 0 && pageSha256(page) !== row.loadedSha256;
-    if (!opts.overwrite && (theirs(draft) || theirs(published))) {
+    // A page that is not the one this last loaded is the chairs' own. So is one that is
+    // stored and cannot be read by this version (a later version of the app wrote it, and
+    // the app was taken back since): it is never taken for "no page".
+    const unread = isUnreadablePage(row.draft) || isUnreadablePage(row.published);
+    const theirs = (stored: unknown, page: ConferencePage | null) =>
+      isUnreadablePage(stored) ||
+      (page !== null && page.sections.length > 0 && pageSha256(page) !== row.loadedSha256);
+    const [theirDraft, theirPublic] = [theirs(row.draft, draft), theirs(row.published, published)];
+    if (!opts.overwrite && (theirDraft || theirPublic)) {
       throw new PageNotLoaded(
         `${k.slug} has a page that is not the one this command loaded last: ${[
-          theirs(draft) ? "its draft" : null,
-          theirs(published) ? "its public page" : null,
+          theirDraft ? "its draft" : null,
+          theirPublic ? "its public page" : null,
         ]
           .filter(Boolean)
-          .join(
-            " and ",
-          )}. The chairs have changed it since (or a draft that was loaded was never published). Nothing was changed. Run the command again with --overwrite to replace it: what is public now is kept as the page before, which "Bring back the previous page" restores.`,
+          .join(" and ")}. ${
+          unread
+            ? "What is stored there cannot be read by this version of the app: a later version wrote it. It is the chairs' page all the same."
+            : "The chairs have changed it since (or a draft that was loaded was never published)."
+        } Nothing was changed. Run the command again with --overwrite to replace it: what is public now is kept as the page before, as it is stored, which "Bring back the previous page" restores.`,
       );
     }
 
@@ -170,10 +185,13 @@ export async function loadPageSeed(
       pictures: { stored, reused: cleaned.length - stored },
     };
     const publishing = opts.publish && !same(published);
+    // What is public now becomes the page before, as it is stored: also a page this version
+    // cannot read, which the version that can read it brings back.
+    const replaced = publishing && row.published !== null;
     const next = {
       draft: page,
-      published: publishing ? page : published,
-      previous: publishing && published ? published : readStoredPage(row.previous),
+      published: publishing ? page : row.published,
+      previous: replaced ? row.published : row.previous,
     };
     await writePage(tx, k.id, {
       version: result.changed ? row.version + 1 : row.version,
@@ -184,7 +202,7 @@ export async function loadPageSeed(
       publishedAt: publishing ? opts.now : row.publishedAt,
       publishedByPersonId: publishing ? null : row.publishedByPersonId,
       previous: next.previous,
-      previousPublishedAt: publishing && published ? row.publishedAt : row.previousPublishedAt,
+      previousPublishedAt: replaced ? row.publishedAt : row.previousPublishedAt,
       loadedSha256: sha,
     });
     await letGoUnusedImages(tx, store, k.id, [next.draft, next.published, next.previous], opts.now);
