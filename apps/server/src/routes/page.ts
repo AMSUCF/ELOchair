@@ -297,10 +297,12 @@ export const pageRoutes = new Hono<AppEnv>()
     if (!file || !sent) throw new Refusal(404, "not_found");
     const kind = small ? "webp" : file.kind;
     const sum = small ? file.smallSha256 : file.sha256;
-    // A picture the published page uses is the same for everyone: a browser, and whatever is
-    // on the way, may keep it for a while, and asks again by what the picture is (its
-    // SHA-256), so that one taken off the page stops being shown within the hour. A picture
-    // only a chair is given is theirs alone and is kept by nothing.
+    // A picture that someone with no session is given is the same for everyone: a browser,
+    // and whatever is on the way, may keep it for a while, and asks again by what the picture
+    // is (its SHA-256), so that one taken off the page stops being shown within the hour.
+    // Every other answer (a chair's picture that no public page shows, a picture of a
+    // conference that is still a draft) is the asker's alone and is kept by nothing: what
+    // "public" means is decided by the policy, for nobody in particular, never by who asks.
     const headers: Record<string, string> = {
       "Content-Type": FILE_MEDIA_TYPES[kind],
       "Content-Disposition": `inline; filename="picture-${imageId.slice(0, 8)}${small ? "-small" : ""}.${FILE_EXTENSIONS[kind]}"`,

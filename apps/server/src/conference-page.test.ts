@@ -614,6 +614,72 @@ describe("the pictures of a conference's page", () => {
     expect((await picture({}, placed.toUpperCase())).status).toBe(200);
   });
 
+  it("keeps the pictures of a conference that is still a draft out of every cache: its chairs, and a chair acting as a test person, are given the page's pictures as their own answer, and someone with no session none", async () => {
+    const png = await plainPicture("png", { width: 20, height: 10 }, "#445566");
+    const up = await upload({ cookie: cookies.chair }, png, { slug: HIDDEN_K });
+    expect(up.status, JSON.stringify(up.json)).toBe(201);
+    const id = up.json.id as string;
+    expect(
+      (await save(pageWith("HIDDEN-WORDS", id), { cookie: cookies.chair }, HIDDEN_K)).status,
+    ).toBe(200);
+    const published = await api({ cookie: cookies.chair }, "POST", `${pageOf(HIDDEN_K)}/publish`, {
+      version: (await draftOf(HIDDEN_K)).version,
+    });
+    expect(published.status, JSON.stringify(published.json)).toBe(200);
+
+    // The page is published, and the conference is not public: nobody without a session is
+    // given the picture, so no answer about it may be kept for anybody.
+    for (const who of [
+      {},
+      { cookie: cookies.stranger },
+      { cookie: cookies.reviewer },
+      { cookie: cookies.track },
+    ]) {
+      expect((await picture(who, id, { slug: HIDDEN_K })).status).toBe(404);
+    }
+    const kept = (given: Awaited<ReturnType<typeof picture>>, name: string) => {
+      expect(given.status, name).toBe(200);
+      expect(given.headers.get("cache-control"), name).toBe("private, no-store");
+      expect(given.headers.get("cross-origin-resource-policy"), name).toBe("same-origin");
+      expect(given.headers.get("etag"), name).toBeNull();
+    };
+    for (const who of ["chair", "admin", "site"] as const) {
+      kept(await picture({ cookie: cookies[who] }, id, { slug: HIDDEN_K }), who);
+      kept(
+        await picture({ cookie: cookies[who] }, id, { slug: HIDDEN_K, query: "?size=small" }),
+        who,
+      );
+      // Asked "if changed", it is answered whole: nothing of it was to be kept.
+      const again = await picture({ cookie: cookies[who] }, id, {
+        slug: HIDDEN_K,
+        headers: { "if-none-match": '"anything"' },
+      });
+      expect(again.status, who).toBe(200);
+    }
+
+    // A chair views the conference as one of its test people (spec 04): they are shown its
+    // page, picture and all, and that answer is theirs alone too.
+    const hidden = await getConference(t.db, HIDDEN_K);
+    const acting = await findOrCreatePerson(t.db, address("acting"));
+    await grantRole(t.db, { conferenceId: hidden?.id ?? "", personId: acting.id, role: "chair" });
+    const cookie = await signIn(t, address("acting"));
+    const people = await api({ cookie }, "GET", `/api/conferences/${HIDDEN_K}/test-people`);
+    const author = (people.json.people as { id: string; kind: string }[]).find(
+      (p) => p.kind === "author",
+    );
+    const began = await api(
+      { cookie },
+      "POST",
+      `/api/conferences/${HIDDEN_K}/test-people/${author?.id}/act`,
+      {},
+    );
+    expect(began.status, JSON.stringify(began.json)).toBe(200);
+    expect((await api({ cookie }, "GET", `${pageOf(HIDDEN_K)}/draft`)).status).toBe(403);
+    expect(JSON.stringify((await shown({ cookie }, HIDDEN_K)).json)).toContain("HIDDEN-WORDS");
+    kept(await picture({ cookie }, id, { slug: HIDDEN_K }), "a chair acting as a test person");
+    expect((await api({ cookie }, "POST", "/api/me/acting/end", {})).status).toBe(204);
+  });
+
   it("stops giving a picture out when the published page no longer uses it, and lets it go a day after no page does", async () => {
     const unplaced = await added();
     expect((await save(pageWith("WITHOUT-THE-PICTURE"))).status).toBe(200);
