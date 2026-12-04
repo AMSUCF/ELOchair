@@ -495,6 +495,171 @@ async function expectFitsLargeText(page: Page) {
 }
 
 /**
+ * "About the work" (spec 08): what the archive records of a work, asked of a work for the
+ * exhibition under a heading of its own, every question optional. Tried with the keyboard:
+ * a long list of the archive's terms, of which none is shown until one is looked for; and a
+ * question whose terms are typed, with suggestions that fence nobody in.
+ */
+async function expectWorkQuestions(page: Page) {
+  const about = page.getByRole("region", { name: "About the work" });
+  await expect(about.getByRole("heading", { level: 2, name: "About the work" })).toBeVisible();
+  await expect(about).toContainText(
+    "What you say here can go into the archive without anyone typing it again. Every question in this part is optional.",
+  );
+  // It comes after the format's own questions, and has the archive's questions only.
+  expect(
+    await about.evaluate(
+      (part, own) => (own ? part.compareDocumentPosition(own) : 0),
+      await page.getByLabel("The space the work needs").elementHandle(),
+    ),
+  ).toBe(2); // DOCUMENT_POSITION_PRECEDING: the format's own question is before the part
+  const chosenIn = (group: Locator) => group.locator(".term-chosen > li > span");
+
+  // A long list: what is chosen, and a box that finds the rest. No checkbox until then.
+  const genres = about.getByRole("group", { name: "Genres", exact: true });
+  await expect(genres.getByRole("checkbox")).toHaveCount(0);
+  await expect(genres.getByText("Nothing chosen yet.")).toBeVisible();
+  const find = genres.getByLabel("Find a term");
+  const shown = genres.getByRole("status");
+  await expect(shown).toHaveText("");
+  await find.focus();
+  await page.keyboard.type("poe");
+  // The terms that begin with what was typed come first, then those that have it, then
+  // those whose definition has it. How many are shown is said.
+  await expect(shown).toHaveText("2 shown");
+  await expect(genres.getByRole("checkbox").first()).toHaveAccessibleName("Poetry");
+  await expect(genres.getByRole("checkbox").nth(1)).toHaveAccessibleName("Code Poetry");
+  // A term is named by itself, and its definition is its description: in the archive's own
+  // words, which are English whatever the language of the page.
+  await expect(genres.getByRole("checkbox", { name: "Code Poetry" })).toHaveAccessibleDescription(
+    "A type of poetry that intermixes classical poetics and the syntax/structure of computer code",
+  );
+  await expect(genres.locator(".term-says").first()).toHaveAttribute("lang", "en");
+  // Enter in the box finds, and sends nothing. Tab goes on to "Show all", then to the
+  // first term, which the space bar chooses.
+  await page.keyboard.press("Enter");
+  await expect(find).toBeFocused();
+  await page.keyboard.press("Tab");
+  const all = genres.getByRole("button", { name: /^Show all \d+$/ });
+  await expect(all).toBeFocused();
+  await expect(all).toHaveAttribute("aria-expanded", "false");
+  await page.keyboard.press("Tab");
+  await expect(genres.getByRole("checkbox", { name: "Poetry", exact: true })).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(chosenIn(genres)).toHaveText(["Poetry"]);
+  await expect(genres.getByText("Nothing chosen yet.")).toHaveCount(0);
+  // "Show all" shows the whole list, and says how long it is.
+  await all.focus();
+  await page.keyboard.press("Enter");
+  const hide = genres.getByRole("button", { name: "Hide the list" });
+  await expect(hide).toBeFocused();
+  await expect(hide).toHaveAttribute("aria-expanded", "true");
+  const count = await genres.getByRole("checkbox").count();
+  expect(count).toBeGreaterThan(40);
+  await expect(shown).toHaveText(`${count} shown`);
+  await expect(genres.getByRole("checkbox", { name: "Poetry", exact: true })).toBeChecked();
+  await genres.getByRole("checkbox", { name: "Installation", exact: true }).focus();
+  await page.keyboard.press("Space");
+  await expect(chosenIn(genres)).toHaveText(["Poetry", "Installation"]);
+  // The whole list open, on the narrowest screen with the text at twice its size, and to axe.
+  await expectTouchTarget(hide);
+  await expectTouchTarget(genres.getByRole("button", { name: "Remove Poetry" }));
+  await expectTouchTarget(genres.locator("label.term-option").first());
+  await expectFitsLargeText(page);
+  await expectAccessibleInBothThemes(page);
+  await hide.focus();
+  await page.keyboard.press("Enter");
+  await expect(genres.getByRole("checkbox")).toHaveCount(2); // what "poe" finds, again
+  // Taking a term away, by its own button: the box to find another takes the focus.
+  await genres.getByRole("button", { name: "Remove Installation" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(chosenIn(genres)).toHaveText(["Poetry"]);
+  await expect(find).toBeFocused();
+
+  // A definition matters: "2D" does not mean that the work exists in two dimensions.
+  const digital = about.getByRole("group", { name: "Digital qualities", exact: true });
+  await digital.getByLabel("Find a term").fill("2d");
+  await expect(
+    digital.getByRole("checkbox", { name: "2D", exact: true }),
+  ).toHaveAccessibleDescription(
+    /should not be used simply to identify works that exist in 2d space$/,
+  );
+  await digital.getByRole("checkbox", { name: "2D", exact: true }).check();
+  await expect(chosenIn(digital)).toHaveText(["2D"]);
+
+  // Terms that are typed. A suggestion is offered while typing, and taken by the keyboard:
+  // it is written as the list has it.
+  const languages = about.getByRole("group", { name: "Computer languages", exact: true });
+  const add = languages.getByLabel("Add a term");
+  const offered = languages.getByRole("status");
+  await add.focus();
+  await page.keyboard.type("javas");
+  await expect(offered).toHaveText("Suggestions: 1");
+  await page.keyboard.press("Tab");
+  await expect(languages.getByRole("button", { name: "Add", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(languages.getByRole("button", { name: "JavaScript", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(chosenIn(languages)).toHaveText(["JavaScript"]);
+  await expect(add).toBeFocused();
+  await expect(add).toHaveValue("");
+  // Typing a term nobody suggested is the way to give one: it is kept as it was typed.
+  await page.keyboard.type("My Own Engine");
+  await expect(offered).toHaveText("No suggestion matches. \u201CAdd\u201D keeps what you typed.");
+  await page.keyboard.press("Enter");
+  await expect(chosenIn(languages)).toHaveText(["JavaScript", "My Own Engine"]);
+  // The same term in other letters is the same term: it is there once.
+  await page.keyboard.type("JAVASCRIPT");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("python");
+  await page.keyboard.press("Enter");
+  await expect(chosenIn(languages)).toHaveText(["JavaScript", "My Own Engine", "Python"]);
+  await languages.getByRole("button", { name: "Remove Python" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(chosenIn(languages)).toHaveText(["JavaScript", "My Own Engine"]);
+  await expect(add).toBeFocused();
+  await page.keyboard.type("ja");
+  await expect(offered).toHaveText(/^Suggestions: \d+$/);
+  await expectTouchTarget(languages.getByRole("button", { name: "Java", exact: true }));
+  await expectTouchTarget(languages.getByRole("button", { name: "Remove My Own Engine" }));
+  await expectFitsLargeText(page);
+  await expectAccessibleInBothThemes(page);
+  await add.fill("");
+}
+
+/**
+ * What the archive records of whoever made a work (spec 08, §2), in the person's card: said
+ * in a small form of its own, saved by itself, and then read in one line.
+ */
+async function expectEntityForm(page: Page, who: string) {
+  const open = page.getByRole("button", { name: `Say what ${who} did in making the work` });
+  await open.click();
+  const form = page.locator(".entity-form");
+  await form.getByRole("radio", { name: "A group" }).check();
+  await form.getByLabel("Country of origin").selectOption({ label: "Colombia" });
+  await form.getByLabel("Credited as").fill("The Garden Collective");
+  // The format's short list first, then every other role of the archive's list, by search.
+  const did = form.getByRole("group", { name: "What they did" });
+  await expect(did.getByRole("checkbox")).toHaveCount(18);
+  await did.getByRole("checkbox", { name: "Author" }).check();
+  await did.getByRole("checkbox", { name: "Programmer" }).check();
+  const another = form.getByRole("group", { name: "Another role" });
+  await expect(another.getByRole("checkbox")).toHaveCount(0);
+  await another.getByLabel("Find a role").fill("choreo");
+  await another.getByRole("checkbox", { name: "Choreographer" }).check();
+  await form.getByRole("checkbox", { name: "The lead creator of this work" }).check();
+  await expectFitsLargeText(page);
+  await expectAccessibleInBothThemes(page);
+  await form.getByRole("button", { name: "Save what they did" }).click();
+  await expect(page.getByText(`Saved what ${who} did in making the work.`)).toBeVisible();
+  await expect(form).toHaveCount(0);
+  await expect(open).toBeFocused();
+  await expect(page.locator(".entity-line")).toHaveText(
+    "In the making of this work: Author, Programmer, Choreographer \u00B7 A group \u00B7 Colombia \u00B7 credited as The Garden Collective \u00B7 lead creator",
+  );
+}
+
+/**
  * The start form for a chosen format (spec 05, §1.1 and §1.2): the roles are the format's own,
  * under its own names and in its order, with the first chosen; and a format for more than one
  * person says how many it takes, and that the others are added on the next page.
@@ -1160,6 +1325,10 @@ test("an exhibition work submitted by URL, on a phone whose clock is wrong", asy
   await page.goto(editor);
   await expect(page.getByLabel("Title")).toHaveValue("A garden of forking links");
 
+  // What the archive records of the work and of who made it (spec 08): optional, all of it.
+  await expectEntityForm(page, "Ada Artist");
+  await expectWorkQuestions(page);
+
   // The two answers, where "none" is an answer. Submitting saves the unsaved changes first,
   // then submits the saved version.
   await space.fill("A table against a wall, near a socket.");
@@ -1170,6 +1339,32 @@ test("an exhibition work submitted by URL, on a phone whose clock is wrong", asy
   await page.reload();
   await expect(page.getByLabel("Title")).toHaveValue("A garden of forking links");
   await expect(page.getByText("Submitted", { exact: true })).toBeVisible();
+  // The terms are as they were given, and what was said of the artist is too.
+  const kept = (question: string) =>
+    page.getByRole("group", { name: question, exact: true }).locator(".term-chosen > li > span");
+  await expect(kept("Genres")).toHaveText(["Poetry"]);
+  await expect(kept("Digital qualities")).toHaveText(["2D"]);
+  await expect(kept("Computer languages")).toHaveText(["JavaScript", "My Own Engine"]);
+  await expect(page.locator(".entity-line")).toContainText("Author, Programmer, Choreographer");
+
+  // In Spanish and in Portuguese the part and its questions are in the page's language, and
+  // the archive's terms stay the archive's. With a whole list open and the form of what the
+  // artist did open, nothing is wider than the narrowest screen with the text at twice its size.
+  for (const [code, title, all, say] of [
+    ["es", "Sobre la obra", /^Mostrar los \d+$/, /^Decir qu\u00E9 hizo Ada Artist/],
+    ["pt", "Sobre a obra", /^Mostrar os \d+$/, /^Dizer o que Ada Artist fez/],
+  ] as const) {
+    await page.goto(editor.replace("/en/s/", `/${code}/s/`));
+    const part = page.getByRole("region", { name: title });
+    await expect(part.getByRole("heading", { level: 2, name: title })).toBeVisible();
+    const list = part.getByRole("group", { name: "G\u00E9neros", exact: true });
+    await list.getByRole("button", { name: all }).click();
+    await expect(list.getByRole("checkbox", { name: "Poetry", exact: true })).toBeChecked();
+    await page.getByRole("button", { name: say }).click();
+    await expect(page.locator(".entity-form")).toBeVisible();
+    await expectFitsLargeText(page);
+    await expectAccessible(page);
+  }
 });
 
 test("a workshop says how many people it is for, within the call's 15 to 30", async ({
@@ -3571,6 +3766,67 @@ test("a chair finds the submissions, opens one and downloads both CSV files", as
   expect(people.text).toContain(
     '"Leo Longbio","e2e-bio-co@example.org","","","","yes","Leo writes long bios. This one is short.","https://leo.example/"',
   );
+
+  // "Works for The NEXT" (spec 08, §3), from the menu: what the artists said of their works
+  // in the archive's terms, to download under ELMS's own field names, and the terms someone
+  // typed that are in no list.
+  await menu.getByRole("link", { name: "Works for The NEXT" }).click();
+  await expect(page).toHaveURL(new RegExp(`/en/c/${CALL}/works$`));
+  await expect(page.getByRole("heading", { level: 1, name: "Works for The NEXT" })).toBeFocused();
+  await expect(page.getByText(/^\d+ works were sent in; \d+ of them accepted\.$/)).toBeVisible();
+  const reconcile = page.getByRole("region", { name: "Terms to reconcile" });
+  const typed = reconcile.getByRole("region", { name: "Computer Languages" });
+  await expect(typed.getByRole("heading", { level: 3 })).toHaveAttribute("lang", "en");
+  await expect(typed.getByRole("listitem").filter({ hasText: "My Own Engine" })).toHaveText(
+    "My Own Engine 1 work",
+  );
+  // A term of a list is not one to reconcile.
+  await expect(reconcile).not.toContainText("JavaScript");
+  for (const link of await page.locator(".works-downloads a").all()) await expectTouchTarget(link);
+  await expectAccessibleInBothThemes(page);
+  await expectFitsLargeText(page);
+  const works = await csv("All works, as JSON");
+  expect(works.name).toBe(`${CALL}-works-all.json`);
+  const garden = (
+    JSON.parse(works.text) as {
+      works: {
+        Title: string;
+        version: Record<string, { term: string; source: string }[]>;
+        entities: Record<string, unknown>[];
+      }[];
+    }
+  ).works.find((work) => work.Title === "A garden of forking links");
+  expect(garden?.version["Genre(s)"]).toEqual([{ term: "Poetry", source: "next" }]);
+  expect(garden?.version["Digital Quality(ies)"]).toEqual([{ term: "2D", source: "elms" }]);
+  expect(garden?.version["Computer Languages"]).toEqual([
+    { term: "JavaScript", source: "next" },
+    { term: "My Own Engine", source: "own" },
+  ]);
+  expect(garden?.entities).toEqual([
+    {
+      "Entity Name": "Ada Artist",
+      "Entity Type": "Group",
+      "Entity Country of Origin": "Colombia",
+      "Role Pseudonym": "The Garden Collective",
+      "Primary Role": true,
+      roles: [
+        { Role: "Author", "Role Abbreviation": "aut" },
+        { Role: "Programmer", "Role Abbreviation": "prg" },
+        { Role: "Choreographer", "Role Abbreviation": "chr" },
+      ],
+    },
+  ]);
+  const rows = await csv("All works, as CSV");
+  expect(rows.name).toBe(`${CALL}-works-all.csv`);
+  expect(rows.text.split("\r\n")[0]).toContain(
+    '"Computer Languages","Computer Languages (artist\'s own terms)","Digital Quality(ies)"',
+  );
+  // One row for each role of each entity of a work.
+  expect(
+    rows.text.split("\r\n").filter((row) => row.includes("A garden of forking links")),
+  ).toHaveLength(3);
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 1, name: "Submissions" })).toBeVisible();
 
   // Format names follow the interface language.
   await page.goto(`/es/c/${CALL}/submissions`);

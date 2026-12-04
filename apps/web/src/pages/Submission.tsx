@@ -40,6 +40,7 @@ import {
   type ReviewerSubmission,
   type Role,
 } from "../api";
+import { EntityCard } from "../entity";
 import { dropEntryText, PersonEntry, sweepEntryTexts } from "../entries";
 import { FilesField, SessionEnded, sweepPictureTexts } from "../files";
 import { FormAnswers } from "../formAnswers";
@@ -58,6 +59,7 @@ import { baseQuestionKey, beforeColon, questionLabel, withFieldKinds } from "../
 import { contribStatusKey, contribTone, modeKey, selfIdKey } from "../labels";
 import { capSentence, onProposal, peopleStanding, roleName, withLeadName } from "../roles";
 import { nobodySignedIn, SignInHere } from "../signIn";
+import { LONG_LIST, TermChoice, TermsInput } from "../terms";
 import { Localized, PageHeading, StatusBadge, useScreenOf } from "../ui";
 import { browserStore, clearUnsaved, type UnsavedValues } from "../unsaved";
 import { type ProposalForm as Form, showsControl, withUnsaved } from "../unsavedProposal";
@@ -465,6 +467,22 @@ function FieldInput({
     </p>
   ) : null;
   const aria = describedBy(path, issues, field.help ? `${id}-help` : "");
+  // A question that takes terms (spec 08, §1.3): typed, with suggestions.
+  if (field.kind === "text" && field.open) {
+    return (
+      <TermsInput
+        id={id}
+        legend={label}
+        help={help}
+        describedBy={aria}
+        value={typeof value === "string" ? value : ""}
+        suggestions={field.open.suggestions}
+        onChange={onChange}
+      >
+        <FieldError path={path} issues={issues} />
+      </TermsInput>
+    );
+  }
   switch (field.kind) {
     case "longtext":
       return (
@@ -529,6 +547,30 @@ function FieldInput({
       );
     case "multiselect": {
       const chosen = Array.isArray(value) ? value : [];
+      // A long list, or one whose terms have definitions (spec 08): what is chosen, and a
+      // box that finds the rest. A short list of plain options stays the checkboxes it was.
+      const options = field.options ?? [];
+      if (options.length > LONG_LIST || options.some((o) => o.description)) {
+        return (
+          <TermChoice
+            id={id}
+            legend={label}
+            help={help}
+            describedBy={aria}
+            options={options.map((o) => ({
+              key: o.key,
+              label: localize(o.label, lang, config.defaultLanguage),
+              description: o.description
+                ? localize(o.description, lang, config.defaultLanguage)
+                : undefined,
+            }))}
+            chosen={chosen}
+            onChange={onChange}
+          >
+            <FieldError path={path} issues={issues} />
+          </TermChoice>
+        );
+      }
       return (
         <fieldset id={id} tabIndex={-1} aria-describedby={aria}>
           <legend>{label}</legend>
@@ -1096,47 +1138,64 @@ function Editor({
           </fieldset>
         )}
 
-        {(type?.fields ?? []).map((f) =>
-          f.kind === "files" ? (
-            // Pictures (spec 05, §1.5): each is saved when it is added, on its own. What is
-            // typed in the rest of the form stays as it is, whatever becomes of an upload.
-            <FilesField
-              key={f.key}
-              field={f}
-              config={config}
-              sub={sub}
-              anonymized={effectiveBlindMode(config, sub.typeKey) === "double"}
-              editable={editable}
-              locked={locked}
-              run={exclusive}
-              issues={issues}
-              onChange={(s) => {
-                setSub(s);
-                refreshCheck(s.version);
-              }}
-              onIssues={otherIssues}
-              onStale={() => setStale(true)}
-              sessionEnded={sessionEnded}
-              onSessionEnded={() => setSessionEnded(true)}
-            />
-          ) : (
-            <fieldset key={f.key} className="plain" disabled={!editable}>
-              <FieldInput
+        {(() => {
+          const question = (f: CustomField) =>
+            f.kind === "files" ? (
+              // Pictures (spec 05, §1.5): each is saved when it is added, on its own. What is
+              // typed in the rest of the form stays as it is, whatever becomes of an upload.
+              <FilesField
+                key={f.key}
                 field={f}
-                value={form.fields[f.key]}
-                lang={form.language}
                 config={config}
-                issues={shownIssues}
-                onChange={(v) => {
-                  const next = { ...form.fields };
-                  if (v === undefined || v === "") delete next[f.key];
-                  else next[f.key] = v;
-                  set("fields", next);
+                sub={sub}
+                anonymized={effectiveBlindMode(config, sub.typeKey) === "double"}
+                editable={editable}
+                locked={locked}
+                run={exclusive}
+                issues={issues}
+                onChange={(s) => {
+                  setSub(s);
+                  refreshCheck(s.version);
                 }}
+                onIssues={otherIssues}
+                onStale={() => setStale(true)}
+                sessionEnded={sessionEnded}
+                onSessionEnded={() => setSessionEnded(true)}
               />
-            </fieldset>
-          ),
-        )}
+            ) : (
+              <fieldset key={f.key} className="plain" disabled={!editable}>
+                <FieldInput
+                  field={f}
+                  value={form.fields[f.key]}
+                  lang={form.language}
+                  config={config}
+                  issues={shownIssues}
+                  onChange={(v) => {
+                    const next = { ...form.fields };
+                    if (v === undefined || v === "") delete next[f.key];
+                    else next[f.key] = v;
+                    set("fields", next);
+                  }}
+                />
+              </fieldset>
+            );
+          const fields = type?.fields ?? [];
+          // What the format asks about the work in the archive's terms (spec 08) is a part
+          // of its own, after the format's other questions: every question in it optional.
+          const about = fields.filter((f) => f.elms);
+          return (
+            <>
+              {fields.filter((f) => !f.elms).map(question)}
+              {about.length > 0 && (
+                <section aria-labelledby="about-work" className="stack wide about-work">
+                  <h2 id="about-work">{t("aboutWorkTitle")}</h2>
+                  <p className="guidelines">{t("aboutWorkIntro")}</p>
+                  {about.map(question)}
+                </section>
+              )}
+            </>
+          );
+        })()}
 
         {editable && (
           <button type="submit" disabled={locked || !dirty}>
@@ -1894,6 +1953,25 @@ function People({
                   ) : undefined
                 }
               />
+              {/* What ELMS records of whoever made a work (spec 08, §2), where the format asks. */}
+              {(type?.entityRoles?.length ?? 0) > 0 && (
+                <EntityCard
+                  submissionId={sub.id}
+                  version={sub.version}
+                  person={c}
+                  who={who}
+                  roles={type?.entityRoles ?? []}
+                  canEdit={editable}
+                  locked={locked}
+                  run={run}
+                  onSaved={(s) => {
+                    onChange(s);
+                    onIssues([]);
+                  }}
+                  onStale={onStale}
+                  announce={setStatus}
+                />
+              )}
               {!editable && <p className="meta">{role(c.role)}</p>}
             </li>
           );
@@ -2127,6 +2205,24 @@ function ReadOnly({
                     }}
                     announce={setMessage}
                   />
+                  {(type?.entityRoles?.length ?? 0) > 0 && (
+                    <EntityCard
+                      submissionId={sub.id}
+                      version={sub.version}
+                      person={c}
+                      who={who}
+                      roles={type?.entityRoles ?? []}
+                      canEdit={entriesOpen && personId !== null && c.personId === personId}
+                      locked={busy}
+                      run={exclusive}
+                      onSaved={onSaved}
+                      onStale={() => {
+                        setMessage(t("entityStale"));
+                        onChanged();
+                      }}
+                      announce={setMessage}
+                    />
+                  )}
                 </li>
               );
             })}
