@@ -4,6 +4,7 @@ import {
   isConferenceChair,
   type PersonViewer,
   projectSubmission,
+  seesConference,
   timingAllows,
   type Viewer,
 } from "@elochair/policy";
@@ -13,11 +14,13 @@ import {
   CreateSubmissionInput,
   callState,
   findType,
+  hasOwnPage,
   isCallOpen,
   OneLine,
   offersRole,
   SubmissionQuery,
   SubmissionStatus,
+  singleConference,
   startingRole,
 } from "@elochair/schema";
 import { type Context, Hono } from "hono";
@@ -45,6 +48,7 @@ import {
 import { everAssigned } from "../services/assignments";
 import { decisionColumns } from "../services/decisions";
 import { giveEntries } from "../services/entries";
+import { loadPublishedPage } from "../services/page";
 import { capReportFor, chairsOf, conferenceOverview } from "../services/reports";
 import { stillChair } from "../services/roles";
 import { configToken, reviewConfig } from "../services/settings";
@@ -65,11 +69,12 @@ function canChair(viewer: Viewer, conferenceId: string): boolean {
   return p !== null && isConferenceChair(p, conferenceId);
 }
 
-const visible = (viewer: Viewer, k: ConferenceRow) =>
-  k.phase !== "draft" ||
-  canChair(viewer, k.id) ||
-  // A test person of the conference (spec 04): a chair of it, acting as one.
-  (viewer.kind === "person" && viewer.testOf === k.id);
+/**
+ * A draft conference does not exist for anyone but its chairs (and their agents, for that
+ * conference) and its test people (spec 04). One definition, the policy's (seesConference),
+ * which the conference's own page asks too (spec 06).
+ */
+const visible = (viewer: Viewer, k: ConferenceRow) => seesConference(viewer, k);
 
 /**
  * The person changing a conference's configuration, moving its phase or managing its people
@@ -141,6 +146,10 @@ export const conferenceRoutes = new Hono<AppEnv>()
     const at = now();
     return c.json({
       conferences: all.filter((k) => visible(viewer, k)).map((k) => summary(k, at)),
+      // The one conference this site is about, if it is about one (spec 06, §1.7): decided
+      // from what everyone may see, whoever asks, so that a chair is shown the front page a
+      // visitor is shown. The front address then shows that conference's page.
+      single: singleConference(all),
     });
   })
   .get("/:slug", async (c) => {
@@ -155,6 +164,9 @@ export const conferenceRoutes = new Hono<AppEnv>()
       config: k.config,
       callOpen: isCallOpen(k.config, k.phase, now),
       callState: callState(k.config, k.phase, now),
+      // Whether the conference has published a page of its own (spec 06): its page here is
+      // then the call itself, and nothing sends a reader to "the full call" elsewhere.
+      ownPage: hasOwnPage(await loadPublishedPage(c.get("deps").db, k.id)),
     });
   })
   .get("/:slug/settings", async (c) => {

@@ -6,6 +6,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  appendFileSync,
   chmodSync,
   copyFileSync,
   existsSync,
@@ -25,7 +26,7 @@ import { fileURLToPath } from "node:url";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { submissionFiles } from "./db/schema";
+import { pageImages, submissionFiles } from "./db/schema";
 
 const RETENTION = fileURLToPath(new URL("../../../deploy/backup-retention.sh", import.meta.url));
 const BACKUP = fileURLToPath(new URL("../../../deploy/backup.sh", import.meta.url));
@@ -926,6 +927,40 @@ describe.skipIf(!posix)("deploy/backup.sh: a backup is a dump together with its 
     );
   }
 
+  /**
+   * Rows of the pictures of the conferences' own pages (spec 06, §1.4), added to the table
+   * `rows` last wrote, in the words pg_restore prints for that table: a second block of the
+   * same dump. Each row carries the SHA-256 of its files as they are on the disk now.
+   */
+  function pageRows(...names: string[]) {
+    const lines = names.map((name, i) =>
+      [
+        `00000000-0000-4000-9000-${String(i).padStart(12, "0")}`,
+        "22222222-2222-4222-8222-222222222222",
+        "png",
+        String(statSync(join(files, name)).size),
+        "10",
+        "10",
+        `Shows ${A} 7 \\t and \\n more \\\\.`,
+        name,
+        "\\N",
+        "2027-03-01 10:00:00+00",
+        String(i + 1),
+        sumIfThere(name) ?? "\\N",
+        sumIfThere(small(name)) ?? "\\N",
+      ].join("\t"),
+    );
+    appendFileSync(
+      table,
+      [
+        "COPY public.page_images (id, conference_id, kind, bytes, width, height, description, storage_name, added_by_person_id, added_at, seq, sha256, small_sha256) FROM stdin;",
+        ...lines,
+        "\\.",
+        "",
+      ].join("\n"),
+    );
+  }
+
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "elochair-backup-files-test-"));
     backups = join(dir, "backups");
@@ -1013,16 +1048,57 @@ describe.skipIf(!posix)("deploy/backup.sh: a backup is a dump together with its 
           .map((l) => l.split(" ")[0])
       : [];
 
-  it("reads a dump by the names the real table has: the table, the column of a file's name on the disk, the column of its size, and the two of the SHA-256 of the picture and of its small copy", () => {
-    const table = getTableConfig(submissionFiles);
-    expect(table.name).toBe("submission_files");
-    const columns = table.columns.map((c) => c.name);
+  it("reads a dump by the names the real tables have: each of the two tables that name files (a proposal's pictures, and the pictures of a conference's page), the column of a file's name on the disk, the column of its size, and the two of the SHA-256 of the picture and of its small copy", () => {
     const read = ["storage_name", "bytes", "sha256", "small_sha256"];
-    for (const column of read) expect(columns).toContain(column);
     const script = readFileSync(BACKUP, "utf8");
-    for (const named of ["--table=submission_files", ...read.map((c) => `== "${c}"`)]) {
-      expect(script).toContain(named);
+    for (const [drizzle, name] of [
+      [submissionFiles, "submission_files"],
+      [pageImages, "page_images"],
+    ] as const) {
+      const table = getTableConfig(drizzle);
+      expect(table.name).toBe(name);
+      const columns = table.columns.map((c) => c.name);
+      for (const column of read) expect(columns, name).toContain(column);
+      expect(script).toContain(`--table=${name}`);
+      expect(script).toMatch(new RegExp(`COPY public\\[\\.\\]\\(.*\\b${name}\\b.*\\)`));
     }
+    for (const column of read) expect(script).toContain(`== "${column}"`);
+    // A file of either table has a name of the one form the scripts know: each table holds
+    // its rows to it by a check of that name.
+    for (const drizzle of [submissionFiles, pageImages]) {
+      const { name, checks } = getTableConfig(drizzle);
+      expect(checks.map((c) => c.name)).toContain(`${name}_storage_name_check`);
+    }
+  });
+
+  it("copies the pictures of a conference's page that the dump names exactly as it copies a proposal's: in the same list, with the same companion, and it fails where one is not there", () => {
+    picture(A);
+    picture(B);
+    put(C, "a logo, which has no small copy");
+    rows(A);
+    pageRows(B, C);
+    const r = backup(["now"]);
+    expect(r).toMatchObject({ status: 0 });
+    expect(copies()).toEqual([A, small(A), B, small(B), C].sort());
+    expect(named(NOW)).toEqual([line(A), line(small(A)), line(B), line(small(B)), line(C)].sort());
+    expect(sumsOf(NOW)).toEqual(
+      [sumLine(A), sumLine(small(A)), sumLine(B), sumLine(small(B)), sumLine(C)].sort(),
+    );
+    expect(r.out).toContain("with its files (3 files, 5 newly copied");
+    expect(backup(["healthy"])).toMatchObject({ status: 0 });
+    // A dump whose only files are a page's names them all the same.
+    rows();
+    pageRows(B);
+    expect(backup(["now"], {}, NOW + 3600)).toMatchObject({ status: 0 });
+    expect(named(NOW + 3600)).toEqual([line(B), line(small(B))].sort());
+    // A page's picture that the dump names and the directory lacks fails the backup, as a
+    // proposal's does: a backup whose files are not all there is not a backup.
+    rmSync(join(files, B));
+    rmSync(join(backups, "files", B));
+    const lacking = backup(["now"], {}, NOW + 7200);
+    expect(lacking.status).not.toBe(0);
+    expect(lacking.out).toContain(B);
+    expect(existsSync(join(backups, at(NOW + 7200)))).toBe(false);
   });
 
   it("copies the pictures the dump names, each with its small copy, and writes the list of them beside the dump as it always was (a name and a size on each line), with the SHA-256 of each in a companion that any checksum tool reads", () => {

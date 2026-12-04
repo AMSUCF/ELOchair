@@ -32,9 +32,11 @@
 # A backup is a dump TOGETHER with its files (spec 05, section 1.5). FILES_DIR is the directory
 # the app keeps the files in, mounted read-only. A new backup is made in this order:
 #   - the dump is written as elochair-<stamp>.dump.partial and read back;
-#   - the files it names are read OUT OF THE DUMP ITSELF (the rows of submission_files, as
-#     pg_restore prints them): the list of a dump's files is what that very dump holds, so it
-#     cannot disagree with it, whatever the database or the directory have become since;
+#   - the files it names are read OUT OF THE DUMP ITSELF (the rows of submission_files, the
+#     pictures people add to proposals, and of page_images, the pictures of the conferences'
+#     own pages, as pg_restore prints them): the list of a dump's files is what that very dump
+#     holds, so it cannot disagree with it, whatever the database or the directory have become
+#     since;
 #   - each of those files that the copies in $BACKUP_DIR/files/ lack is copied there, with its
 #     small copy (the app gives each file a name once, and never writes a file again), and the
 #     copy is held to the SHA-256 in the file's row before it is given its name;
@@ -347,22 +349,25 @@ prune() {
 }
 
 # Prints "name bytes sha256 small-sha256" for every file the dump at $1 names: read out of the
-# dump itself, from the rows of submission_files as pg_restore writes them (the column that
-# holds a file's name on the disk, the one that holds its size, and the two that hold the
-# SHA-256 of the picture and of its small copy as the app recorded them when it stored them).
-# So the list of a dump's files is what that dump holds, whatever has happened in the database
-# or in FILES_DIR since. A "-" stands where the row holds no SHA-256, or the table has no such
-# column (a dump from before them). A dump with no such table (from before files) names none.
+# dump itself, from the rows of the two tables that name files, as pg_restore writes them:
+# submission_files (the pictures people add to proposals) and page_images (the pictures of
+# the conferences' own pages). Both keep their files in FILES_DIR under names of one form, and
+# both name the four columns alike: the one that holds a file's name on the disk, the one that
+# holds its size, and the two that hold the SHA-256 of the picture and of its small copy as
+# the app recorded them when it stored them. So the list of a dump's files is what that dump
+# holds, whatever has happened in the database or in FILES_DIR since. A "-" stands where the
+# row holds no SHA-256, or the table has no such column (a dump from before them). A dump
+# without one of the tables (from before pages, or from before files) names none for it.
 # Fails on a row it cannot read: a backup whose files are not known is not a backup.
 dump_names() {
-  pg_restore --data-only --table=submission_files --file=- "$1" | awk -F '\t' '
+  pg_restore --data-only --table=submission_files --table=page_images --file=- "$1" | awk -F '\t' '
     # The SHA-256 in column i of this row; "-" where there is none; nothing where what is
     # there is not one.
     function sum(i) {
       if (!i || $i == "\\N") return "-"
       return ($i ~ /^[0-9a-f]+$/ && length($i) == 64) ? $i : ""
     }
-    /^COPY public[.]submission_files \(/ {
+    /^COPY public[.](submission_files|page_images) \(/ {
       columns = $0
       sub(/^[^(]*\(/, "", columns)
       sub(/\).*$/, "", columns)

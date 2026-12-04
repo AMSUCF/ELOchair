@@ -5,6 +5,7 @@ import { openDatabase } from "./db/client";
 import { makeDeps } from "./deps";
 import { loadEnv } from "./env";
 import {
+  seedCallPage,
   seedChairReviews,
   seedDecisionsRoom,
   seedFilesRoom,
@@ -115,6 +116,14 @@ if (env.SEED_ON_START) {
     now: new Date(),
     chairEmails: ["chair@example.org", "admin@example.org"],
   });
+  // A conference whose own page is ELO 2027's call (spec 06), with its pictures: only where
+  // this server keeps files. Made once: what a chair then does to its page stays.
+  if (files && !(await getConference(database.db, "elo2027-call"))) {
+    await seedCallPage(database.db, files, {
+      now: new Date(),
+      chairEmails: ["chair@example.org", "admin@example.org"],
+    });
+  }
   console.log(
     "seeded elo2026, elo2027, the synthetic sandbox, an empty conference in review (phase-room), a small one whose chair also reviews (chair-reviews), a small one whose decisions are being made (decisions-room) and an open test call (elo2027-open); sign in as chair@example.org",
   );

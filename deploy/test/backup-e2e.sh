@@ -588,6 +588,34 @@ if ! listed_somewhere "$e"; then
 fi
 echo "ok   set aside with its list, kept through later backups, restored from, and let go when deleted"
 
+step "A picture of a conference's own page is carried, listed and put back exactly as a proposal's is"
+# The pictures of the conferences' own pages are rows of another table (page_images), kept in
+# the same directory under names of the same form: a dump names them with the proposals'.
+p=0000000000000000000000000000f0f0.png
+in_files "cd /files && printf 'page picture' > $p && printf 'small page' > $(small "$p") &&
+  chown 1000:1000 $p $(small "$p") && chmod 644 $p $(small "$p")"
+sql "INSERT INTO page_images (conference_id, kind, bytes, width, height, description, storage_name, sha256, small_sha256)
+     SELECT id, 'png', 12, 3, 2, E'Shows $d 9\tand\nmore \\\\.', '$p', '$(sum "page picture")', '$(sum "small page")' FROM conferences" >/dev/null
+backup_now >/dev/null
+newest=$(dumps | tail -n 1)
+grep -qx "$p 12" "${newest%.dump}.files" || fail "the list does not name the page's picture with its size: $(cat "${newest%.dump}.files")"
+grep -qx "$(small "$p") 10" "${newest%.dump}.files" || fail "the list does not name the small copy of the page's picture: $(cat "${newest%.dump}.files")"
+grep -q "^$b 9$" "${newest%.dump}.files" || fail "the list no longer names the proposal's picture beside the page's: $(cat "${newest%.dump}.files")"
+if grep -q "^$d " "${newest%.dump}.files"; then fail "a name that a description only mentions was taken for a file"; fi
+grep -qx "$(sum "page picture")  files/$p" "${newest%.dump}.sha256" || fail "the companion does not have the SHA-256 the page's picture has in its row"
+[ "$(cat "$work/backups/files/$p")" = "page picture" ] || fail "the copy of the page's picture is not the file"
+compose run --rm -T backup verify "${newest##*/}" >/dev/null || fail "the backup with a page's picture does not verify"
+in_files "rm /files/$p"
+compose run --rm -T restore-files "${newest##*/}" | grep -q "put back 1 files" || fail "the page's picture was not put back"
+[ "$(in_files "cat /files/$p")" = "page picture" ] || fail "the page's picture that was put back is not the picture"
+# The page lets the picture go: its row goes, and the next backup no longer names it.
+sql "DELETE FROM page_images WHERE storage_name = '$p'" >/dev/null
+in_files "rm /files/$p /files/$(small "$p")"
+backup_now >/dev/null
+newest=$(dumps | tail -n 1)
+if grep -q "^$p " "${newest%.dump}.files"; then fail "the next backup still names the page's picture: $(cat "${newest%.dump}.files")"; fi
+echo "ok   a page's picture is in the dump's list and its companion, verified, and put back"
+
 step "A manual backup, as before an upgrade"
 sleep 1
 compose run --rm -T backup now

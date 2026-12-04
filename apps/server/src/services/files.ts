@@ -10,7 +10,7 @@ import {
 } from "@elochair/schema";
 import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { submissionFiles } from "../db/schema";
+import { pageImages, submissionFiles } from "../db/schema";
 import { Refusal } from "../routes/common";
 import { type FileStore, type Room, smallNameOf } from "./fileStore";
 
@@ -225,14 +225,25 @@ export async function checkFiles(
   unhashed: number;
   wrong: { name: string; why: "missing" | "changed" }[];
 }> {
-  const rows = await db
-    .select({
-      name: submissionFiles.storageName,
-      sha256: submissionFiles.sha256,
-      smallSha256: submissionFiles.smallSha256,
-    })
-    .from(submissionFiles)
-    .orderBy(submissionFiles.seq);
+  const rows: { name: string; sha256: string | null; smallSha256: string | null }[] = [
+    ...(await db
+      .select({
+        name: submissionFiles.storageName,
+        sha256: submissionFiles.sha256,
+        smallSha256: submissionFiles.smallSha256,
+      })
+      .from(submissionFiles)
+      .orderBy(submissionFiles.seq)),
+    // The pictures of the conferences' own pages (spec 06, §1.4) are stored files like any.
+    ...(await db
+      .select({
+        name: pageImages.storageName,
+        sha256: pageImages.sha256,
+        smallSha256: pageImages.smallSha256,
+      })
+      .from(pageImages)
+      .orderBy(pageImages.seq)),
+  ];
   let checked = 0;
   let unhashed = 0;
   const wrong: { name: string; why: "missing" | "changed" }[] = [];

@@ -14,6 +14,7 @@ import { audit } from "./audit";
 import { SESSION_COOKIE, sessionViewer, tokenViewer } from "./auth";
 import type { AppEnv, Deps, Exposure } from "./context";
 import { mcpHandler } from "./mcp";
+import { pageMeta, withMeta } from "./pageMeta";
 import { conferenceByAlias } from "./repo";
 import { assignmentRoutes } from "./routes/assignments";
 import { authRoutes } from "./routes/auth";
@@ -23,6 +24,7 @@ import { authorDecisionRoutes, decisionRoutes } from "./routes/decisions";
 import { FILE_PATH, fileRoutes, UPLOAD_PATH } from "./routes/files";
 import { invitationRoutes } from "./routes/invitations";
 import { meRoutes } from "./routes/me";
+import { PAGE_DRAFT_PATH, PAGE_IMAGE_PATH, PAGE_UPLOAD_PATH, pageRoutes } from "./routes/page";
 import { peopleRoutes, roleInvitationRoutes } from "./routes/people";
 import { reviewRoutes } from "./routes/reviews";
 import { submissionRoutes } from "./routes/submissions";
@@ -90,9 +92,12 @@ function resolveViewer(deps: Deps, exposure: Exposure): MiddlewareHandler<AppEnv
   };
 }
 
-/** An upload (spec 05, §1.5): the one request whose body is a file, and not JSON. */
+/**
+ * An upload: a request whose body is a file, and not JSON. A picture for a proposal (spec 05,
+ * §1.5), and a picture for a conference's page (spec 06, §1.4).
+ */
 const isUpload = (c: { req: { method: string; path: string } }) =>
-  c.req.method === "POST" && UPLOAD_PATH.test(c.req.path);
+  c.req.method === "POST" && (UPLOAD_PATH.test(c.req.path) || PAGE_UPLOAD_PATH.test(c.req.path));
 
 /**
  * Cookie-authenticated writes must come from the app's own origin and be JSON. An upload's
@@ -169,6 +174,28 @@ export function createApp(deps: Deps, exposure: Exposure) {
     c.res.headers.set("Cross-Origin-Resource-Policy", "same-origin");
   });
 
+  // A picture of a conference's page (spec 06, §1.4) is never a page either, and says so in
+  // the same way. What differs is who may keep it: one that the published page uses is public,
+  // and its route says how long it may be kept; every other answer from the address (a
+  // refusal, a picture only a chair is given) is kept by nothing.
+  app.use(PAGE_IMAGE_PATH, async (c, next) => {
+    await next();
+    c.res.headers.set(
+      "Content-Security-Policy",
+      "default-src 'none'; sandbox; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
+    );
+    c.res.headers.set("X-Content-Type-Options", "nosniff");
+    const kept = c.res.headers.get("Cache-Control") ?? "";
+    if (c.res.status >= 400 || !kept.startsWith("public")) {
+      c.res.headers.set("Cache-Control", "private, no-store");
+      c.res.headers.set("Cross-Origin-Resource-Policy", "same-origin");
+    } else {
+      // Set after the headers every answer gets (which say "same-origin"): a public picture
+      // may be shown by whoever previews a link to the page.
+      c.res.headers.set("Cross-Origin-Resource-Policy", "cross-origin");
+    }
+  });
+
   app.use(
     secureHeaders({
       contentSecurityPolicy: {
@@ -201,8 +228,9 @@ export function createApp(deps: Deps, exposure: Exposure) {
     c.res.headers.set("Cache-Control", "no-store");
   });
 
-  // Request bodies: 64 KB, except whole conference configurations and a pasted list of
-  // reviewers, which carries up to 200 people with what was typed about each (256 KB). An
+  // Request bodies: 64 KB, except whole conference configurations, a conference's page (the
+  // whole call, in three languages) and a pasted list of reviewers, which carries up to 200
+  // people with what was typed about each (256 KB). An
   // upload is the one request that neither limit is put on here, because this middleware would
   // read a body without a stated length into memory before anyone is asked who they are. An
   // upload's body is read by its route alone (readUpload in services/files.ts), and only once
@@ -223,7 +251,7 @@ export function createApp(deps: Deps, exposure: Exposure) {
       ? next()
       : /^\/api\/conferences\/[^/]+\/(config(\/preview)?|people\/invitations\/list)$/.test(
             c.req.path,
-          )
+          ) || PAGE_DRAFT_PATH.test(c.req.path)
         ? large(c, next)
         : small(c, next),
   );
@@ -232,6 +260,7 @@ export function createApp(deps: Deps, exposure: Exposure) {
   app.route("/api/auth", authRoutes);
   app.route("/api/me", meRoutes);
   app.route("/api/conferences", conferenceRoutes);
+  app.route("/api/conferences/:slug/page", pageRoutes);
   app.route("/api/conferences/:slug/people", peopleRoutes);
   app.route("/api/conferences/:slug/test-people", testPeopleRoutes);
   app.route("/api/conferences/:slug/assignments", assignmentRoutes);
@@ -279,6 +308,29 @@ export function createApp(deps: Deps, exposure: Exposure) {
           c.res.headers.set("Cache-Control", value);
         }
       }) as MiddlewareHandler<AppEnv>;
+    // The app's document. For the front address and for a conference's page it says what the
+    // page is (spec 06, §1.8): the title, one sentence, the page's one address and what a
+    // shared link shows, from the published page. Whoever previews a link runs no script.
+    let indexHtml: string | undefined;
+    const document: MiddlewareHandler<AppEnv> = async (c) => {
+      indexHtml ??= await readFile(join(dist, "index.html"), "utf8");
+      const meta = await pageMeta(
+        deps.db,
+        new URL(deps.env.APP_ORIGIN).origin,
+        new URL(c.req.url).pathname,
+        c.req.header("accept-language"),
+      ).catch((err) => {
+        // The app is served all the same: what a preview shows is never worth a failed page.
+        console.error("the page's description could not be written", err);
+        return null;
+      });
+      // Always asked for again, so that new deployments and a newly published page reach people.
+      c.header("Cache-Control", "no-cache");
+      if (meta?.varies) c.header("Vary", "Accept-Language");
+      return c.html(meta ? withMeta(indexHtml, meta) : indexHtml);
+    };
+    // The front address is a file to the static server (index.html): answered here first.
+    app.get("/", document);
     // Hashed build assets never change: cache them for a year.
     app.use(
       "/assets/*",
@@ -294,11 +346,7 @@ export function createApp(deps: Deps, exposure: Exposure) {
     );
     app.use("*", serveStatic({ root: dist }));
     // Single-page app: unknown paths get index.html so client-side routes work on refresh.
-    let indexHtml: string | undefined;
-    app.get("*", async (c) => {
-      indexHtml ??= await readFile(join(dist, "index.html"), "utf8");
-      return c.html(indexHtml);
-    });
+    app.get("*", document);
   }
   return app;
 }
