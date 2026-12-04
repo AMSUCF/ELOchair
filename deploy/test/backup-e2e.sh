@@ -332,6 +332,12 @@ echo "ok   a picture put back as the app's own; a missing copy is named; backups
 
 step "Each copy is held to the SHA-256 its row has: when it is made, the first time a list names it with one, and by verify"
 newest_list() { local newest; newest=$(dumps | tail -n 1); printf '%s' "${newest%.dump}.files"; }
+# The service's own rounds are kept out of this step, and it starts afresh after it. Every
+# backup here is taken by hand, and what a backup reads is counted: a round of the service's
+# in between would take that backup instead. And a round that met one of the failures made
+# here (or in the steps above) waits five minutes before its next, which the step after this
+# one cannot wait for.
+compose stop backup >/dev/null 2>&1
 compose run --rm -T backup verify >"$work/verify.log"
 cat "$work/verify.log"
 grep -q "$(basename "$(newest_list)"): whole: 3 copies, 3 checked by SHA-256, 0 by size only, 0 wrong" "$work/verify.log" || fail "verify does not say that the newest backup's three copies are the files its list names"
@@ -417,6 +423,8 @@ compose run --rm -T backup verify >/dev/null || fail "verify fails with every co
 sql "DELETE FROM submission_files WHERE storage_name IN ('$g', '$h', '$i')" >/dev/null
 backup_now >/dev/null
 compose run --rm -T backup healthy >/dev/null || fail "unhealthy at the end of the step"
+compose start backup >/dev/null 2>&1
+[ "$(docker inspect -f '{{.State.Status}}' "$(compose ps -q backup)")" = running ] || fail "the backup service did not start again"
 echo "ok   a copy is checked when it is made and the first time a list has its SHA-256, not again by a backup; verify and restore-files read what they vouch for"
 
 step "A backup that is cut off is a failed backup, and the service takes a new one by itself"
