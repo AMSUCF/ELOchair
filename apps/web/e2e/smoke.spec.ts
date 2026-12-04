@@ -895,6 +895,82 @@ test("an unknown conference says so, in the heading and the title", async ({ pag
   await expect(page).toHaveTitle("We could not find that conference. – ELOchair");
 });
 
+test("an address that names no page says so, in each language, and leads to the front page", async ({
+  page,
+}) => {
+  // Before, such an address was shown the front page without a word.
+  await page.goto("/en/this-page-does-not-exist");
+  const heading = page.getByRole("heading", { level: 1, name: "We could not find that page" });
+  await expect(heading).toBeVisible();
+  await expect(page).toHaveTitle("We could not find that page – ELOchair");
+  // The address stays as it was typed, to be read and corrected.
+  await expect(page).toHaveURL(/\/en\/this-page-does-not-exist$/);
+  await expectNoHorizontalScroll(page);
+  // Deeper addresses too, and the other languages.
+  await page.goto("/es/c/elo2027-open/no-existe/tampoco");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "No encontramos esa p\u00E1gina" }),
+  ).toBeVisible();
+  await page.goto("/pt/s");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "N\u00E3o encontr\u00E1mos essa p\u00E1gina" }),
+  ).toBeVisible();
+  // The way on: the front page, in the language of the page.
+  const home = page.getByRole("main").getByRole("link", { name: "Ir para a p\u00E1gina inicial" });
+  await expectTouchTarget(home);
+  await home.click();
+  await expect(page).toHaveURL(/\/pt\/$/);
+  // The language links keep the address, as on every page.
+  await page.goto("/en/nothing/here");
+  await page.getByRole("link", { name: "Espa\u00F1ol" }).click();
+  await expect(page).toHaveURL(/\/es\/nothing\/here$/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "No encontramos esa p\u00E1gina" }),
+  ).toBeVisible();
+  // Known addresses are what they were: the front page, a conference, the sign-in page.
+  await page.goto("/en/");
+  await expect(heading).toHaveCount(0);
+  await page.goto("/en/sign-in");
+  await expect(page.getByLabel("Email address")).toBeVisible();
+  await expect(heading).toHaveCount(0);
+  // An address under no language still leads to the front page, as before.
+  await page.goto("/nothing-at-all");
+  await expect(page).toHaveURL(/\/en\/$/);
+});
+
+test("someone who manages one conference is taken to it; the list is for several", async ({
+  page,
+}) => {
+  // "Organizer sign-in" on the front page leads to the conferences a person manages, where
+  // signing in leaves them (problem 11). What the page is told is made up here, in the page:
+  // nobody signs in for this.
+  const managed = (...slugs: string[]) => ({
+    conferences: slugs.map((slug) => ({
+      slug,
+      title: { en: `Made-up ${slug}` },
+      defaultLanguage: "en",
+      phase: "reviewing",
+    })),
+  });
+  const MINE = "**/api/me/conferences";
+  await page.route(MINE, (route) => route.fulfill({ json: managed("sandbox") }));
+  await page.goto("/en/manage");
+  await expect(page).toHaveURL(/\/en\/c\/sandbox\/manage$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Manage conference" })).toBeVisible();
+  await page.unroute(MINE);
+  await page.route(MINE, (route) => route.fulfill({ json: managed("sandbox", "phase-room") }));
+  await page.goto("/en/manage");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Conferences you manage" }),
+  ).toBeVisible();
+  await expect(page).toHaveURL(/\/en\/manage$/);
+  await expect(page.getByRole("main").getByRole("link")).toHaveText([
+    "Made-up sandbox",
+    "Made-up phase-room",
+  ]);
+  await page.unroute(MINE);
+});
+
 /*
  * The invitation (spec 02, §1.10): the front page for the conference whose call is open, and
  * the top of that conference's own page. It is public, so nobody signs in here. The tests read
@@ -1014,9 +1090,15 @@ test("the front page is the invitation to the open call, part by part, from its 
   const mine = involved.getByRole("link", { name: "Continue a proposal", exact: true });
   await expect(mine).toHaveAttribute("href", "/en/my");
   await expectTouchTarget(mine);
-  for (const name of ["Reviewer sign-in", "Organizer sign-in"]) {
+  // Each leads to the page the person is after, which asks whoever is not signed in to sign
+  // in and is where they then are: "My reviews" and "Manage conference". (Both led to the
+  // sign-in page, and from there to "Your account": the user tests of 2026-12-04, problem 11.)
+  for (const [name, href] of [
+    ["Reviewer sign-in", "/en/reviews"],
+    ["Organizer sign-in", "/en/manage"],
+  ] as const) {
     const link = involved.getByRole("link", { name, exact: true });
-    await expect(link).toHaveAttribute("href", "/en/sign-in");
+    await expect(link).toHaveAttribute("href", href);
     await expectTouchTarget(link);
   }
   await expect(involved).toContainText(
@@ -1113,10 +1195,13 @@ test("in Spanish the invitation turns round: Spanish first, English as its echo"
   await expect(
     involved.getByRole("link", { name: "Continuar una propuesta", exact: true }),
   ).toHaveAttribute("href", "/es/my");
-  for (const link of ["Acceso de revisores", "Acceso de organización"]) {
+  for (const [link, href] of [
+    ["Acceso de revisores", "/es/reviews"],
+    ["Acceso de organización", "/es/manage"],
+  ] as const) {
     await expect(involved.getByRole("link", { name: link, exact: true })).toHaveAttribute(
       "href",
-      "/es/sign-in",
+      href,
     );
   }
   await expect(

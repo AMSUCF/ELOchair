@@ -41,6 +41,9 @@ export const pt: Messages = {
   confPlaceholder:
     "Esta página é provisória. O tema, as datas e o prazo seguem a chamada publicada; os formatos, as políticas e o dia de abertura das submissões ainda podem mudar.",
   confNotFound: "Não encontrámos esse congresso.",
+  notFoundTitle: "Não encontrámos essa página",
+  notFoundText: "O endereço pode estar mal escrito, ou a página pode ter sido movida ou retirada.",
+  notFoundHome: "Ir para a página inicial",
   confDates: "Datas do congresso",
   confDeadlines: "Prazos",
   deadline_submissionsOpen: "Abertura das submissões",

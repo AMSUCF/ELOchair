@@ -25,6 +25,7 @@ import { ManagedPage } from "./pages/Managed";
 import { MePage } from "./pages/Me";
 import { MyPage } from "./pages/My";
 import { MyReviewsPage } from "./pages/MyReviews";
+import { NotFoundPage } from "./pages/NotFound";
 import { PeoplePage } from "./pages/People";
 import { RoleInvitationPage } from "./pages/RoleInvitation";
 import { SettingsPage } from "./pages/Settings";
@@ -65,6 +66,8 @@ export function App() {
         </Route>
         <Route path="invitation" element={<InvitationPage />} />
         <Route path="role-invitation" element={<RoleInvitationPage />} />
+        {/* Any other address under a language: there is no such page, and the app says so. */}
+        <Route path="*" element={<NotFoundPage />} />
       </Route>
       <Route path="*" element={<Navigate to={`/${detectLang()}/`} replace />} />
     </Routes>

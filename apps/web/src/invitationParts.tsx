@@ -297,13 +297,17 @@ export function AlreadyInvolved() {
             <Pair k="inviteContinue" />
           </Link>
         </li>
+        {/* Each leads to the page the person is after, which has the sign-in form on it for
+            whoever is not signed in and is where signing in then leaves them: "My reviews",
+            and "Manage conference" (the one conference they manage, or the list of them).
+            Before, both led to the sign-in page, and from there to "Your account". */}
         <li>
-          <Link className="block-link paired" to={`/${lang}/sign-in`}>
+          <Link className="block-link paired" to={`/${lang}/reviews`}>
             <Pair k="inviteReviewers" />
           </Link>
         </li>
         <li>
-          <Link className="block-link paired" to={`/${lang}/sign-in`}>
+          <Link className="block-link paired" to={`/${lang}/manage`}>
             <Pair k="inviteOrganizers" />
           </Link>
         </li>
