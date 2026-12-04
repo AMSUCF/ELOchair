@@ -10,21 +10,24 @@
 #   backup.sh now                        one backup now, then apply the retention policy
 #   backup.sh list                       the backups, newest first, and those set aside
 #   backup.sh prune [--dry-run]          apply the retention policy, or only print what it deletes
-#   backup.sh healthy                    exit 0 if the last backup worked and the newest one is
-#                                        recent enough and whole (healthcheck)
+#   backup.sh healthy                    exit 0 if the last backup worked, the newest one is
+#                                        recent enough and whole, and no copy is on record as
+#                                        wrong (healthcheck)
 #   backup.sh verify [FILE]              READ every file the backups name (or the one backup
 #                                        FILE, which may be "latest") and hold it to its size
-#                                        and its SHA-256; says what is wrong, and fails
+#                                        and its SHA-256; says what is wrong, writes it down,
+#                                        and fails
 #   backup.sh set-aside NAME [FILE]      keep a backup (FILE, or the latest) under a name of your
-#                                        own, where retention never reaches it: the dump and the
-#                                        list of its files together
+#                                        own, where retention never reaches it: the dump, the
+#                                        list of its files and its .sha256 together
 #   backup.sh restore [--into DB] FILE   replace the database with a dump (FILE may be "latest"),
 #                                        keeping the previous database under another name;
 #                                        with --into, restore into a new database instead
 #   backup.sh restore-files FILE         put back, into FILES_DIR, the files that dump names and
-#                                        the directory lacks (FILE may be "latest"), each held
-#                                        to its SHA-256 before it gets its name. It needs
-#                                        FILES_DIR writable: the `restore-files` service has it so
+#                                        the directory lacks (FILE may be "latest"): only from a
+#                                        backup that is right from end to end, which is read
+#                                        whole before anything is put back. It needs FILES_DIR
+#                                        writable: the `restore-files` service has it so
 #
 # A backup is a dump TOGETHER with its files (spec 05, section 1.5). FILES_DIR is the directory
 # the app keeps the files in, mounted read-only. A new backup is made in this order:
@@ -35,24 +38,37 @@
 #   - each of those files that the copies in $BACKUP_DIR/files/ lack is copied there, with its
 #     small copy (the app gives each file a name once, and never writes a file again), and the
 #     copy is held to the SHA-256 in the file's row before it is given its name;
-#   - the list is written as elochair-<stamp>.files (a name, a size and that SHA-256 on each
-#     line), and every file on it is checked to be among the copies at that size;
-#   - only then do the list and the dump get their names, and only then is anything older pruned.
-# So a dump with the final name always has its list and its files, and a backup that could not
-# be completed leaves nothing behind and takes nothing away: `healthy` says no at once.
+#   - the list is written as elochair-<stamp>.files (a name and a size on each line, as it
+#     always was: every version of these scripts reads it), and beside it its companion,
+#     elochair-<stamp>.sha256, with the SHA-256 of each file as its row holds it, in the form
+#     every checksum tool reads ("<sha256>  files/<name>": `sha256sum -c` from inside
+#     $BACKUP_DIR checks a backup without this script). The two are checked: every file on the
+#     list is among the copies at that size, and the companion names files of the list only;
+#   - only then do the companion, the list and the dump get their names, and only then is
+#     anything older pruned.
+# So a dump with the final name always has its list, its companion and its files, and a backup
+# that could not be completed leaves nothing behind and takes nothing away: `healthy` says no
+# at once. A row with no SHA-256 (the app has not recorded one yet) gives a line of the list
+# and none of the companion: that file is known by its size, as every file was before, and a
+# backup none of whose rows has one has no companion at all.
 #
-# ONE copy of each file is kept, and it is read to be hashed when that proves something new,
-# not every hour (deploy/README.md, "Each file once, and held to its SHA-256"):
-#   - when it is copied: the new copy is hashed before it gets its name;
-#   - when a list names, with a SHA-256, a copy that is there already and that no list in the
-#     directory names with that SHA-256 yet (the first backup after the app recorded the hashes
-#     of files from before; a copy that came here another way): it is read once, and the list
-#     that then gets its name is what says so from then on;
-#   - by `verify`, which reads every copy, and by `restore-files`, which reads what it puts back.
-# A copy that is not the file its row names fails the backup as a missing file does. It is
-# never replaced by this script: which of the two is damaged is for a person to say.
-# A row with no SHA-256 (the app has not recorded one yet) gives a line with a name and a
-# size, and that file is known by its size, as every file was before.
+# ONE copy of each file is kept (deploy/README.md, "Each file once, and held to its SHA-256").
+# - A COPY IS MADE ONLY WHERE NONE EXISTS. A copy that is there is never replaced by a backup,
+#   whatever is wrong with it (another size, another SHA-256): the backup fails, names it,
+#   writes it down, and leaves it and every older backup as they are. Which of the two files
+#   is the damaged one is for a person to say.
+# - A copy is read, to be hashed: when it is made; the first time a dump has a SHA-256 for a
+#   copy that no companion in the directory holds that SHA-256 for yet; whenever it is on
+#   record as wrong; by `verify`; by `restore-files`; and ONCE A DAY BY THE SERVICE ITSELF,
+#   which reads every copy the backups name as `verify` does (the first round, half a minute
+#   apart, that comes a day or more after the last such check began; under the same lock as
+#   a backup, so a backup that falls due meanwhile is taken when the check has ended). An
+#   hourly backup opens no copy that it does not make.
+# - WHAT A CHECK FINDS WRONG IS WRITTEN DOWN, in $BACKUP_DIR/damaged (backup-files.sh). While
+#   a line stands there for a copy that is there, `healthy` fails and names it, and nothing
+#   is pruned, by a backup or by hand. A line goes when the copy is read again and is what
+#   its lists say (a `verify` of every backup, the day's check, or a backup whose dump has
+#   its SHA-256), or when the copy itself is taken away, to be made afresh and checked.
 #
 # A backup that is INTERRUPTED (the process is killed, the container stops or restarts, the
 # machine goes down) is a failed backup too, and no trap is relied on to say so: before any
@@ -65,14 +81,15 @@
 # files away first, under the lock, so never while another run could still be writing them.
 # A .partial is never counted, listed, restored from or set aside.
 # The app takes a file off its disk a day after the row that named it went, so every file a
-# dump names is still there to be copied. A list goes when its dump goes, and a copy goes when
-# no list in the directory names it (backup-files.sh). A dump with no list beside it is a
+# dump names is still there to be copied. A list and its companion go when their dump goes, and
+# a copy goes when no list in the directory names it (backup-files.sh). A dump with no list beside it is a
 # database-only backup: it was taken before files were backed up, or was put here without its
 # list.
 #
 # The contract that anything copying the backups elsewhere relies on ("Off the server" in
 # deploy/README.md): a file with the name elochair-<UTC yyyymmddThhmmssZ>.dump is always
-# complete, and so is the list beside it; the files that list names are in files/.
+# complete, and so are the list and the .sha256 beside it; the files that list names are in
+# files/.
 #
 # Which dumps stay is decided by backup-retention.sh and backup-files.sh, next to this file,
 # and nowhere else.
@@ -88,6 +105,13 @@ STORE="$DIR/files"          # the copies
 # "started <time>" while a backup is at work or after one was cut off, or the time and the
 # reason of one that failed; gone once a backup is complete.
 FAILURE="$DIR/last-failure"
+# What a check found wrong among the copies, a copy a line: its name, and what is wrong.
+# backup-files.sh writes it for `verify`, and says which of its lines still stand.
+DAMAGED="$DIR/damaged"
+# When the last check of every copy began, in seconds since the epoch: the service makes one
+# a day.
+VERIFIED="$DIR/last-verify"
+VERIFY_EVERY=86400
 LOCKED="" # set once this process holds the directory's lock
 INTERVAL_MIN="${BACKUP_INTERVAL_MINUTES:-60}"
 MAX_AGE_MIN="${BACKUP_MAX_AGE_MINUTES:-}"
@@ -100,6 +124,8 @@ NAME_RE='^elochair-([0-9]{8}T[0-9]{6}Z)\.dump$'
 PARTIAL_RE='^elochair-([0-9]{8}T[0-9]{6}Z)\.dump\.partial$'
 LIST_PARTIAL_RE='^elochair-([0-9]{8}T[0-9]{6}Z)\.files\.partial$'
 LIST_RE='^elochair-([0-9]{8}T[0-9]{6}Z)\.files$'
+SUMS_PARTIAL_RE='^elochair-([0-9]{8}T[0-9]{6}Z)\.sha256\.partial$'
+SUMS_RE='^elochair-([0-9]{8}T[0-9]{6}Z)\.sha256$'
 # A file as the app names one, a picture or its small copy: nothing else is ever copied,
 # listed, restored or deleted.
 FILE_RE='^[0-9a-f]{32}(\.(jpg|png|webp)|-small\.webp)$'
@@ -149,14 +175,14 @@ running_now() {
   ! (exec 8<"$DIR" && flock -n 8) 2>/dev/null
 }
 
-# The half-written files of a backup that did not finish, one on a line: a dump, a list, a
-# copy of a file. Only names this script gives such files.
+# The half-written files of a backup that did not finish, one on a line: a dump, a list, its
+# companion, a copy of a file. Only names this script gives such files.
 leftovers() {
   local f name
   for f in "$DIR"/elochair-*.partial "$STORE"/*.partial; do
     [ -f "$f" ] || continue
     name=${f##*/}
-    if [[ $name =~ $PARTIAL_RE || $name =~ $LIST_PARTIAL_RE ]]; then
+    if [[ $name =~ $PARTIAL_RE || $name =~ $LIST_PARTIAL_RE || $name =~ $SUMS_PARTIAL_RE ]]; then
       real_stamp "${BASH_REMATCH[1]}" || continue
     elif [ "${f%/*}" != "$STORE" ] || ! [[ ${name%.partial} =~ $FILE_RE ]]; then
       continue
@@ -261,6 +287,13 @@ prune() {
   # Which dumps the policy lets go: a whole backup only for a newer whole one, the others as
   # they age (backup-files.sh). It fails, and prints nothing, on a setting it cannot read:
   # nothing is deleted.
+  # A copy is on record as wrong: no dump, list or copy goes while that stands. (So says
+  # backup-files.sh itself, which prints nothing then and fails.)
+  doomed=$(on_record)
+  if [ -n "$doomed" ]; then
+    log "ERROR: nothing was pruned: $doomed. It stands until that copy is read again and is right, or is taken away (deploy/README.md, \"A copy that is not the file its list names\")"
+    return 1
+  fi
   if ! doomed=$(BACKUP_RETENTION_SCRIPT="$RETENTION" sh "$PAIRS" prune "$DIR"); then
     log "ERROR: the retention policy could not be worked out; nothing was deleted"
     return 1
@@ -270,8 +303,9 @@ prune() {
     f="$DIR/$name"
     if [ -n "$dry" ]; then
       echo "would delete $f"
-    # The list of a dump's files goes with the dump: first, so that no list outlives its dump.
-    elif rm -f -- "${f%.dump}.files" && rm -f -- "$f"; then
+    # The list of a dump's files and its companion go with the dump: first, so that neither
+    # outlives its dump.
+    elif rm -f -- "${f%.dump}.sha256" "${f%.dump}.files" && rm -f -- "$f"; then
       log "pruned $f"
     else
       log "ERROR: could not delete $f"
@@ -292,10 +326,11 @@ prune() {
       rc=1
     fi
   done
-  # A list whose dump is gone (deleted by hand, say) keeps copies for nothing: it goes too.
-  for f in "$DIR"/elochair-*.files; do
-    [[ ${f##*/} =~ $LIST_RE ]] || continue
-    if [ ! -f "$f" ] || [ -e "${f%.files}.dump" ]; then continue; fi
+  # A list whose dump is gone (deleted by hand, say) keeps copies for nothing: it goes too,
+  # and so does a companion without its dump (a version from before them prunes no companion).
+  for f in "$DIR"/elochair-*.files "$DIR"/elochair-*.sha256; do
+    [[ ${f##*/} =~ $LIST_RE || ${f##*/} =~ $SUMS_RE ]] || continue
+    if [ ! -f "$f" ] || [ -e "${f%.*}.dump" ]; then continue; fi
     if [ -n "$dry" ]; then
       echo "would delete $f"
     else
@@ -376,17 +411,47 @@ same_file() {
   fi
 }
 
+# What stands on record against the copies, in a few words: the first line, and how many.
+on_record() {
+  local wrong
+  wrong=$(sh "$PAIRS" damaged "$DIR" 2>/dev/null || true)
+  [ -n "$wrong" ] || return 0
+  printf 'a copy among the backups is on record as wrong: %s (%d on record, in %s)' \
+    "${wrong%%$'\n'*}" "$(($(printf '%s\n' "$wrong" | wc -l)))" "$DAMAGED"
+}
+
+# A copy that is there and is not what its row says of it is written down, where `healthy`
+# and every later run find it. Once for a copy.
+note_wrong() { # the copy's name, what is wrong with it
+  if [ -f "$DAMAGED" ] && grep -q "^$1 " "$DAMAGED"; then return 0; fi
+  printf '%s %s\n' "$1" "$2" 2>/dev/null >>"$DAMAGED" ||
+    log "ERROR: $DAMAGED cannot be written, so what is wrong with $1 was not recorded"
+}
+
+# The copy $1 was read and is the file its row names, or was made afresh and checked: what
+# was on record against it goes.
+note_right() {
+  [ -f "$DAMAGED" ] || return 0
+  local rest
+  rest=$(grep -v "^$1 " "$DAMAGED" || true)
+  if [ -n "$rest" ]; then printf '%s\n' "$rest" >"$DAMAGED"; else rm -f -- "$DAMAGED"; fi
+}
+
 # The files of the dump at $2, which will be stamped $1: every picture its rows name, and the
-# small copy of each where there is one, copied into $STORE unless a whole copy is there
-# already; then the list of them, written as elochair-<stamp>.files.partial and checked. The
-# caller gives the list its name together with the dump's. Only files named as the app names
-# them, and never through a link. A copy is written under another name first, and held there
-# to the SHA-256 its row has, so that a file with its own name in $STORE is always whole, and
-# is the file that was stored wherever a SHA-256 says which that is. Anything that goes wrong
+# small copy of each where there is one, copied into $STORE where no copy is there; then the
+# list of them and its companion, written as elochair-<stamp>.files.partial and
+# elochair-<stamp>.sha256.partial and checked. The caller gives them their names together with
+# the dump's. Only files named as the app names them, and never through a link. A copy is
+# written under another name first, and held there to the SHA-256 its row has, so that a file
+# with its own name in $STORE is always whole, and is the file that was stored wherever a
+# SHA-256 says which that is. A copy that is there is never replaced. Anything that goes wrong
 # is a failed backup.
 copy_files() {
-  local dump=$2 list="$DIR/elochair-$1.files" names plan kind name size sum f said=""
+  local dump=$2 list="$DIR/elochair-$1.files" sums="$DIR/elochair-$1.sha256"
+  local names plan kind name size sum f said=""
   local wanted=0 lacking=0 first="" copied=0 hashed=0 sized=0
+  local untouched="It was left as it is: a copy that exists is never replaced (deploy/README.md, \"A copy that is not the file its list names\"); the new dump was discarded and no older backup was touched"
+  rm -f -- "$sums.partial"
   if ! names=$(dump_names "$dump"); then
     failed "the files that the new dump names could not be read out of it; it was discarded and no older backup was touched"
     return 1
@@ -407,13 +472,16 @@ copy_files() {
     fi
     chmod 700 "$STORE" 2>/dev/null || true
   fi
-  # What to list, what to copy and what to read: "L name size sha256" for every file of the
-  # backup ("-" where its row has no SHA-256); "C name size sha256" for those the copies lack
-  # or hold at another size; "V name size sha256" for a copy that is there at its size and
-  # that no list in the directory names with that SHA-256 yet, so that nothing has held it to
-  # it; "M name" for a picture that is not in FILES_DIR at the size its row says. A copy that
-  # a list there already names with the same SHA-256 is neither copied nor read again: that
-  # list got its name only once its files were checked.
+  # What to list, and what to do about each copy. "L name size sha256" for every file of the
+  # backup ("-" where its row has no SHA-256). Then, for the same file, one of:
+  #   "C name size sha256"  no copy is there: one is made, and held to the SHA-256;
+  #   "B name size found"   a copy is there at another size: never replaced, the backup fails;
+  #   "R name size sha256"  a copy is there and on record as wrong: read again;
+  #   "V name size sha256"  a copy is there at its size, and no companion in the directory
+  #                         holds that SHA-256 for it yet, so nothing has held it to it: read;
+  #   nothing               a companion there holds the same SHA-256 for it (it got its name
+  #                         only once its files were checked), or there is none to hold it to.
+  # And "M name" for a picture that is not in FILES_DIR at the size its row says.
   plan=$(
     (
       rc=0
@@ -422,20 +490,24 @@ copy_files() {
         printf '%s\n' "$names" | sed 's/^/W /'
       fi
       if [ -d "$STORE" ]; then find "$STORE" -maxdepth 1 -type f -printf 'S %f %s\n' || rc=1; fi
-      for f in "$DIR"/*.files; do
+      for f in "$DIR"/*.sha256; do
         [ -f "$f" ] || continue
-        awk 'NF == 3 { print "P", $1, $3 }' "$f" || rc=1
+        awk 'NF == 2 && substr($2, 1, 6) == "files/" { print "P", substr($2, 7), $1 }' "$f" || rc=1
       done
+      sh "$PAIRS" damaged "$DIR" | sed 's/^/D /' || rc=1
       exit "$rc"
     ) | awk '
       function take(name, size, sum) {
         print "L", name, size, sum
-        if (!(name in have) || have[name] "" != size "") print "C", name, size, sum
+        if (!(name in have)) print "C", name, size, sum
+        else if (have[name] "" != size "") print "B", name, size, have[name]
+        else if (name in damaged) print "R", name, size, sum
         else if (sum != "-" && !((name, sum) in proven)) print "V", name, size, sum
       }
       $1 == "F" { if (NF == 3) there[$2] = $3; next }
       $1 == "S" { if (NF == 3) have[$2] = $3; next }
       $1 == "P" { if (NF == 3) proven[$2, $3] = 1; next }
+      $1 == "D" { if (NF >= 2) damaged[$2] = 1; next }
       $1 == "W" && NF == 5 { want[++n] = $2; bytes[$2] = $3; sha[$2] = $4; smallsha[$2] = $5 }
       END {
         for (i = 1; i <= n; i++) {
@@ -456,13 +528,18 @@ copy_files() {
     return 1
   }
   while read -r kind name size sum; do
+    [ -n "$kind" ] || continue
+    # Nothing is listed, copied or read under a name that is not the app's own.
+    if ! [[ $name =~ $FILE_RE ]]; then
+      failed "the new dump names $name, which is no file of the app's; it was discarded and no older backup was touched"
+      return 1
+    fi
     case "$kind" in
       M)
         lacking=$((lacking + 1))
         [ -n "$first" ] || first=$name
         ;;
       C)
-        [[ $name =~ $FILE_RE ]] || continue
         said=""
         if [ -L "$FILES/$name" ] || ! said=$(cp -- "$FILES/$name" "$STORE/$name.partial" 2>&1); then
           rm -f -- "$STORE/$name.partial"
@@ -470,39 +547,62 @@ copy_files() {
           return 1
         fi
         # Held to the SHA-256 in its row before it is given its name: what is not the file
-        # that was stored never stands among the copies, and never takes a copy's place.
+        # that was stored never stands among the copies.
         if [ "$sum" != - ] && ! same_file "$STORE/$name.partial" "$sum"; then
           rm -f -- "$STORE/$name.partial"
-          failed "the copy just made of $name is not the file that was stored ($WHY): the file in FILES_DIR ($FILES) is damaged or was changed under its name, or the copy went wrong. No copy of it was kept or replaced; the new dump was discarded and no older backup was touched"
+          failed "the copy just made of $name is not the file that was stored ($WHY): the file in FILES_DIR ($FILES) is damaged or was changed under its name, or the copy went wrong. No copy of it was kept; the new dump was discarded and no older backup was touched"
           return 1
         fi
-        if ! said=$(mv -f -- "$STORE/$name.partial" "$STORE/$name" 2>&1); then
+        # Only where no copy is there: a name among the copies is given once.
+        if [ -e "$STORE/$name" ] || [ -L "$STORE/$name" ] ||
+          ! said=$(mv -- "$STORE/$name.partial" "$STORE/$name" 2>&1); then
           rm -f -- "$STORE/$name.partial"
-          failed "could not copy $name into $STORE (${said:-it is not a file}); the new dump was discarded and no older backup was touched"
+          failed "could not copy $name into $STORE (${said:-something is there under its name}); the new dump was discarded and no older backup was touched"
           return 1
         fi
+        # Made afresh and checked: whatever was on record against a copy of that name is past.
+        note_right "$name"
         copied=$((copied + 1))
         if [ "$sum" != - ]; then hashed=$((hashed + 1)); fi
         ;;
-      V)
-        # A copy an earlier backup made, named with a SHA-256 for the first time: read once.
-        [[ $name =~ $FILE_RE ]] || continue
+      B)
+        note_wrong "$name" "size: is $sum bytes, and its row says $size"
+        failed "the copy of $name that is in $STORE already is $sum bytes, and its row says $size. $untouched"
+        return 1
+        ;;
+      R)
+        # On record as wrong: nothing passes it but reading it again.
+        if [ "$sum" = - ]; then
+          failed "the copy of $name that is in $STORE is on record as wrong ($DAMAGED), and the new dump has no SHA-256 to hold it to. $untouched"
+          return 1
+        fi
         if ! same_file "$STORE/$name" "$sum"; then
-          failed "the copy of $name that is in $STORE already is not the file its row names ($WHY). It was left as it is, and so was the file in FILES_DIR: one of the two is damaged (deploy/README.md, \"A copy that is not the file its list names\"); the new dump was discarded and no older backup was touched"
+          failed "the copy of $name that is in $STORE already is not the file its row names ($WHY), and is on record as wrong. $untouched"
+          return 1
+        fi
+        note_right "$name"
+        hashed=$((hashed + 1))
+        ;;
+      V)
+        # A copy an earlier backup made, which nothing has held to this SHA-256: read once.
+        if ! same_file "$STORE/$name" "$sum"; then
+          note_wrong "$name" "sha256: is not the file its row names"
+          failed "the copy of $name that is in $STORE already is not the file its row names ($WHY). $untouched"
           return 1
         fi
         hashed=$((hashed + 1))
         ;;
       L)
-        [[ $name =~ $FILE_RE ]] || continue
-        if [ "$sum" = - ]; then
-          sum=""
-          sized=$((sized + 1))
-        fi
-        if ! printf '%s\n' "$name $size${sum:+ $sum}" >>"$list.partial"; then
+        if ! printf '%s\n' "$name $size" >>"$list.partial" ||
+          { [ "$sum" != - ] && ! printf '%s  files/%s\n' "$sum" "$name" >>"$sums.partial"; }; then
           failed "could not write the list of the new dump's files in $DIR (is the backup disk full?); the new dump was discarded and no older backup was touched"
           return 1
         fi
+        if [ "$sum" = - ]; then sized=$((sized + 1)); fi
+        ;;
+      *)
+        failed "the plan for the new dump's files could not be read; the new dump was discarded and no older backup was touched"
+        return 1
         ;;
     esac
   done <<<"$plan"
@@ -510,19 +610,21 @@ copy_files() {
     failed "$lacking of the $wanted files the new dump names are not in FILES_DIR ($FILES) at the size their rows say, $first for one (is the right volume mounted there?); the new dump was discarded and no older backup was touched"
     return 1
   fi
-  # Complete and checked: every file the list names is among the copies, at its size. Then
-  # the copies on the disk, and the list that says they are there.
+  # Complete and checked: every line of the list can be read, every file it names is among
+  # the copies at its size, and the companion names files of the list and nothing else. Then
+  # the copies on the disk, and the list and the companion that say they are there.
   if ! said=$(sh "$PAIRS" missing "$DIR" "$list.partial") || [ -n "$said" ]; then
-    failed "the copy of ${said%%$'\n'*} in $STORE is missing or is not whole after copying; the new dump was discarded and no older backup was touched"
+    failed "the copy of ${said%%$'\n'*} in $STORE is missing or is not whole after copying, or the list and its .sha256 do not agree; the new dump was discarded and no older backup was touched"
     return 1
   fi
-  if { [ "$copied" -gt 0 ] && ! sync "$STORE"; } || ! sync "$list.partial"; then
+  if { [ "$copied" -gt 0 ] && ! sync "$STORE"; } || ! sync "$list.partial" ||
+    { [ -e "$sums.partial" ] && ! sync "$sums.partial"; }; then
     failed "the copies of the files could not be written through to the disk; the new dump was discarded and no older backup was touched"
     return 1
   fi
   # What the log says of this backup's files: how many copies were read and held to their
-  # SHA-256 in this run (the rest were held to it by an earlier one), and how many its list
-  # knows by their size only.
+  # SHA-256 in this run (the rest were held to it by an earlier one), and how many are known
+  # by their size only.
   FILES_SAID="$wanted files, $copied newly copied, $hashed read and held to their SHA-256"
   if [ "$sized" -gt 0 ]; then FILES_SAID="$FILES_SAID, $sized known by size only"; fi
 }
@@ -568,14 +670,19 @@ pictures_in() {
   printf '%d' "$(($(grep -cE '^[0-9a-f]{32}\.(jpg|png|webp) ' "$1" || true)))"
 }
 
-# What a list says of the SHA-256 of the copies it names, in a few words: nothing for a list
-# that names no file. A copy is a line of the list: a picture, or a small copy.
+# What stands beside a list of the SHA-256 of the copies it names, in a few words: nothing
+# for a list that names no file. A copy is a line of the list (a picture, or a small copy),
+# and its SHA-256 a line of the list's companion.
 hashes_in() {
-  awk 'NF >= 2 { named++ } NF == 2 { sized++ } END {
-    if (!named) exit
-    if (!sized) print ", each with its SHA-256"
-    else print ", " sized " of its " named " copies known by size only"
-  }' "$1"
+  local sums="${1%.files}.sha256" named hashed=0
+  named=$(awk 'NF >= 2 { n++ } END { print n + 0 }' "$1")
+  if [ -f "$sums" ]; then hashed=$(awk 'NF == 2 { n++ } END { print n + 0 }' "$sums"); fi
+  if [ "$named" -eq 0 ]; then return 0; fi
+  if [ "$hashed" -ge "$named" ]; then
+    printf ', each with its SHA-256'
+  else
+    printf ', %d of its %d copies known by size only' "$((named - hashed))" "$named"
+  fi
 }
 
 # One dump, restore or prune at a time, across containers too: the lock is on the directory itself.
@@ -583,6 +690,8 @@ hashes_in() {
 # there cannot be locked, and saying yes would let the caller run beside a dump that creates it.
 lock_dir() {
   command -v flock >/dev/null 2>&1 || return 0
+  # Held already, by this run: a backup and the day's check that follows it share it.
+  if [ -n "$LOCKED" ]; then return 0; fi
   if [ ! -d "$DIR" ]; then
     log "ERROR: $DIR does not exist, so it cannot be locked"
     return 1
@@ -609,7 +718,7 @@ take_dump() {
   lock_dir || return 1
   stamp_of "$(now)"
   local final="$DIR/elochair-$STAMP.dump"
-  local partial="$final.partial" list="$DIR/elochair-$STAMP.files"
+  local partial="$final.partial" list="$DIR/elochair-$STAMP.files" sums="$DIR/elochair-$STAMP.sha256"
   if [ -e "$final" ]; then
     log "$final was written this very second; nothing to do"
     return 0
@@ -630,20 +739,21 @@ take_dump() {
   # Its files, before it is given its name: a backup is the dump together with them. Where
   # they cannot all be copied and checked, there is no new backup, and nothing older goes.
   if ! copy_files "$STAMP" "$partial"; then
-    rm -f -- "$partial" "$list.partial"
+    rm -f -- "$partial" "$list.partial" "$sums.partial"
     return 1
   fi
   # Reading it back proved the bytes, not that the disk has them: pg_restore read them from
   # memory. A dump the disk did not take (it is full, or failing) is not a backup, and no older
   # dump may be deleted on its account.
   if ! sync "$partial"; then
-    rm -f -- "$partial" "$list.partial"
+    rm -f -- "$partial" "$list.partial" "$sums.partial"
     failed "the new dump could not be written through to the disk; it was discarded and no older dump was touched"
     return 1
   fi
-  # The list first: a dump with its name always has its list beside it.
-  if ! mv -- "$list.partial" "$list" || ! mv -- "$partial" "$final"; then
-    rm -f -- "$partial" "$list.partial" "$list"
+  # The companion and the list first: a dump with its name always has them beside it.
+  if { [ -e "$sums.partial" ] && ! mv -- "$sums.partial" "$sums"; } ||
+    ! mv -- "$list.partial" "$list" || ! mv -- "$partial" "$final"; then
+    rm -f -- "$partial" "$list.partial" "$sums.partial" "$list" "$sums"
     failed "could not rename $partial"
     return 1
   fi
@@ -679,21 +789,59 @@ newest_age() {
   return 1
 }
 
+# Whether the day's check of every copy is due: there is a list to check by, and the last
+# such check began a day ago or more, or nothing says when it was (or says a time that is
+# still to come, from a clock that was wrong). Not where the directory cannot be written to:
+# neither what the check found nor when it was made could be kept, and every round would
+# read every copy again.
+check_due() {
+  local f last="" t any=""
+  [ -w "$DIR" ] || return 1
+  for f in "$DIR"/*.files; do
+    if [ -f "$f" ]; then
+      any=1
+      break
+    fi
+  done
+  [ -n "$any" ] || return 1
+  if [ -s "$VERIFIED" ]; then IFS= read -r last <"$VERIFIED" || true; fi
+  [[ $last =~ ^[0-9]{1,12}$ ]] || return 0
+  t=$(now)
+  [ $((t - 10#$last)) -ge "$VERIFY_EVERY" ] || [ "$((10#$last))" -gt $((t + CLOCK_SLACK)) ]
+}
+
+# The day's check: every copy the backups name is read and held to its list, as `verify`
+# does it and under the lock a backup takes. It says what is wrong and one line of what it
+# did; what it found is on record afterwards (backup-files.sh), which is what `healthy` and
+# every later run go by. Fails only where the check could not be made at all.
+daily_check() {
+  local said rc=0
+  log "the day's check: reading every copy the backups name"
+  said=$(verify) || rc=$?
+  printf '%s\n' "$said" | grep -v ': whole: ' || true
+  [ "$rc" -le 1 ]
+}
+
 tick() {
   # Someone is at work in the directory right now (a backup or a restore run by hand): not
   # this round.
   if running_now; then return 0; fi
+  local rc=0
   # No backup is due while the last one worked and the newest is whole and younger than the
   # interval. A failed attempt (by the loop, or by hand) is tried again, and so is one that
   # was cut off: its word is still in last-failure, or its half-written files are still
   # there. And a newest dump that is not whole (one from before files were backed up, one put
   # here without its list, one that has lost a copy) is no reason to wait: a whole backup is
   # taken now.
-  if [ ! -s "$FAILURE" ] && [ -z "$(leftovers)" ] && newest_age &&
-    [ "$NEWEST_AGE" -lt $((INTERVAL_MIN * 60)) ] && whole "$NEWEST"; then
-    return 0
+  if ! { [ ! -s "$FAILURE" ] && [ -z "$(leftovers)" ] && newest_age &&
+    [ "$NEWEST_AGE" -lt $((INTERVAL_MIN * 60)) ] && whole "$NEWEST"; }; then
+    take_dump || rc=$?
   fi
-  take_dump
+  # Once a day every copy is read, whether or not a backup was taken in this round: an
+  # hourly backup opens no copy that it does not make, so nothing else would find one that
+  # went bad where it lies.
+  if check_due; then daily_check || rc=1; fi
+  return "$rc"
 }
 
 loop() {
@@ -709,7 +857,8 @@ loop() {
 # what last-failure is for), when dumps have stopped arriving, when the newest one is not whole (no list beside it, or a file its
 # list names is not among the copies at its size), and when the retention settings are
 # unreadable (dumps would then pile up, because nothing is deleted on a setting that cannot be
-# trusted).
+# trusted). And while a copy is on record as wrong: a check that read it found it not to be
+# what its list says, and no check since has found it right.
 healthy() {
   if ! sh "$RETENTION" keep </dev/null; then
     echo "the retention settings are not valid: no dump is being deleted"
@@ -738,6 +887,11 @@ healthy() {
     echo "the last backup was interrupted: ${left%%$'\n'*} is half-written, and no backup is at work. Nothing needs doing by hand: the next round takes a new backup and clears it away"
     return 1
   fi
+  said=$(on_record)
+  if [ -n "$said" ]; then
+    echo "$said. Nothing is pruned while that stands. It goes when the copy is read again and is what its lists say (\`verify\`, or the day's check), or when the copy is taken away; deploy/README.md says how to tell which file is the damaged one (\"A copy that is not the file its list names\")"
+    return 1
+  fi
   if ! newest_age; then
     echo "no dump in $DIR yet"
     return 1
@@ -751,7 +905,7 @@ healthy() {
     return 1
   fi
   if ! whole "$NEWEST"; then
-    echo "the newest backup is not whole: $LACKING, which elochair-$NEWEST.dump names, is missing from $STORE or is not the size it was"
+    echo "the newest backup is not whole: $LACKING, which elochair-$NEWEST.dump names, is missing from $STORE or is not the size it was (or its list and its .sha256 do not agree)"
     return 1
   fi
   echo "elochair-$NEWEST.dump is $((NEWEST_AGE / 60)) min old, with the $(pictures_in "$DIR/elochair-$NEWEST.files") files it names$(hashes_in "$DIR/elochair-$NEWEST.files")${running:+; a backup or a restore is at work now}"
@@ -813,12 +967,12 @@ dump_named() {
 }
 
 # Set a backup aside under a name of the operator's own, where retention never reaches it: the
-# dump and the list of its files together. Every list in the directory keeps the copies of the
-# files it names, so the files stay for as long as the list does; delete NAME.dump and
-# NAME.files together when the backup is no longer wanted.
+# dump, the list of its files and the list's companion together. Every list in the directory
+# keeps the copies of the files it names, so the files stay for as long as the list does;
+# delete NAME.dump, NAME.files and NAME.sha256 together when the backup is no longer wanted.
 set_aside() {
   if [ $# -lt 1 ] || [ $# -gt 2 ]; then usage; fi
-  local as=${1%.dump} list said
+  local as=${1%.dump} list sums said
   if ! [[ $as =~ $ASIDE_RE ]] || [[ $as == elochair-* ]]; then
     log "ERROR: give the copy a name of letters, digits, '.', '_' and '-' that does not begin with elochair- (those are the scheduled backups, which are pruned)"
     return 64
@@ -829,43 +983,49 @@ set_aside() {
     return 1
   fi
   lock_dir || return 1
-  if [ -e "$DIR/$as.dump" ] || [ -e "$DIR/$as.files" ]; then
-    log "ERROR: $as.dump or $as.files is there already; choose another name"
+  if [ -e "$DIR/$as.dump" ] || [ -e "$DIR/$as.files" ] || [ -e "$DIR/$as.sha256" ]; then
+    log "ERROR: $as.dump, $as.files or $as.sha256 is there already; choose another name"
     return 1
   fi
   list="${DUMP_FILE%.dump}.files"
+  sums="${DUMP_FILE%.dump}.sha256"
   if [ -f "$list" ]; then
     # Only a whole backup is worth setting aside with its list.
     if ! said=$(sh "$PAIRS" missing "$DIR" "$list") || [ -n "$said" ]; then
-      log "ERROR: ${DUMP_FILE##*/} is not whole (${said%%$'\n'*} is missing from $STORE or is not the size it was); nothing was set aside"
+      log "ERROR: ${DUMP_FILE##*/} is not whole (${said%%$'\n'*} is missing from $STORE or is not the size it was, or its list and its .sha256 do not agree); nothing was set aside"
       return 1
     fi
-    if ! cp -- "$list" "$DIR/$as.files.partial"; then
-      rm -f -- "$DIR/$as.files.partial"
+    if ! cp -- "$list" "$DIR/$as.files.partial" ||
+      { [ -f "$sums" ] && ! cp -- "$sums" "$DIR/$as.sha256.partial"; }; then
+      rm -f -- "$DIR/$as.files.partial" "$DIR/$as.sha256.partial"
       log "ERROR: could not copy the list of files; nothing was set aside"
       return 1
     fi
   fi
   if ! cp -- "$DUMP_FILE" "$DIR/$as.dump.partial" || ! sync "$DIR/$as.dump.partial" ||
+    { [ -e "$DIR/$as.sha256.partial" ] && ! mv -- "$DIR/$as.sha256.partial" "$DIR/$as.sha256"; } ||
     { [ -f "$list" ] && ! mv -- "$DIR/$as.files.partial" "$DIR/$as.files"; } ||
     ! mv -- "$DIR/$as.dump.partial" "$DIR/$as.dump" || ! sync "$DIR"; then
-    rm -f -- "$DIR/$as.dump.partial" "$DIR/$as.files.partial" "$DIR/$as.files" "$DIR/$as.dump"
+    rm -f -- "$DIR/$as.dump.partial" "$DIR/$as.files.partial" "$DIR/$as.sha256.partial" \
+      "$DIR/$as.files" "$DIR/$as.sha256" "$DIR/$as.dump"
     log "ERROR: could not copy ${DUMP_FILE##*/}; nothing was set aside"
     return 1
   fi
   if [ -f "$list" ]; then
-    log "set aside ${DUMP_FILE##*/} as $as.dump, with $as.files (the $(pictures_in "$list") files it names stay among the copies for as long as $as.files is there). Delete the two together when you no longer want them."
+    log "set aside ${DUMP_FILE##*/} as $as.dump, with $as.files$([ ! -f "$sums" ] || printf ' and %s' "$as.sha256") (the $(pictures_in "$list") files it names stay among the copies for as long as $as.files is there). Delete them together when you no longer want them."
   else
     log "set aside ${DUMP_FILE##*/} as $as.dump. It is a database-only backup: no list of files was beside it, so it keeps no file."
   fi
 }
 
 # Read every file the backups name, or the one backup $1 names, and hold it to its size and to
-# the SHA-256 in its list: the one command that proves the copies, and the thing to run before
-# a backup is trusted. It reads and changes nothing; backup-files.sh prints what is wrong.
+# the SHA-256 beside its list: the one command that proves the copies, and the thing to run
+# before a backup is trusted. It changes no backup; backup-files.sh prints what is wrong and
+# writes it down, and a check of every backup is what the service's day counts from.
 verify() {
   [ $# -le 1 ] || usage
-  local list="" rc=0
+  local list="" rc=0 began
+  began=$(now)
   if [ ! -d "$DIR" ]; then
     log "ERROR: there is no backup directory at $DIR"
     return 1
@@ -885,9 +1045,11 @@ verify() {
   # Not beside a backup or a prune, which would take a copy away while it is read.
   lock_dir || return 1
   sh "$PAIRS" verify "$DIR" ${list:+"$list"} || rc=$?
+  # Every copy was read: the next such check by the service is a day from when this began.
+  if [ -z "$list" ] && [ "$rc" -le 1 ]; then printf '%s\n' "$began" 2>/dev/null >"$VERIFIED" || true; fi
   case "$rc" in
-    0) log "verified: every copy named above is there, at its size, and is the file its list names wherever the list has a SHA-256 for it" ;;
-    1) log "NOT VERIFIED: see the lines above. What to do about a copy that is missing or is not the file its list names is in deploy/README.md (\"A copy that is not the file its list names\")" ;;
+    0) log "verified: every copy named above is there, at its size, and is the file its list names wherever a SHA-256 is beside the list for it" ;;
+    1) log "NOT VERIFIED: see the lines above. A copy that is there and is wrong is on record in $DAMAGED: \`healthy\` fails and nothing is pruned until it is settled (deploy/README.md, \"A copy that is not the file its list names\")" ;;
     *) log "ERROR: the copies could not be checked (status $rc)" ;;
   esac
   return "$rc"
@@ -896,9 +1058,14 @@ verify() {
 # Put back the files a dump names: every one its list holds that the app's directory lacks,
 # from the copies. Nothing that is there is replaced or removed: a file added since the dump
 # has no row once the database is restored, and the app clears it away itself a day later.
-# What is put back is held to the SHA-256 in the list, where the list has one, as it lies in
-# the app's directory under a temporary name: one that is not the file the list names is
-# taken away again, never given its name, and the command fails.
+#
+# ALL OR NOTHING. The whole backup is read first: every line of its list and of the list's
+# companion, and every copy they name, held to its size and its SHA-256 (as `verify` of that
+# one backup). A line that cannot be read, a name that is not the app's, a copy that is
+# missing, of another size or not the file the backup names: each is said, and the command
+# stops there, having put back nothing. Only a backup that is right from end to end is put
+# back. Each file is then read once more where it lies in the app's directory under a
+# temporary name, before it is given its own.
 restore_files() {
   [ $# -eq 1 ] || usage
   if [ -z "$FILES" ] || [ ! -d "$FILES" ] || [ ! -w "$FILES" ]; then
@@ -906,8 +1073,9 @@ restore_files() {
     return 1
   fi
   dump_named "$1" || return 1
-  local list="${DUMP_FILE%.dump}.files" name size sum rest partial
+  local list="${DUMP_FILE%.dump}.files" name size sum rest partial said
   local restored=0 hashed=0 there=0 missing=0
+  local -A sums=()
   if [ ! -f "$DUMP_FILE" ]; then
     log "ERROR: $DUMP_FILE is not there"
     return 1
@@ -917,15 +1085,26 @@ restore_files() {
     return 1
   fi
   lock_dir || return 1
-  while read -r name size sum rest; do
-    if ! [[ $name =~ $FILE_RE ]] || ! [[ $size =~ ^[0-9]+$ ]] || [ -n "$rest" ]; then continue; fi
-    # A third word is the file's SHA-256, and nothing else: a file is not put back on the
-    # word of a line that cannot be read, and that is said.
-    if [ -n "$sum" ] && ! [[ $sum =~ ^[0-9a-f]{64}$ ]]; then
-      log "ERROR: the line for $name in ${list##*/} cannot be read: what follows its size is not a SHA-256"
+  if ! said=$(sh "$PAIRS" verify "$DIR" "$list" 2>&1); then
+    printf '%s\n' "$said"
+    log "ERROR: ${DUMP_FILE##*/} cannot be put back as it is: see the lines above (a copy that is missing or is not the file the backup names, or a line that cannot be read). NOTHING was put back, and $FILES is as it was"
+    return 1
+  fi
+  printf '%s\n' "$said"
+  if [ -f "${list%.files}.sha256" ]; then
+    while read -r sum name rest; do
+      if [ -n "$name" ]; then sums[${name#files/}]=$sum; fi
+    done <"${list%.files}.sha256"
+  fi
+  while read -r name size rest; do
+    # The list was read from end to end above: a line that is no line cannot come here, and
+    # is no reason to carry on if one does.
+    if ! [[ $name =~ $FILE_RE ]] || ! [[ $size =~ ^[0-9]+$ ]] || [ -n "$rest" ]; then
+      log "ERROR: a line of ${list##*/} cannot be read"
       missing=$((missing + 1))
       continue
     fi
+    sum=${sums[$name]:-}
     if [ -e "$FILES/$name" ]; then
       there=$((there + 1))
       continue
