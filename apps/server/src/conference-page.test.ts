@@ -130,7 +130,14 @@ const shown = async (who: Asker = {}, slug = K) => api(who, "GET", pageOf(slug))
 async function upload(
   who: Asker,
   bytes: Uint8Array,
-  opts: { description?: string | null; slug?: string; contentType?: string; query?: string } = {},
+  opts: {
+    description?: string | null;
+    slug?: string;
+    contentType?: string;
+    query?: string;
+    /** Another app than the one most of this file drives (the one on Postgres). */
+    app?: TestApp;
+  } = {},
 ) {
   const headers: Record<string, string> = {
     origin: ORIGIN,
@@ -141,7 +148,8 @@ async function upload(
   if (opts.description !== null) {
     headers["x-file-description"] = encodeURIComponent(opts.description ?? "A made-up picture");
   }
-  const res = await (who.internal ? t.internal : t.public).request(
+  const app = opts.app ?? t;
+  const res = await (who.internal ? app.internal : app.public).request(
     new Request(`http://local${pageOf(opts.slug ?? K)}/images${opts.query ?? ""}`, {
       method: "POST",
       headers,
@@ -1326,6 +1334,37 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
         expect(rows.every((r) => !JSON.stringify(r.draft).includes("A-REMOVED"))).toBe(true);
       }
       expect((await put(chairs.two, k.slug, rows[0]?.version ?? 1, "AFTERWARDS")).status).toBe(403);
+    });
+
+    it("two chairs each add a picture when the conference holds one fewer than it may: one is taken, and the other is told that the page holds all it can", async () => {
+      const k = await conference();
+      // All but one of the pictures a conference's page may hold: rows are enough here.
+      await pg.db.insert(pageImages).values(
+        Array.from({ length: PAGE.maxImages - 1 }, (_, i) => ({
+          conferenceId: k.id,
+          kind: "png",
+          bytes: 1,
+          width: 1,
+          height: 1,
+          description: "One of many",
+          storageName: `${(BigInt(run) * 1000n + BigInt(n) * 100n + BigInt(i)).toString(16).padStart(32, "0")}.png`,
+          sha256: "a".repeat(64),
+        })),
+      );
+      const png = await plainPicture("png", { width: 8, height: 8 }, "#123456");
+      const both = await Promise.all([
+        upload({ cookie: chairs.one }, png, { slug: k.slug, app: pg }),
+        upload({ cookie: chairs.two }, png, { slug: k.slug, app: pg }),
+      ]);
+      expect(both.map((r) => r.status).sort()).toEqual([201, 409]);
+      expect(both.find((r) => r.status === 409)?.json).toEqual({
+        error: "too_many_pictures",
+        max: PAGE.maxImages,
+      });
+      const held = await pg.db.select().from(pageImages).where(eq(pageImages.conferenceId, k.id));
+      expect(held).toHaveLength(PAGE.maxImages);
+      // The picture that was not taken left no file behind.
+      expect(readdirSync(files).filter((name) => !name.includes("-small"))).toHaveLength(1);
     });
 
     it("the migration's tables hold their own rules on Postgres: a picture's name is the app's own, and a page's version begins at one", async () => {

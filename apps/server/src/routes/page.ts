@@ -29,6 +29,7 @@ import { logNoRoom, readUpload } from "../services/files";
 import { cleanImage, ImageRefused } from "../services/images";
 import {
   countPageImages,
+  holdPage,
   loadPageRecord,
   pageImageFile,
   pageImageNameIsUsed,
@@ -224,6 +225,14 @@ export const pageRoutes = new Hono<AppEnv>()
         await deps.db.transaction(async (txRaw) => {
           const tx = txRaw as unknown as Db;
           const actor = await stillChair(tx, viewer, k.id);
+          // How many pictures the conference may hold is counted here, under the page's
+          // row: two chairs who each add one at the same moment are counted one after the
+          // other, and the one that would be over is refused. (Asked above too, before the
+          // file was read, so that a page that is full costs nobody an upload.)
+          await holdPage(tx, k.id, deps.now());
+          if ((await countPageImages(tx, k.id)) >= PAGE.maxImages) {
+            throw new Refusal(409, "too_many_pictures", { max: PAGE.maxImages });
+          }
           await tx.insert(pageImages).values({
             id,
             conferenceId: k.id,
