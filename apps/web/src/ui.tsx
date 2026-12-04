@@ -213,6 +213,36 @@ export function SectionHeading({ id, k, number }: { id: string; k: MessageKey; n
   );
 }
 
+/**
+ * The same heading with words a conference wrote (its own page, spec 06): in the reader's
+ * language, with its echo in the conference's other language where it has one.
+ */
+export function WrittenSectionHeading({
+  id,
+  text,
+  fallback,
+  number,
+}: {
+  id: string;
+  text: Record<string, string>;
+  fallback: string;
+  number?: string;
+}) {
+  return (
+    <div className="section-head">
+      <h2 id={id} tabIndex={-1}>
+        <Localized text={text} fallback={fallback} />
+        <LocalizedEcho text={text} />
+      </h2>
+      {number && (
+        <span className="section-number" aria-hidden="true">
+          {number}
+        </span>
+      )}
+    </div>
+  );
+}
+
 /** A mono micro-label above a block ("DATES", "VENUE"). */
 export function Eyebrow({ children }: { children: ReactNode }) {
   return <p className="eyebrow">{children}</p>;

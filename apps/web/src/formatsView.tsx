@@ -1,5 +1,5 @@
 import { effectiveBlindMode, localizeWithLang } from "@elochair/schema/pure";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Link, useLocation } from "react-router";
 import type { ConferenceDetail } from "./api";
 import { deadlineText } from "./format";
@@ -18,7 +18,7 @@ import {
 import { useT } from "./i18n";
 import { ProposalLanguages } from "./invitationParts";
 import { reviewKey } from "./labels";
-import { Localized, LocalizedEcho, Pair, SectionHeading, Stat } from "./ui";
+import { Localized, LocalizedEcho, Pair, SectionHeading, Stat, WrittenSectionHeading } from "./ui";
 
 /*
  * A call's formats on the conference's page, one at a time: the formats view of the design
@@ -39,10 +39,22 @@ export function FormatsView({
   detail,
   number,
   moveTo,
+  heading,
+  lead,
+  ownPage = false,
 }: {
   detail: ConferenceDetail;
   number: string;
   moveTo: (id: string) => void;
+  /** The heading in the conference's own words (its own page, spec 06); else the app's. */
+  heading?: Record<string, string>;
+  /** What stands between the heading and the formats: lines the page fills from the settings. */
+  lead?: ReactNode;
+  /**
+   * The conference's page is the call itself (spec 06): nothing here then leads to "the
+   * official call" (`website`), which would be this very page.
+   */
+  ownPage?: boolean;
 }) {
   const { lang, t } = useT();
   const { hash } = useLocation();
@@ -66,7 +78,12 @@ export function FormatsView({
 
   return (
     <section aria-labelledby="formats" className="formats-view" data-arrive-at-start>
-      <SectionHeading id="formats" k="confFormats" number={number} />
+      {heading ? (
+        <WrittenSectionHeading id="formats" text={heading} fallback={fb} number={number} />
+      ) : (
+        <SectionHeading id="formats" k="confFormats" number={number} />
+      )}
+      {lead}
       {c.formatsIntro && (
         <p className="formats-intro">
           <Localized text={c.formatsIntro} fallback={fb} />
@@ -75,7 +92,7 @@ export function FormatsView({
       )}
       <div className="formats-lead">
         <ProposalLanguages languages={c.languages} />
-        {c.website && (
+        {c.website && !ownPage && (
           <a className="block-link paired" href={c.website} rel="noreferrer">
             <Pair k="formatOfficial" mark="↗" />
           </a>
@@ -148,6 +165,7 @@ export function FormatsView({
             format={chosen}
             index={at}
             total={formats.length}
+            ownPage={ownPage}
             onStep={(step) => choose(steppedIndex(formats.length, at, step))}
           />
         </div>
@@ -171,12 +189,14 @@ function FormatPanel({
   format,
   index,
   total,
+  ownPage,
   onStep,
 }: {
   detail: ConferenceDetail;
   format: ListedFormat;
   index: number;
   total: number;
+  ownPage: boolean;
   onStep: (step: -1 | 1) => void;
 }) {
   const { lang, t } = useT();
@@ -267,7 +287,7 @@ function FormatPanel({
           <Pair k="inviteWindowClosed" />
         </p>
       )}
-      {action === "elsewhere" && c.website && (
+      {action === "elsewhere" && c.website && !ownPage && (
         <p className="actions">
           <a className="button secondary" href={c.website} rel="noreferrer">
             <Pair k="formatOfficial" />

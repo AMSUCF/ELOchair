@@ -42,7 +42,7 @@ import { FOOTER_SLOT, FocusPending, isSameView, Localized, PageHeading } from ".
 export function App() {
   return (
     <Routes>
-      <Route path="/" element={<Navigate to={`/${detectLang()}/`} replace />} />
+      <Route path="/" element={<ToVisitorLanguage />} />
       <Route path="/:lang" element={<Layout />}>
         <Route index element={<HomePage />} />
         <Route path="c/:slug" element={<ConferencePage />} />
@@ -72,6 +72,16 @@ export function App() {
       <Route path="*" element={<Navigate to={`/${detectLang()}/`} replace />} />
     </Routes>
   );
+}
+
+/**
+ * The site's address without a language: the same place under the visitor's language, with
+ * whatever the address asked for and named after it. A link that names a section of the
+ * conference's page ("/#dates", as people have published it) still leads to that section.
+ */
+function ToVisitorLanguage() {
+  const { search, hash } = useLocation();
+  return <Navigate to={`/${detectLang()}/${search}${hash}`} replace />;
 }
 
 function Layout() {
@@ -180,7 +190,7 @@ function Crashed() {
           {t("crashReload")}
         </button>
         <a className="button secondary" href={`/${lang}/`}>
-          {t("navConferences")}
+          {t("navFront")}
         </a>
       </p>
     </>
@@ -197,7 +207,7 @@ export function RootError() {
       <p role="alert">{translate(lang, "crashBody")}</p>
       <p>
         <a className="button" href={`/${lang}/`}>
-          {translate(lang, "navConferences")}
+          {translate(lang, "navFront")}
         </a>
       </p>
     </main>

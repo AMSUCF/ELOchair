@@ -150,13 +150,23 @@ export function InvitationHero({
               <Text text={c.invitation} fallback={fb} />
             </p>
           )}
-          {c.website && (
+          {/* A conference that has published a page of its own is its own call (spec 06):
+              the way to the call is then the way to that page, never to another site. */}
+          {detail.ownPage ? (
             <p className="actions">
-              <a className="button secondary" href={c.website} rel="noreferrer">
+              <Link className="button secondary" to={`/${lang}/c/${detail.slug}`}>
                 <Pair k="inviteCfp" />
-                <span aria-hidden="true">↗</span>
-              </a>
+              </Link>
             </p>
+          ) : (
+            c.website && (
+              <p className="actions">
+                <a className="button secondary" href={c.website} rel="noreferrer">
+                  <Pair k="inviteCfp" />
+                  <span aria-hidden="true">↗</span>
+                </a>
+              </p>
+            )
           )}
           {state === "closed" ? (
             <p className="invitation-closed">
