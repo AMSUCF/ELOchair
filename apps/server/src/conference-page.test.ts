@@ -1,7 +1,13 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ConferenceConfigInput, conferencePages, conferences, PAGE } from "@elochair/schema";
+import {
+  type ConferenceConfigInput,
+  conferencePages,
+  conferences,
+  PAGE,
+  type PageSeed,
+} from "@elochair/schema";
 import { and, eq, like } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runCli } from "./cli";
@@ -24,6 +30,7 @@ import {
 } from "./repo";
 import { type FileStore, openFileStore, smallNameOf } from "./services/fileStore";
 import { checkFiles } from "./services/files";
+import { loadPageSeed } from "./services/pageSeed";
 import { HIDDEN, jpegWithHiddenDetails, plainPicture } from "./test-images";
 import { call, makeTestApp, ORIGIN, personId, signIn, type TestApp } from "./testkit";
 
@@ -467,6 +474,44 @@ describe("the draft and the published page", () => {
     expect(published[1]?.details).toMatchObject({
       replaced: expect.stringMatching(/^[0-9a-f]{64}$/),
     });
+  });
+
+  it("publishes only a page that has its top and a way to start a proposal, says which is missing, and publishes one without the deadlines or the contact line", async () => {
+    const before = JSON.stringify((await shown()).json);
+    const text = { kind: "text", anchor: "call", body: body("ONLY-WORDS") };
+    const hero = (buttons: unknown[]) => ({ kind: "hero", anchor: "top", buttons });
+    const tried = async (sections: unknown[]) => {
+      // A draft may be anything on the way: it is the publish that is held to this.
+      const saved = await save({ sections });
+      expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+      return act("publish");
+    };
+    const none = await tried([text]);
+    expect(none).toMatchObject({
+      status: 422,
+      json: { error: "page_incomplete", missing: ["hero", "start"] },
+    });
+    const noStart = await tried([hero([]), text]);
+    expect(noStart).toMatchObject({
+      status: 422,
+      json: { error: "page_incomplete", missing: ["start"] },
+    });
+    const noTop = await tried([text, { kind: "formats", anchor: "submit" }]);
+    expect(noTop).toMatchObject({
+      status: 422,
+      json: { error: "page_incomplete", missing: ["hero"] },
+    });
+    // Nothing of the three was published.
+    expect(JSON.stringify((await shown()).json)).toBe(before);
+    expect(JSON.stringify((await shown()).json)).not.toContain("ONLY-WORDS");
+
+    // A top and one button that starts a proposal: no formats, no dates, no contact line.
+    const enough = await tried([hero([{ to: "start" }]), text]);
+    expect(enough.status, JSON.stringify(enough.json)).toBe(200);
+    expect(JSON.stringify((await shown()).json)).toContain("ONLY-WORDS");
+    // And the page the other tests expect is public again.
+    expect((await save(pageWith("DRAFTED-WORDS-THREE"))).status).toBe(200);
+    expect((await act("publish")).status).toBe(200);
   });
 
   it("leaves a chair who was removed meanwhile with nothing changed", async () => {
@@ -961,6 +1006,30 @@ describe("loading the page the repository holds into a conference that exists", 
     expect(logged).toHaveLength(2);
     expect(logged[1]?.details).toMatchObject({ by: "an-operator", published: true, sections: 16 });
     expect(logged[1]?.actorKind).toBe("system");
+  });
+
+  it("holds a page it would make public to what a chair's publish is held to: its top, and a way to start a proposal", async () => {
+    const k = await getConference(cli.db, "elo2027");
+    const store = cli.deps.files;
+    if (!k || !store) throw new Error("the conference and its files are there");
+    const before = await rowOf("elo2027");
+    const seed: PageSeed = {
+      page: {
+        sections: [
+          {
+            kind: "text",
+            anchor: "call",
+            body: { en: [{ type: "p", runs: [{ text: "ONLY-WORDS" }] }] },
+          },
+        ],
+      },
+      pictures: [],
+    };
+    const opts = { assets: files, overwrite: true, now: NOW, by: "a-test" };
+    await expect(loadPageSeed(cli.db, store, k, seed, { ...opts, publish: true })).rejects.toThrow(
+      /cannot be published as it is: it has no top of the page \(its first section\) and no way to start a proposal/,
+    );
+    expect(await rowOf("elo2027")).toEqual(before);
   });
 
   it("never replaces a page the chairs have changed since without being told to, and keeps what was public when it is", async () => {

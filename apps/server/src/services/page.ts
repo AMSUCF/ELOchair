@@ -7,6 +7,7 @@ import {
   PAGE,
   pageImageIds,
   pageProblems,
+  publishProblems,
 } from "@elochair/schema";
 import { and, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
 import { audit } from "../audit";
@@ -318,6 +319,10 @@ export async function publishPage(c: Change): Promise<void> {
     if (!draft) throw new Refusal(422, "invalid_page", { problems: [] });
     // Against the settings as they are now: a format or a language may have gone since.
     requireFits(draft, c.k, await heldImages(tx, c.k.id));
+    // The page takes the place of what the conference showed: it has its top, and a way to
+    // start a proposal, or it is not published (spec 06, §1.5). Which is missing is said.
+    const missing = publishProblems(draft);
+    if (missing.length > 0) throw new Refusal(422, "page_incomplete", { missing });
     const published = readStoredPage(row.published);
     if (published && canonical(published) === canonical(draft)) {
       throw new Refusal(409, "unchanged");

@@ -6,6 +6,7 @@ import {
   type PageSeed,
   pageImageIds,
   pageProblems,
+  publishProblems,
 } from "@elochair/schema";
 import { and, eq } from "drizzle-orm";
 import { audit } from "../audit";
@@ -147,6 +148,19 @@ export async function loadPageSeed(
       );
     }
 
+    // What is made public is held to what a chair's publish is held to.
+    const missing = opts.publish ? publishProblems(page) : [];
+    if (missing.length > 0) {
+      throw new PageNotLoaded(
+        `the page cannot be published as it is: it has no ${missing
+          .map((m) =>
+            m === "hero"
+              ? "top of the page (its first section)"
+              : "way to start a proposal (the formats, or a button that starts one)",
+          )
+          .join(" and no ")}. Load it without --publish, as a draft for the chairs to finish.`,
+      );
+    }
     const sha = pageSha256(page);
     const same = (other: ConferencePage | null) => other !== null && pageSha256(other) === sha;
     const result: PageLoad = {

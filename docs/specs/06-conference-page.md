@@ -99,6 +99,12 @@ Table `conference_pages`: one row a conference, with three pages.
 - **Start the draft again** from the published page.
 - **Two chairs.** Every change names the version of the row it was made on and is refused where the row has moved on (409 `stale`, with the version now): nobody's work is overwritten silently.
 - **Audit.** `page.draft_saved`, `page.published`, `page.previous_restored`, `page.draft_reset`, `page.picture_added`, `page.loaded` (§1.9), on the conference: the version, how many sections and pictures, and the SHA-256 of the page. Never a word of it.
+- **What a page needs to be published.** The chairs own the page and are trusted with what it says (the organizers' decision of 2026-12-04, on a review that asked for more to be required). Two things it must have, because it takes the place of what the conference showed before (`publishProblems` in `packages/schema/src/pageParts.ts`):
+  - **its top** (the `hero`), as its first section, once: it carries the page's one heading and its title;
+  - **a way to start a proposal**: the formats section, or a button that starts a proposal (to the Start page, or to a format's start form), wherever it stands.
+  - A publish without either is refused (422 `page_incomplete`, with which is missing), and the editor says in one sentence what to add. A draft may lack both on the way. `load-page --publish` is held to the same.
+  - **The key dates and the contact line are optional.** Where a page has none, the editor says so in a plain line before the chair publishes ("This page does not show the deadlines."), and publishes all the same (`publishNotes`).
+  - **A page with nothing on it** needs neither: publishing it is how a conference goes back to being shown as it was.
 - **A conference with no page of its own shows what it shows today** (spec 02 §1.10): one whose row is not there, whose published page is empty, or whose stored page this version cannot read.
 
 ### 1.6 What a page with a page of its own no longer shows

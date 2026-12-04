@@ -264,6 +264,40 @@ export const hasOwnPage = (page: Pick<ConferencePage, "sections"> | null | undef
   Boolean(page && page.sections.length > 0);
 
 /**
+ * What a page still needs before it can be published (spec 06, §1.5). The chairs own the page
+ * and are trusted with what it says; two things it must have all the same, because the page
+ * takes the place of what the conference showed before:
+ * - `hero`: its top, as its first section. It carries the page's one heading and its title.
+ * - `start`: a way to start a proposal: the formats, or a button that starts one.
+ * A page with nothing on it needs neither: publishing it is how a conference goes back to
+ * being shown as it was.
+ */
+export type PublishProblem = "hero" | "start";
+export function publishProblems(page: Pick<ConferencePage, "sections">): PublishProblem[] {
+  if (page.sections.length === 0) return [];
+  const problems: PublishProblem[] = [];
+  if (page.sections[0]?.kind !== "hero") problems.push("hero");
+  const starts =
+    page.sections.some((section) => section.kind === "formats") ||
+    pageButtons(page).some(({ button }) => button.to === "start" || button.to === "format");
+  if (!starts) problems.push("start");
+  return problems;
+}
+
+/**
+ * What a page that is about to be published does not show, of what the settings would fill
+ * in: the deadlines (`dates`) and whom to write to (`contact`). Both are the chairs' to leave
+ * out. It is said to them before they publish, and never refused.
+ */
+export type PublishNote = "dates" | "contact";
+export function publishNotes(page: Pick<ConferencePage, "sections">): PublishNote[] {
+  if (page.sections.length === 0) return [];
+  return (["dates", "contact"] as const).filter(
+    (kind) => !page.sections.some((section) => section.kind === kind),
+  );
+}
+
+/**
  * What a shared link and a search engine are told of a conference's page, in one language:
  * its title and one sentence. The sentence is the chairs' own (`description`), else the first
  * paragraph of the page's first text, else what the settings say the call welcomes
