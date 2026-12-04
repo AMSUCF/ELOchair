@@ -1203,25 +1203,31 @@ test.describe("conference settings", () => {
     });
     /**
      * No sideways scrolling at 320 pixels with the text at twice its size: the page as the
-     * proposal's owner has it. This session is a chair's, viewing as a test author, and the
-     * bar that says so (spec 04) keeps its button whole, which at this size is wider than
-     * the screen in Spanish and Portuguese: it is no part of an author's page, and is taken
-     * out of the measure.
+     * proposal's owner has it, and the bar that says whom the chair is viewing as (spec 04),
+     * which is part of the measure. (It used to be taken out of it: its button was wider
+     * than the screen at this size in Spanish and Portuguese, and the words that say who
+     * were pushed out of sight altogether; the user tests of 2026-12-04, problem 7.) The
+     * words are in sight, cut short if they must be and whole for a screen reader, and so is
+     * the whole of the way back.
      */
-    const expectFitsLargeText = async () => {
+    const expectFitsLargeText = async (viewingAs: string | null = "Test author 1") => {
       await chair.setViewportSize({ width: 320, height: 740 });
       await chair.evaluate(() => {
         document.documentElement.style.fontSize = "200%";
-        for (const bar of document.querySelectorAll<HTMLElement>(".acting-bar")) {
-          bar.style.display = "none";
-        }
       });
       await expectNoHorizontalScroll(chair);
+      if (viewingAs) {
+        const who = chair.locator(".acting-bar .acting-who");
+        await expect(who).toBeInViewport();
+        await expect(who).toContainText(viewingAs);
+        // Twelve characters' room at the least, at this size of text.
+        expect((await who.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(150);
+        await expect(chair.locator(".acting-bar .acting-return")).toBeInViewport({ ratio: 1 });
+      } else {
+        await expect(chair.locator(".acting-bar")).toBeHidden();
+      }
       await chair.evaluate(() => {
         document.documentElement.style.fontSize = "";
-        for (const bar of document.querySelectorAll<HTMLElement>(".acting-bar")) {
-          bar.style.display = "";
-        }
       });
       await chair.setViewportSize({ width: 390, height: 844 });
     };
@@ -1586,7 +1592,8 @@ test.describe("conference settings", () => {
     }
     await expectAccessibleInBothThemes(chair);
     await expectNoHorizontalScroll(chair);
-    await expectFitsLargeText();
+    // The chair as themselves: no bar.
+    await expectFitsLargeText(null);
     // What comes from the address a picture is read from is a picture to show or to save,
     // and never a page: by what the answer says of itself.
     const sent = await chair.request.get(`${api}/files/${fileOf("images")}`);

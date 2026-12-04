@@ -3242,6 +3242,50 @@ test("a chair finds the submissions, opens one and downloads both CSV files", as
     "A garden of forking links",
   ];
   for (const title of titles) await expect(page.getByRole("link", { name: title })).toBeVisible();
+
+  // The filters fit the narrowest screen with the text at twice its size: each is as wide as
+  // the page and no wider (the user tests of 2026-12-04, problem 7: the page was 481 pixels
+  // wide in a window of 320, and "Apply filters" was cut off).
+  const filters = page.getByRole("form", { name: "Filters" });
+  const searchBox = filters.getByLabel("Search titles");
+  const statusBox = filters.getByLabel("Status");
+  const applyFilters = filters.getByRole("button", { name: "Apply filters" });
+  await expectFitsLargeText(page);
+  // They are kept in the page's address (problem 9): a filtered list can be reloaded,
+  // bookmarked and sent to a co-chair. The search minds neither capitals nor accents.
+  await statusBox.selectOption({ label: "All" });
+  await searchBox.fill("PO\u00C9MS that");
+  await applyFilters.click();
+  await expect(page).toHaveURL(
+    new RegExp(`/en/c/${CALL}/submissions\\?status=all&q=PO%C3%89MS\\+that$`),
+  );
+  // The same page, listing something else: the focus stays on the button that was pressed.
+  await expect(applyFilters).toBeFocused();
+  await expect(page.getByRole("link", { name: "Poems that read their readers" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Panel on platforms" })).toHaveCount(0);
+  // The two exports are of what the address shows.
+  await expect(page.getByRole("link", { name: "Download proposals (CSV)" })).toHaveAttribute(
+    "href",
+    /\/submissions\.csv\?q=PO%C3%89MS\+that$/,
+  );
+  // Loaded again, and opened in another tab as a co-chair would open a link they were sent:
+  // the same list, with the controls saying what it is filtered by.
+  await page.reload();
+  await expect(page.getByRole("link", { name: "Poems that read their readers" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Panel on platforms" })).toHaveCount(0);
+  await expect(searchBox).toHaveValue("PO\u00C9MS that");
+  await expect(statusBox).toHaveValue("");
+  await expectFitsLargeText(page);
+  const coChairs = await page.context().newPage();
+  await coChairs.goto(page.url());
+  await expect(coChairs.getByRole("link", { name: "Poems that read their readers" })).toBeVisible();
+  await expect(coChairs.getByRole("link", { name: "Panel on platforms" })).toHaveCount(0);
+  await expect(coChairs.getByLabel("Search titles")).toHaveValue("PO\u00C9MS that");
+  await coChairs.close();
+  // An address that asks for what is no status and no format is the list as it opens.
+  await page.goto(`/en/c/${CALL}/submissions?status=nonsense&type=Not%20A%20Key`);
+  await expect(statusBox).toHaveValue("submitted");
+  for (const title of titles) await expect(page.getByRole("link", { name: title })).toBeVisible();
   // Problems are named in the interface language, never as codes (the panel is a person short).
   const card = (title: string) =>
     page.locator("ul.cards > li").filter({ has: page.getByRole("link", { name: title }) });

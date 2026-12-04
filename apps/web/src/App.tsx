@@ -37,7 +37,7 @@ import { TestUsersPage } from "./pages/TestUsers";
 import { VerifyPage } from "./pages/Verify";
 import { FrameMenu, type Menu, sessionChanged, useMenu, useSessionElsewhere } from "./session";
 import { PageRestart } from "./signIn";
-import { FOOTER_SLOT, FocusPending, Localized, PageHeading } from "./ui";
+import { FOOTER_SLOT, FocusPending, isSameView, Localized, PageHeading } from "./ui";
 
 export function App() {
   return (
@@ -302,6 +302,7 @@ function Shell() {
   const focusPending = useRef(false);
   const lastKey = useRef(location.key);
   const lastPage = useRef(location.pathname + location.search);
+  const lastPath = useRef(location.pathname);
   // slug is only set on /c/:slug routes; dressed is undefined for a plain conference, and on
   // home, which says itself whose identity it wears while it is an invitation (Home.tsx).
   const dressed = slug ? dressedAs(slug) : undefined;
@@ -314,11 +315,15 @@ function Shell() {
   // reader and keyboard users land on the new content. Set during render, before child effects.
   // A move to another part of the same page ("#formats") is not a new page: the page takes
   // people to that part itself, and its heading stays out of it.
+  // Nor is a page that only lists something else under the same address (the filters of the
+  // chairs' list, kept in the address: SAME_VIEW): the focus stays where the person is working.
   if (lastKey.current !== location.key) {
     const page = location.pathname + location.search;
-    if (page !== lastPage.current || !location.hash) focusPending.current = true;
+    const sameView = isSameView(location.state) && location.pathname === lastPath.current;
+    if (!sameView && (page !== lastPage.current || !location.hash)) focusPending.current = true;
     lastKey.current = location.key;
     lastPage.current = page;
+    lastPath.current = location.pathname;
   }
 
   useEffect(() => {

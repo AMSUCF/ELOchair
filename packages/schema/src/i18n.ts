@@ -19,4 +19,4 @@ export const LocalizedText = z.record(
 );
 export type LocalizedText = z.infer<typeof LocalizedText>;
 
-export { localize, localizeWithLang } from "./text";
+export { localize, localizeWithLang, searchFold } from "./text";

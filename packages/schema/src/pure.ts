@@ -127,7 +127,7 @@ export {
   testAddress,
   testAuthorKey,
 } from "./testPeople";
-export { localize, localizeWithLang } from "./text";
+export { localize, localizeWithLang, searchFold } from "./text";
 export {
   type SubmissionIssue,
   sizeIssues,

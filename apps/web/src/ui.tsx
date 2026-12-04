@@ -22,6 +22,17 @@ import { statusKey } from "./labels";
 export const FocusPending = createContext<RefObject<boolean> | null>(null);
 
 /**
+ * What a page hands the router when it changes its own address without becoming another page:
+ * the chairs' list of proposals keeps its filters there. The shell then leaves the focus where
+ * it is, on the control that was used, as it did when the filters were in the page alone.
+ */
+export const SAME_VIEW = { sameView: true } as const;
+export const isSameView = (state: unknown): boolean =>
+  typeof state === "object" &&
+  state !== null &&
+  (state as { sameView?: unknown }).sameView === true;
+
+/**
  * The page's h1: names the document (title) and receives focus after navigation. With
  * `focusOnMount` it takes focus when it appears even without a navigation (an error page that
  * replaces a page whose heading already had focus).

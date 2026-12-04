@@ -28,3 +28,17 @@ export function localizeWithLang(
     keys[0];
   return pick ? { text: text[pick] ?? "", lang: pick } : { text: "", lang };
 }
+
+/**
+ * Text as a search compares it: without accents and other marks on letters, and without
+ * capitals, so that "ecras" finds "ecr\u00E3s", "poesia" finds "Poes\u00EDa" and "LEITURA" finds
+ * "Leitura", in whichever language a title is written. Both sides of a comparison are folded
+ * (the words that were typed and the text they are looked for in). A letter that is one of its
+ * own in an alphabet and has no mark to take off ("\u00F8", "\u00DF") stays what it is.
+ */
+export function searchFold(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase();
+}

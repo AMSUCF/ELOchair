@@ -612,17 +612,21 @@ summary {
 /*
  * "View as" (spec 04): one line at the top of every page while a chair's session is a test
  * person's. It stays in view when the page scrolls, in the colours of a notice, with the way
- * back at its end. Who and where are cut short where they do not fit; the button stays whole.
- * Empty (nobody is viewing as anyone), it takes no room.
+ * back at its end. Who and where are cut short where they do not fit, and never give way
+ * altogether: with large text on a narrow screen the button goes on a line of its own, under
+ * them. Empty (nobody is viewing as anyone), it takes no room.
  */
 .acting-bar {
   position: sticky;
   top: 0;
   z-index: 20;
   display: flex;
+  /* Who is being viewed as is never pushed out of sight by the way back: where the two do not
+     fit side by side (a narrow screen with large text), the button goes under the words. */
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 0 8px;
   padding: 2px max(8px, env(safe-area-inset-right)) 2px max(16px, env(safe-area-inset-left));
   background: var(--notice-bg);
   color: var(--notice-text);
@@ -633,7 +637,11 @@ summary {
   display: none;
 }
 
+/* The words that say who: always some of them in sight (twelve characters at least before the
+   button gives way), cut short with an ellipsis where they are longer than their line. The
+   whole text is in the page for a screen reader. */
 .acting-who {
+  flex: 1 1 12ch;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -641,7 +649,9 @@ summary {
 }
 
 .acting-return {
-  flex: none;
+  flex: 0 1 auto;
+  max-width: 100%;
+  margin-inline-start: auto;
   min-height: var(--touch);
   padding: 0 12px;
   border: 0;
