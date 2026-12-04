@@ -26,6 +26,7 @@ import { MePage } from "./pages/Me";
 import { MyPage } from "./pages/My";
 import { MyReviewsPage } from "./pages/MyReviews";
 import { NotFoundPage } from "./pages/NotFound";
+import { PageEditorPage, PagePreviewPage } from "./pages/PageEditor";
 import { PeoplePage } from "./pages/People";
 import { RoleInvitationPage } from "./pages/RoleInvitation";
 import { SettingsPage } from "./pages/Settings";
@@ -57,6 +58,8 @@ export function App() {
           <Route path="c/:slug/manage" element={<ManagePage />} />
           <Route path="c/:slug/submissions" element={<SubmissionsPage />} />
           <Route path="c/:slug/settings" element={<SettingsPage />} />
+          <Route path="c/:slug/page" element={<PageEditorPage />} />
+          <Route path="c/:slug/page/preview" element={<PagePreviewPage />} />
           <Route path="c/:slug/test-users" element={<TestUsersPage />} />
           <Route path="c/:slug/people" element={<PeoplePage />} />
           <Route path="c/:slug/assignments" element={<AssignmentsPage />} />
@@ -148,7 +151,9 @@ function pathIn(lang: string, pathname: string, search: string): string {
  * that wears a distinct identity (see docs/design/visual-identity.md). An undressed conference's
  * page renders with no hero/band at all, the same as every other plain page.
  */
-const hasHero = (pathname: string) => /^\/(?:c\/[^/]+\/?)?$/.test(withoutLang(pathname) || "/");
+const hasHero = (pathname: string) =>
+  // The preview of a conference's page is drawn as the page is (spec 06, step 2).
+  /^\/(?:c\/[^/]+(?:\/page\/preview)?\/?)?$/.test(withoutLang(pathname) || "/");
 
 /** Slow glow fields and contour lines behind the header and hero. Decoration only. */
 function BandArt() {

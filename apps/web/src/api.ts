@@ -104,6 +104,73 @@ export type PublicPage = {
   pictures: Record<string, { width: number; height: number }>;
 };
 
+/** A picture of a conference's page as its chairs are shown it in the editor. */
+export type PageImageView = {
+  id: string;
+  kind: string;
+  bytes: number;
+  width: number;
+  height: number;
+  /** What was written of it when it was added. */
+  description: string;
+  addedAt: string;
+  /** Where it is used: on the draft, on the public page, on the one before. */
+  draft: boolean;
+  published: boolean;
+  previous: boolean;
+};
+
+/** The editor's view of a conference's page (spec 06): for its chairs, in person. */
+export type PageDraft = {
+  /** Every change names the version it was made on; a change on an older one is refused. */
+  version: number;
+  draft: ConferencePage;
+  published: ConferencePage | null;
+  hasPrevious: boolean;
+  publishedAt: string | null;
+  draftSavedAt: string | null;
+  draftIsPublished: boolean;
+  images: PageImageView[];
+};
+
+/**
+ * Add a picture to a conference's page: the file as the body, and what it shows in a header
+ * (never in the address, which is logged on the way). Like `api`, it never throws.
+ */
+export async function uploadPagePicture(args: {
+  slug: string;
+  description: string;
+  file: Blob;
+}): Promise<
+  ApiResult<Pick<PageImageView, "id" | "kind" | "bytes" | "width" | "height" | "description">>
+> {
+  try {
+    const res = await fetch(`/api/conferences/${args.slug}/page/images`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        // The server takes this one kind of body for an upload, whatever the file is.
+        "content-type": "application/octet-stream",
+        "x-file-description": encodeURIComponent(args.description),
+        ...siteLanguageHeader(),
+      },
+      body: args.file,
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok) return { ok: true, status: res.status, data };
+    const body = (data as Record<string, unknown> | null) ?? null;
+    return {
+      ok: false,
+      status: res.status,
+      error: (body?.error as string | undefined) ?? "error",
+      issues: Array.isArray(body?.issues) ? (body.issues as Issue[]) : [],
+      body,
+    };
+  } catch {
+    return { ok: false, status: 0, error: "network", issues: [], body: null };
+  }
+}
+
 /** Where a picture of a conference's page is read from. "small" is its small copy. */
 export const pageImageAddress = (slug: string, imageId: string, size?: "small") =>
   `/api/conferences/${slug}/page/images/${imageId}${size ? "?size=small" : ""}`;

@@ -744,6 +744,29 @@ describe("the front address and what a shared link is told", () => {
     }
   });
 
+  it("lets the app frame the preview of a conference's page, and nothing else of the app be framed by anything", async () => {
+    const policy = async (path: string) =>
+      (await t.public.request(path)).headers.get("content-security-policy") ?? "";
+    for (const lang of ["en", "es", "pt"]) {
+      expect(await policy(`/${lang}/c/${K}/page/preview`)).toContain("frame-ancestors 'self'");
+    }
+    for (const path of [
+      "/",
+      "/en/",
+      `/en/c/${K}`,
+      `/en/c/${K}/page`,
+      `/en/c/${K}/page/preview/more`,
+      `/xx/c/${K}/page/preview`,
+      `/api/conferences/${K}/page`,
+      "/api/me/menu",
+    ]) {
+      expect(await policy(path), path).toContain("frame-ancestors 'none'");
+    }
+    // A write to the same address is no document, and is framed by nothing.
+    const posted = await t.public.request(`/en/c/${K}/page/preview`, { method: "POST" });
+    expect(posted.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+  });
+
   it("escapes whatever the chairs typed", async () => {
     const typed = `</title><script>alert("x")</script> & 'quotes' $& $1`;
     expect((await save(pageWith("x", undefined, { description: line(typed) }))).status).toBe(200);

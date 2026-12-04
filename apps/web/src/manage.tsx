@@ -6,7 +6,8 @@ import { FrameMenu } from "./session";
 
 /*
  * The management pages of a conference, and the one menu they share (spec 03, §1.9):
- * Manage conference · Submissions · Assignments · Decisions · People · Settings · Test users.
+ * Manage conference · Submissions · Assignments · Decisions · People · Settings · Conference
+ * page · Test users.
  *
  * It is navigation only. Each page asks the server what the person may see and do there, and
  * says so when the answer is no: the menu leaves out the pages a track chair cannot open, so
@@ -33,6 +34,8 @@ const PAGES: { at: string; name: MessageKey; chairsOnly: boolean }[] = [
   { at: "decisions", name: "manageDecisionsLink", chairsOnly: true },
   { at: "people", name: "managePeopleLink", chairsOnly: true },
   { at: "settings", name: "manageSettingsLink", chairsOnly: true },
+  // The conference's own page: the call, in sections (spec 06).
+  { at: "page", name: "managePageLink", chairsOnly: true },
   // The conference's test people, and what they made (spec 04).
   { at: "test-users", name: "testUsersTitle", chairsOnly: true },
 ];

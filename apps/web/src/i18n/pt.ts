@@ -2,6 +2,7 @@ import { assignmentsPt } from "./assignments.pt";
 import { decisionsPt } from "./decisions.pt";
 import { emailsPt } from "./emails.pt";
 import type { Messages } from "./en";
+import { pagePt } from "./page.pt";
 import { peoplePt } from "./people.pt";
 import { reviewsPt } from "./reviews.pt";
 import { settingsPt } from "./settings.pt";
@@ -12,6 +13,7 @@ export const pt: Messages = {
   ...submissionPt,
   ...settingsPt,
   ...peoplePt,
+  ...pagePt,
   ...assignmentsPt,
   ...decisionsPt,
   ...reviewsPt,

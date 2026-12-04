@@ -67,11 +67,14 @@ export function OwnPage({
   page,
   pictures,
   moveTo,
+  title,
 }: {
   detail: ConferenceDetail;
   page: ConferencePage;
   pictures: PublicPage["pictures"];
   moveTo: (id: string) => void;
+  /** What the browser's tab is called, where it is not the page itself (the preview). */
+  title?: string;
 }) {
   const ctx: Ctx = { detail, pictures, moveTo };
   const [first, ...rest] = page.sections;
@@ -83,6 +86,7 @@ export function OwnPage({
       <PageHero
         ctx={ctx}
         hero={hero}
+        title={title}
         menu={<PageMenu sections={page.sections} config={detail.config} />}
       />
       <Sheet wide>
@@ -154,10 +158,12 @@ function PageHero({
   ctx,
   hero,
   menu,
+  title: tab,
 }: {
   ctx: Ctx;
   hero: Extract<PageSection, { kind: "hero" }> | null;
   menu: ReactNode;
+  title?: string;
 }) {
   const { lang, t } = useT();
   const { detail } = ctx;
@@ -183,7 +189,7 @@ function PageHero({
       {/* The theme is the headline, as on the call; the conference is named in the line above
           it and in the document's title. */}
       <PageHeading
-        title={theme.text === title ? title : `${title}: ${theme.text}`}
+        title={tab ?? (theme.text === title ? title : `${title}: ${theme.text}`)}
         className={short ? "headline" : "headline long"}
       >
         <span lang={theme.lang.split("-")[0] === lang ? undefined : theme.lang}>

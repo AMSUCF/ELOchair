@@ -1,6 +1,6 @@
 # Spec 06: The conference's own page
 
-Status: step 1 built (the page, its pictures, the front address). Steps 2 and 3 (the editor, the look) follow in their own pull requests and are described in §5.
+Status: steps 1 and 2 built (the page, its pictures, the front address; the editor). Step 3 (the look) follows in its own pull request and is described in §5.
 
 ## Why
 
@@ -212,7 +212,7 @@ Then:
 ## 5. Steps
 
 1. **The page** (this pull request): the sections, the pictures, the draft and the published page on the server, the public page, the front address, what a shared link is told, ELO 2027's page and the command that loads it.
-2. **The editor**: "Manage conference → Conference page". The sections in order, each with Edit, Move up, Move down and Remove; "Add a section" by kind, in plain words; a form for each section, with a box per language and a few buttons for bold, italic, a list and a link; a picture chosen from the device with its description; a preview of the draft in each language, phone and wide; Publish with a summary of what changed; "Bring back the previous page". The routes it needs are those of §1.11, built in step 1.
+2. **The editor** (built; §7): "Manage conference → Conference page".
 3. **The look**: settings for a conference's accent colour in the light and the dark theme, a pair of fonts from a short list the app ships, and a header picture or logo, each checked for contrast before it is saved.
 
 ## 6. ELO 2027's page and the chairs' draft
@@ -223,3 +223,21 @@ The repository's page has the draft's sections in the draft's order, its words i
 - **One language at a time**, with the echo on headings, labels and buttons. No Portuguese was written: a reader of the Portuguese site is shown the English.
 - **Its links to itself** (the menu, "Read the call") are links to sections; "Submit a proposal" and "Submit your proposal" start a proposal here.
 - **Not carried:** the photographs of the committee (the section takes pictures; none are in the repository), the timer in the footer, and the draft's own footer, which is the site's here.
+
+## 7. The editor (step 2)
+
+"Manage conference → Conference page" (`/:lang/c/:slug/page`), for the conference's chairs in person. One sentence at the top says what it is, and that nothing is public until "Publish".
+
+- **The sections of the draft, in order.** Each is named by its heading (else its name in the menu, else its kind and anchor), with its kind and its anchor under it, and has **Edit**, **Move up**, **Move down** and **Remove**. Nothing is dragged. A move is said aloud and leaves the focus on the button, to be pressed again. The top of the page stays at the top. Remove asks first.
+- **"Add a section"** offers the kinds in plain words; a kind a page has once is offered while the page has none. A new section goes to the end (the top of the page, to the top) and is then moved.
+- **Every change is saved in the draft at once**: a section's form by its button, a move and a removal as they are made. Saved is not public. There is no "save the page".
+- **A section's form** has, for every text, **one box for each language** the conference's texts can be shown in, the main language marked as required. A body of text is typed as plain words; over each box four buttons put in the marks for **bold**, *italic*, a link and an item of a list (`**bold**`, `*italic*`, `[words](https://…)`, a line that begins `- ` or `1. `). The marks are how a text is *typed*; what is kept and sent is the page's own data (§1.2), read from the box and written back to it by `apps/web/src/pageText.ts`. A mark that is not closed is the character it is, and nothing typed in a box is ever HTML. Things of which a section has several (buttons, logos, cards, lines, people, links, dates) are each in a box of its own with Move up, Move down, Remove and "Add".
+- **Links are checked** before anything is sent, and said at their box with the address that was typed: a link begins with `https://`, or is `mailto:` and an address.
+- **A picture** is chosen from the device and added with what it shows, or chosen among the pictures the conference has added. What was written of it is where its text alternative begins, in the main language. What the server refuses of a file is said in the sentences a proposal's pictures have.
+- **What is wrong is said at its field** (a text without the main language, an anchor that is taken, a list whose languages have different numbers of items), the focus goes to the first such field, and nothing is sent. The server decides all the same.
+- **Unsaved text is kept** in the browser like every form's writing (`useUnsaved`), under the section's own address on the page, and put back on the next visit with a line that says so and "Discard unsaved changes". Only a form of the same kind and shape is put back.
+- **Two chairs.** A save names the version of the page it was made on. Where another chair has changed the page meanwhile, nothing is saved over theirs: the page says so, what was typed stays in its form, and "Load the page as it is now" reads the page again, after which the form is saved on the page as it then is.
+- **The preview** is the draft as a visitor will see it: the page a visitor gets, drawn from the draft, in a frame of the site's own at a phone's width or as wide as the editor, in each of the site's languages, and on a page of its own (`/:lang/c/:slug/page/preview`). That document alone may be framed, and only by the app itself (`frame-ancestors 'self'`; every other answer keeps `'none'`). A line over it says that it is not public.
+- **Publish** first says what it would change on the public page, section by section (added, removed, changed, moved; and what a shared link shows), or, for a conference with no page yet, that the draft becomes its page. **"Bring back the previous page"** and **"Start the draft again from the public page"** each ask first.
+- **"For shared links and search engines"**: one sentence about the conference, per language, and the picture a shared link shows, chosen among the pictures the page uses (§1.8).
+- **Keyboard and screen reader**: every control is a button, a box or a choice with a label; a group of boxes has a legend; what happened is said in one status line that takes the focus; a confirmation's first button takes the focus; nothing needs a pointer.

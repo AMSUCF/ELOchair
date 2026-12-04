@@ -2,6 +2,7 @@ import { assignmentsEs } from "./assignments.es";
 import { decisionsEs } from "./decisions.es";
 import { emailsEs } from "./emails.es";
 import type { Messages } from "./en";
+import { pageEs } from "./page.es";
 import { peopleEs } from "./people.es";
 import { reviewsEs } from "./reviews.es";
 import { settingsEs } from "./settings.es";
@@ -12,6 +13,7 @@ export const es: Messages = {
   ...submissionEs,
   ...settingsEs,
   ...peopleEs,
+  ...pageEs,
   ...assignmentsEs,
   ...decisionsEs,
   ...reviewsEs,

@@ -1,6 +1,7 @@
 import { assignmentsEn } from "./assignments.en";
 import { decisionsEn } from "./decisions.en";
 import { emailsEn } from "./emails.en";
+import { pageEn } from "./page.en";
 import { peopleEn } from "./people.en";
 import { reviewsEn } from "./reviews.en";
 import { settingsEn } from "./settings.en";
@@ -11,6 +12,7 @@ export const en = {
   ...submissionEn,
   ...settingsEn,
   ...peopleEn,
+  ...pageEn,
   ...assignmentsEn,
   ...decisionsEn,
   ...reviewsEn,

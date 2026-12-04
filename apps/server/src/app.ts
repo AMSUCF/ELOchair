@@ -33,6 +33,9 @@ import { testPeopleRoutes } from "./routes/testPeople";
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
+/** The address of the preview of a conference's page, in each language of the site. */
+const PREVIEW_DOCUMENT = /^\/(?:en|es|pt)\/c\/[^/]+\/page\/preview\/?$/;
+
 function clientIp(c: Parameters<MiddlewareHandler<AppEnv>>[0], trustProxy: boolean): string {
   if (trustProxy) {
     const fwd = c.req.header("x-forwarded-for")?.split(",")[0]?.trim();
@@ -193,6 +196,21 @@ export function createApp(deps: Deps, exposure: Exposure) {
       // Set after the headers every answer gets (which say "same-origin"): a public picture
       // may be shown by whoever previews a link to the page.
       c.res.headers.set("Cross-Origin-Resource-Policy", "cross-origin");
+    }
+  });
+
+  // The preview of a conference's page (spec 06, step 2) is shown inside the editor, in a
+  // frame: the draft as a visitor will see it, at a phone's width or a wide screen's. Its
+  // document, and no other answer of the app, may be framed, and only by the app itself.
+  app.use("*", async (c, next) => {
+    await next();
+    if (c.req.method !== "GET" || !PREVIEW_DOCUMENT.test(c.req.path)) return;
+    const policy = c.res.headers.get("Content-Security-Policy");
+    if (policy?.includes("frame-ancestors 'none'")) {
+      c.res.headers.set(
+        "Content-Security-Policy",
+        policy.replace("frame-ancestors 'none'", "frame-ancestors 'self'"),
+      );
     }
   });
 
