@@ -476,6 +476,43 @@
   max-width: 46rem;
 }
 
+/* What is saved now beside what was typed, box by box. */
+.page-underneath ul {
+  margin: 0;
+  padding-left: 1.2em;
+  display: grid;
+  gap: 12px;
+}
+
+.page-underneath dl {
+  margin: 4px 0 0;
+  display: grid;
+  gap: 2px;
+}
+
+.page-underneath dt {
+  font-size: 0.875rem;
+}
+
+.page-underneath dd {
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.page-underneath-choices {
+  display: grid;
+  gap: 12px;
+}
+
+.page-underneath-choices button {
+  justify-self: start;
+}
+
 .page-preview-controls {
   display: flex;
   flex-wrap: wrap;

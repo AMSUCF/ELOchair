@@ -1,14 +1,19 @@
 import { ConferencePage, type ConferencePageInput, conferencePages } from "@elochair/schema";
 import { describe, expect, it } from "vitest";
 import {
+  buttonsLeadingTo,
   emptyForm,
   type FormContext,
+  formDifferences,
   freeAnchor,
   fromForm,
   pageChanges,
+  pathWords,
+  refusalWords,
   sameShape,
   sectionName,
   toForm,
+  valueWord,
 } from "./pageForm";
 
 const LANGS = ["en", "es", "pt"];
@@ -163,6 +168,192 @@ describe("a section as the editor's form holds it", () => {
     expect(theme && sectionName(theme, "es", "en")).toBe("Convocatoria");
     expect(theme && sectionName(theme, "pt", "en")).toBe("Call for Proposals");
     expect(hero && sectionName(hero, "en", "en")).toBeNull();
+  });
+});
+
+describe("a section that changed while its form was open", () => {
+  const theme = seed.sections.find((s) => s.anchor === "theme");
+  if (theme?.kind !== "text") throw new Error("the theme is text");
+  const saved = toForm(theme, LANGS);
+
+  it("has no difference from itself, and none is made up where a form was only opened", () => {
+    expect(formDifferences(saved, saved)).toEqual([]);
+    expect(formDifferences(saved, JSON.parse(JSON.stringify(saved)))).toEqual([]);
+  });
+
+  it("is told apart field by field: what is saved now, and what was typed, each by where it is in the form", () => {
+    if (saved.kind !== "text") throw new Error("text");
+    const yours = { ...saved, heading: { ...saved.heading, pt: "Uma chamada" }, part: true };
+    const theirs = { ...saved, heading: { ...saved.heading, en: "Changed by another chair" } };
+    expect(formDifferences(theirs, yours)).toEqual([
+      { path: "heading.en", saved: "Changed by another chair", yours: "Call for Proposals" },
+      { path: "heading.pt", saved: "", yours: "Uma chamada" },
+      { path: "part", saved: "false", yours: "true" },
+    ]);
+  });
+
+  it("tells apart lists of different lengths: what one side has and the other has not", () => {
+    const cards = emptyForm("cards", LANGS, []);
+    if (cards.kind !== "cards") throw new Error("cards");
+    const line = { text: { en: "Students", es: "", pt: "" }, amount: "US$ 50" };
+    const longer = { ...cards, cards: [{ ...cards.cards[0], lines: [line] }] } as typeof cards;
+    expect(formDifferences(cards, longer)).toEqual([
+      { path: "cards.0.lines.0.amount", saved: "", yours: "US$ 50" },
+      { path: "cards.0.lines.0.text.en", saved: "", yours: "Students" },
+    ]);
+    expect(formDifferences(longer, cards).map((d) => [d.path, d.saved, d.yours])).toEqual([
+      ["cards.0.lines.0.amount", "US$ 50", ""],
+      ["cards.0.lines.0.text.en", "Students", ""],
+    ]);
+  });
+});
+
+describe("where a box of a form is, and what it holds, in words", () => {
+  it("names each box as the form does, with the number of its item and its language", () => {
+    expect(pathWords("heading.en")).toEqual([{ key: "pageFieldHeading" }, { lang: "en" }]);
+    expect(pathWords("cards.0.lines.1.text.es")).toEqual([
+      { key: "pageFieldCards" },
+      { item: 1 },
+      { key: "pageFieldLines" },
+      { item: 2 },
+      { key: "pageFieldLineText" },
+      { lang: "es" },
+    ]);
+    // The same name is another box inside another: a button's words, a card's small label,
+    // what a person's link is called, what happens on a day.
+    expect(pathWords("label.pt")).toEqual([{ key: "pageFieldLabel" }, { lang: "pt" }]);
+    expect(pathWords("button.label.en")).toEqual([{ key: "pageFieldButtonLabel" }, { lang: "en" }]);
+    expect(pathWords("buttons.1.label.en").at(-2)).toEqual({ key: "pageFieldButtonLabel" });
+    expect(pathWords("cards.0.label.en").at(-2)).toEqual({ key: "pageFieldCardLabel" });
+    expect(pathWords("people.2.links.0.label").at(-1)).toEqual({ key: "pageFieldLinkLabel" });
+    expect(pathWords("people.2.image").at(-1)).toEqual({ key: "pageFieldPersonPicture" });
+    expect(pathWords("extra.0.label.en").at(-2)).toEqual({ key: "pageFieldWhat" });
+    // A list's items, and a row of logos' logos, are kept under the same name.
+    expect(pathWords("items.en", "list")).toEqual([{ key: "pageFieldItems" }, { lang: "en" }]);
+    expect(pathWords("items.0.name", "logos")).toEqual([
+      { key: "pageFieldLogos" },
+      { item: 1 },
+      { key: "pageFieldLogoName" },
+    ]);
+    expect(pathWords("description.es")).toEqual([{ key: "pageFieldDescription" }, { lang: "es" }]);
+  });
+
+  it("has a word for every box of every kind of section: none is told by its path", () => {
+    for (const section of seed.sections) {
+      const form = toForm(section, LANGS);
+      const other = emptyForm(section.kind, LANGS, []);
+      for (const { path } of formDifferences(form, other)) {
+        const words = pathWords(path, section.kind);
+        expect(words.length, path).toBeGreaterThan(0);
+        for (const word of words) {
+          if ("lang" in word) expect(LANGS, `${section.kind}: ${path}`).toContain(word.lang);
+        }
+      }
+    }
+  });
+
+  it("says what is not text in words: nothing, yes and no, where a button leads, a picture", () => {
+    expect(valueWord("heading.en", "")).toEqual({ key: "pageDiffNothing" });
+    expect(valueWord("heading.en", "true")).toEqual({ text: "true" });
+    expect(valueWord("part", "true")).toEqual({ key: "pageDiffYes" });
+    expect(valueWord("folded", "false")).toEqual({ key: "pageDiffNo" });
+    expect(valueWord("buttons.0.to", "section")).toEqual({ key: "pageButtonTo_section" });
+    expect(valueWord("image", "0123")).toEqual({ picture: "0123" });
+    expect(valueWord("preview", "0123")).toEqual({ picture: "0123" });
+  });
+});
+
+describe("what the editor says when the server does not take a change", () => {
+  const refused = (status: number, error: string, more: Record<string, unknown> = {}) =>
+    refusalWords({
+      status,
+      error,
+      issues: (more.issues as { path: string }[] | undefined) ?? [],
+      body: { error, ...more },
+    });
+
+  it("says 'try again in a moment' only of what a moment can change", () => {
+    expect(refusalWords({ status: 0, error: "network", issues: [], body: null })).toEqual({
+      key: "pageEditorFailed",
+    });
+    expect(refused(500, "error")).toEqual({ key: "pageEditorFailed" });
+    expect(refused(503, "error")).toEqual({ key: "pageEditorFailed" });
+    // A page the server refused will be refused again as it is: it says what was named.
+    expect(
+      refused(400, "invalid", {
+        issues: [
+          {
+            path: "sections.0.buttons.1.section",
+            message: "no section of the page has this anchor",
+          },
+          { path: "sections.0.buttons.1.section", message: "again" },
+        ],
+      }),
+    ).toEqual({ key: "pageEditorNotTaken", vars: { where: "sections.0.buttons.1.section" } });
+    expect(refused(400, "invalid")).toEqual({
+      key: "pageEditorNotTaken",
+      vars: { where: "invalid" },
+    });
+    expect(refused(409, "something_else")).toEqual({
+      key: "pageEditorNotTaken",
+      vars: { where: "something_else" },
+    });
+  });
+
+  it("tells apart someone else's change, a page that does not fit, one that is not complete, and no access", () => {
+    expect(refused(409, "stale")).toBe("stale");
+    expect(
+      refused(422, "invalid_page", { problems: [{ code: "a" }, { code: "a" }, { code: "b" }] }),
+    ).toEqual({
+      key: "pageEditorRefused",
+      vars: { n: 3, codes: "a, b" },
+    });
+    expect(refused(422, "page_incomplete", { missing: ["start"] })).toEqual({
+      key: "pageIncomplete_start",
+    });
+    expect(refused(422, "page_incomplete", { missing: ["hero"] })).toEqual({
+      key: "pageIncomplete_hero",
+    });
+    expect(refused(422, "page_incomplete", { missing: ["hero", "start"] })).toEqual({
+      key: "pageIncomplete_hero_start",
+    });
+    expect(refused(403, "forbidden")).toEqual({ key: "pageEditorNoAccess" });
+  });
+});
+
+describe("a section that a button leads to", () => {
+  it("is led to by the buttons of other sections that name its anchor: at the top of the page, and between sections", () => {
+    const made = page({
+      sections: [
+        {
+          kind: "hero",
+          anchor: "top",
+          buttons: [
+            { to: "start" },
+            { to: "section", section: "call", label: { en: "Read the call", es: "Leer" } },
+          ],
+        },
+        text("call", "The call."),
+        {
+          kind: "button",
+          anchor: "again",
+          button: { to: "section", section: "call", label: { en: "Up" } },
+        },
+        {
+          kind: "button",
+          anchor: "out",
+          button: { to: "section", section: "top", label: { en: "Top" } },
+        },
+      ],
+    });
+    expect(buttonsLeadingTo(made, "call").map((b) => [b.in.anchor, b.button.label?.en])).toEqual([
+      ["top", "Read the call"],
+      ["again", "Up"],
+    ]);
+    expect(buttonsLeadingTo(made, "top").map((b) => b.in.anchor)).toEqual(["out"]);
+    expect(buttonsLeadingTo(made, "out")).toEqual([]);
+    // A section's own button is no reason to keep the section.
+    expect(buttonsLeadingTo(made, "again")).toEqual([]);
   });
 });
 

@@ -24,6 +24,42 @@ export const pagePt: Record<keyof typeof pageEn, string> = {
   pageEditorSaved: "Guardado no rascunho. Só é público depois de publicar.",
   pageEditorFailed: "Não foi possível guardar. Nada foi alterado; tente de novo daqui a pouco.",
   pageEditorRefused: "A página não foi guardada: o servidor encontrou {n} problemas ({codes}).",
+  pageEditorNotTaken:
+    "A página não foi guardada: o servidor não a aceitou tal como está ({where}). Nada foi alterado, e guardar o mesmo outra vez terá a mesma resposta.",
+  pageIncomplete_hero:
+    "Esta página ainda não pode ser publicada: acrescente a secção «Topo da página», que leva o título da página.",
+  pageIncomplete_start:
+    "Esta página ainda não pode ser publicada: acrescente uma forma de começar uma proposta, seja a secção «Formatos» ou um botão que leve ao início de uma proposta.",
+  pageIncomplete_hero_start:
+    "Esta página ainda não pode ser publicada: acrescente a secção «Topo da página», e uma forma de começar uma proposta (a secção «Formatos», ou um botão que leve ao início de uma proposta).",
+  pagePublishNote_dates: "Esta página não mostra os prazos.",
+  pagePublishNote_contact: "Esta página não diz como escrever à organização.",
+  pageEditorRemoveLed: "«{name}» ainda não pode ser removida: um botão da página leva a ela.",
+  pageEditorRemoveLedBy: "O botão «{button}», em «{section}».",
+  pageEditorRemoveLedDo:
+    "Altere para onde leva esse botão, ou remova o botão, e depois remova esta secção.",
+  pageEditorRemoveLedEdit: "Editar «{section}»",
+  pageEditorClose: "Fechar",
+  pageReloaded: "A página está como está agora.",
+  pageSectionGone:
+    "Outra pessoa removeu «{name}» da página enquanto a editava. O que escreveu está abaixo, como uma secção nova: guarde-a para repor a secção, no fim da página.",
+  pageSectionGoneEmpty: "Outra pessoa removeu «{name}» da página enquanto a tinha aberta.",
+  pageUnderneathTitle: "Outra pessoa guardou isto enquanto o editava",
+  pageUnderneath:
+    "Nada foi substituído. Estas são as caixas em que o que está guardado agora difere do que escreveu. Escolha com qual continuar antes de guardar.",
+  pageUnderneathSaved: "Guardado agora",
+  pageUnderneathYours: "O que escreveu",
+  pageUnderneathKeep: "Continuar com o que escrevi",
+  pageUnderneathKeepHint: "Ao guardar, o que está guardado agora nestas caixas será substituído.",
+  pageUnderneathTake: "Usar o que está guardado agora",
+  pageUnderneathTakeHint: "O que escreveu aqui é descartado.",
+  pageUnderneathKept: "Continua com o que escreveu. Nada é substituído até guardar.",
+  pageUnderneathTaken: "As caixas têm agora o que está guardado.",
+  pageDiffNothing: "(nada)",
+  pageDiffYes: "Sim",
+  pageDiffNo: "Não",
+  pageDiffPicture: "Uma imagem: {name}",
+  pageDiffPictureGone: "Uma imagem que já não está entre as do congresso",
   pageEditorToFix: "Há {n} coisas a corrigir nesta secção. Cada uma é indicada no seu campo.",
   pageEditorAdd: "Acrescentar uma secção",
   pageEditorAddKind: "Tipo de secção",

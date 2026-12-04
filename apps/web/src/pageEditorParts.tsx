@@ -4,7 +4,14 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type PageImageView, pageImageAddress, uploadPagePicture } from "./api";
 import { fieldId } from "./forms";
 import { isLang, LANG_NAMES, type MessageKey, useT } from "./i18n";
-import type { ButtonForm, FormProblem, SectionForm, Typed } from "./pageForm";
+import {
+  type ButtonForm,
+  type FormProblem,
+  pathWords,
+  type SectionForm,
+  type Typed,
+  valueWord,
+} from "./pageForm";
 import { wrapSelection } from "./pageText";
 import { kindsText, refusalOfUpload } from "./pictures";
 
@@ -28,6 +35,110 @@ const kindKey = (kind: PageSectionKind): MessageKey => `pageKind_${kind}`;
 export const kindShortKey = (kind: PageSectionKind): MessageKey => `pageKindShort_${kind}`;
 const problemKey = (code: FormProblem["code"]): MessageKey => `pageProblem_${code}`;
 const languageName = (lang: string) => (isLang(lang) ? LANG_NAMES[lang] : lang);
+
+/**
+ * What is saved now beside what a chair typed, box by box, where someone else saved the same
+ * thing while they were editing it. Nothing is replaced until the chair has chosen: to go on
+ * with their own text (saving then replaces what is saved now, knowingly), or to take what is
+ * saved now (their text here is dropped).
+ */
+export function Underneath({
+  id,
+  kind,
+  differences,
+  images,
+  onKeep,
+  onTake,
+}: {
+  id: string;
+  kind?: PageSectionKind;
+  /** The boxes that differ; none where there is nothing to choose. */
+  differences: readonly { path: string; saved: string; yours: string }[];
+  images: readonly PageImageView[];
+  onKeep: () => void;
+  onTake: () => void;
+}) {
+  const { t } = useT();
+  // What was chosen is said where the choice was, and takes the focus the buttons had.
+  const [chose, setChose] = useState<{ text: string; n: number } | null>(null);
+  const line = useRef<HTMLParagraphElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each choice is said, also the same one twice
+  useEffect(() => {
+    line.current?.focus();
+  }, [chose]);
+  const choose = (act: () => void, said: MessageKey) => () => {
+    act();
+    setChose((was) => ({ text: t(said), n: (was?.n ?? 0) + 1 }));
+  };
+  const where = (path: string) =>
+    pathWords(path, kind)
+      .map((word) =>
+        "key" in word ? t(word.key) : "item" in word ? String(word.item) : languageName(word.lang),
+      )
+      .join(" \u00b7 ");
+  const held = (path: string, value: string) => {
+    const word = valueWord(path, value);
+    if ("text" in word) return word.text;
+    if ("key" in word) return t(word.key);
+    const picture = images.find((image) => image.id === word.picture);
+    return picture ? t("pageDiffPicture", { name: picture.description }) : t("pageDiffPictureGone");
+  };
+  if (differences.length === 0) {
+    return chose ? (
+      <p className="status-line" role="status" tabIndex={-1} ref={line}>
+        {chose.text}
+      </p>
+    ) : null;
+  }
+  return (
+    <section className="notice stack wide page-underneath" aria-labelledby={`${id}-title`}>
+      <h4 id={`${id}-title`} tabIndex={-1} data-focus="underneath">
+        {t("pageUnderneathTitle")}
+      </h4>
+      <p>{t("pageUnderneath")}</p>
+      <ul>
+        {differences.map((d) => (
+          <li key={d.path}>
+            <strong>{where(d.path)}</strong>
+            <dl>
+              <dt>{t("pageUnderneathSaved")}</dt>
+              <dd>{held(d.path, d.saved)}</dd>
+              <dt>{t("pageUnderneathYours")}</dt>
+              <dd>{held(d.path, d.yours)}</dd>
+            </dl>
+          </li>
+        ))}
+      </ul>
+      <div className="page-underneath-choices">
+        <div className="stack">
+          <button
+            type="button"
+            onClick={choose(onKeep, "pageUnderneathKept")}
+            aria-describedby={`${id}-keep`}
+          >
+            {t("pageUnderneathKeep")}
+          </button>
+          <p className="meta" id={`${id}-keep`}>
+            {t("pageUnderneathKeepHint")}
+          </p>
+        </div>
+        <div className="stack">
+          <button
+            type="button"
+            className="secondary"
+            onClick={choose(onTake, "pageUnderneathTaken")}
+            aria-describedby={`${id}-take`}
+          >
+            {t("pageUnderneathTake")}
+          </button>
+          <p className="meta" id={`${id}-take`}>
+            {t("pageUnderneathTakeHint")}
+          </p>
+        </div>
+      </div>
+    </section>
+  );
+}
 
 /** What is wrong at one field, said under it; nothing where nothing is. */
 export function Problems({ path, problems }: { path: string; problems: readonly FormProblem[] }) {
@@ -424,6 +535,11 @@ export function PictureField({
   const [refused, setRefused] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const chosen = images.find((image) => image.id === value);
+  // An upload can take a while, and the form is written in meanwhile. The picture is given
+  // to the form as it is when the upload ends, and never to the one that began it: that
+  // one would put back every box as it was then.
+  const added = useRef(onAdded);
+  added.current = onAdded;
 
   async function add() {
     if (busy) return;
@@ -452,7 +568,7 @@ export function PictureField({
     }
     // The form takes the new picture as its own (and, for a picture section, what was
     // written of it as the beginning of its text alternative).
-    onAdded({ ...res.data, addedAt: "", draft: false, published: false, previous: false });
+    added.current({ ...res.data, addedAt: "", draft: false, published: false, previous: false });
     setFile(null);
     setShows("");
     if (input.current) input.current.value = "";
