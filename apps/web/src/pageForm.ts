@@ -1,6 +1,6 @@
 import type { ConferencePage, PageButton, PageSection, PageSectionKind } from "@elochair/schema";
-import { anchorProblem, PAGE, type PageLinkProblem, pageLinkProblem } from "@elochair/schema/pure";
-import { readBody, readItems, writeBody, writeItems } from "./pageText";
+import { anchorProblem, PAGE, pageLinkProblem } from "@elochair/schema/pure";
+import { readBody, readItems, type TextProblem, writeBody, writeItems } from "./pageText";
 
 /*
  * A section of a conference's page as the editor's form holds it (spec 06, step 2), and the
@@ -67,7 +67,7 @@ export type FormProblem = {
     | "format_unknown"
     | "too_many";
   /** The address that cannot be a link, and why. */
-  link?: { address: string; problem: PageLinkProblem };
+  link?: TextProblem;
 };
 
 /** A text per language as boxes: each language of the form, "" where there is no text. */

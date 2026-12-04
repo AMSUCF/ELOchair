@@ -18,8 +18,12 @@ import { type PageLinkProblem, pageLinkProblem } from "@elochair/schema/pure";
  * backslash before a character makes it that character ("\*").
  */
 
-/** What is wrong with a link someone typed, and the address they typed. */
-export type TextProblem = { address: string; problem: PageLinkProblem };
+/**
+ * What is wrong with a link someone typed, and the address they typed. `brackets`: the
+ * address has a ")" that closes nothing, so it could not be read whole; inside an address a
+ * ")" is written %29.
+ */
+export type TextProblem = { address: string; problem: PageLinkProblem | "brackets" };
 
 const sameKind = (a: PageRun, b: PageRun) =>
   a.bold === b.bold && a.italic === b.italic && a.href === b.href;
@@ -72,12 +76,53 @@ function addressEnd(src: string, from: number): number {
   return -1;
 }
 
+/** Where the words right after a link stop being what an address could go on as. */
+const AFTER_ADDRESS = /[\s[\]*\\]/;
+
 /**
- * What some stars in a row do to the kind of the words after them. The writer closes what is
- * open (the italics, then the bold) before it opens what comes next, so the stars are read
- * the same way: as many as close what is open, and the rest open anew (one for italics, two
- * for bold, three for both). Stars that would open something and have no star after them to
- * close it are the characters they are.
+ * Where a ")" that closes nothing stands in what follows a link, from `from` up to the next
+ * space or mark: -1 where there is none. Brackets that close right after a link are the
+ * sentence's own ("(see [the page](https://example.org))"), and are skipped first.
+ */
+function strayBracket(src: string, from: number): number {
+  let i = from;
+  while (src[i] === ")") i += 1;
+  let depth = 0;
+  let last = -1;
+  for (; i < src.length && !AFTER_ADDRESS.test(src[i] as string); i++) {
+    if (src[i] === "(") depth += 1;
+    else if (src[i] === ")") {
+      if (depth === 0) last = i;
+      else depth -= 1;
+    }
+  }
+  return last;
+}
+
+/**
+ * Whether the address that ended just before `from` was cut short: what follows it has a ")"
+ * that closes nothing, as in `(https://example.org/a)b)`, where the first ")" was taken for
+ * the link's end. Returns where the address as typed really ends, or -1 where it was read
+ * whole.
+ */
+function cutShort(src: string, from: number): number {
+  const stray = strayBracket(src, from);
+  return stray === -1 ? -1 : stray + 1;
+}
+
+/**
+ * What a number of stars in a row turn on or off: one the italics, two the bold, three both.
+ * Words can be both, so marks nest: `*italic **bold** italic*` has bold words inside the
+ * italics. Four stars are two and five are one: that is what the writer's own stars come to
+ * where one run of words ends and the next begins (it closes what is open, then opens what
+ * comes next: the italics of `*a*` closed and bold italics opened is `*a****b***`, and the
+ * italics never stopped).
+ */
+const TURNS = [0, 1, 2, 3, 2, 1] as const;
+
+/**
+ * What some stars in a row do to the kind of the words after them. Stars that would open
+ * something and have no star after them to close it are the characters they are.
  */
 function stars(
   n: number,
@@ -85,18 +130,13 @@ function stars(
   italic: boolean,
   closable: boolean,
 ): { bold: boolean; italic: boolean; literal: number } {
-  const open = (bold ? 2 : 0) + (italic ? 1 : 0);
-  const opened = (count: number, from: { bold: boolean; italic: boolean }) => {
-    if (count === 0) return { ...from, literal: 0 };
-    if (!closable) return { ...from, literal: count };
-    if (count === 1) return { bold: from.bold, italic: true, literal: 0 };
-    if (count === 2) return { bold: true, italic: from.italic, literal: 0 };
-    return { bold: true, italic: true, literal: count - 3 };
-  };
-  if (n >= open) return opened(n - open, { bold: false, italic: false });
-  // Fewer than would close everything: one closes or opens the italics, two close the bold.
-  if (n === 1) return italic ? { bold, italic: false, literal: 0 } : opened(1, { bold, italic });
-  return { bold: false, italic, literal: 0 };
+  const turned = TURNS[n % TURNS.length] ?? 0;
+  const open = (bold ? 2 : 0) | (italic ? 1 : 0);
+  // What is open and named is closed; what is not open and named is opened, if it can be
+  // closed again. (As a number, what is opened is also how many stars open it.)
+  const opened = turned & ~open;
+  const now = (open & ~turned) | (closable ? opened : 0);
+  return { bold: (now & 2) !== 0, italic: (now & 1) !== 0, literal: closable ? 0 : opened };
 }
 
 /** One line of typed text as runs. `within` is the kind of the words around it. */
@@ -131,6 +171,16 @@ function readRuns(
       const end = close === -1 ? -1 : addressEnd(src, close + 2);
       if (end === -1) {
         words += ch;
+        continue;
+      }
+      // An address that was not read whole is no link at all: its reader would be sent to
+      // another address than the one that was typed.
+      const cut = cutShort(src, end + 1);
+      if (cut !== -1) {
+        flush();
+        problems.push({ address: src.slice(close + 2, cut).trim(), problem: "brackets" });
+        runs.push(...readRuns(src.slice(i + 1, close), problems, { bold, italic }));
+        i = cut - 1;
         continue;
       }
       const address = src.slice(close + 2, end).trim();
@@ -212,14 +262,36 @@ export function readItems(typed: string): { items: PageRun[][]; problems: TextPr
 /** Words as they are typed so that they are read back as these words and nothing else. */
 const typedWords = (text: string) => text.replace(/[\\*[\]]/g, (ch) => `\\${ch}`);
 
+/**
+ * An address as it is typed inside a link's brackets. One whose own brackets do not come in
+ * pairs would end the link too early when it is read back: its brackets are written %28 and
+ * %29, which is the same address.
+ */
+function typedAddress(href: string): string {
+  let depth = 0;
+  for (const ch of href) {
+    if (ch === "(") depth += 1;
+    else if (ch === ")") depth -= 1;
+    if (depth < 0) break;
+  }
+  return depth === 0 ? href : href.replace(/\(/g, "%28").replace(/\)/g, "%29");
+}
+
 /** Runs as they are typed. */
 export function writeRuns(runs: readonly PageRun[]): string {
-  return tidyRuns(runs)
-    .map((run) => {
+  const tidy = tidyRuns(runs);
+  return tidy
+    .map((run, at) => {
       let words = typedWords(run.text);
+      // Plain words right after a link, with a ")" that closes nothing: typed so that they
+      // are not read back as the rest of the link's address.
+      if (!run.href && !run.bold && !run.italic && tidy[at - 1]?.href) {
+        const stray = strayBracket(words, 0);
+        if (stray !== -1) words = `${words.slice(0, stray)}\\${words.slice(stray)}`;
+      }
       if (run.italic) words = `*${words}*`;
       if (run.bold) words = `**${words}**`;
-      return run.href ? `[${words}](${run.href})` : words;
+      return run.href ? `[${words}](${typedAddress(run.href)})` : words;
     })
     .join("");
 }

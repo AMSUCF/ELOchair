@@ -39,7 +39,9 @@ export function Problems({ path, problems }: { path: string; problems: readonly 
       {mine
         .map((p) =>
           p.code === "link"
-            ? t("pageProblem_link", { address: p.link?.address || "…" })
+            ? t(p.link?.problem === "brackets" ? "pageProblem_link_brackets" : "pageProblem_link", {
+                address: p.link?.address || "…",
+              })
             : t(problemKey(p.code)),
         )
         .join(" ")}

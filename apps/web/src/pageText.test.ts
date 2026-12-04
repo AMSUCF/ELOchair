@@ -68,6 +68,93 @@ describe("how a chair types a section's text", () => {
     ]);
   });
 
+  it("keeps bold inside italics and italics inside bold: words can be both", () => {
+    expect(readBody("*italic **bold** italic*").blocks).toEqual([
+      p(
+        { text: "italic ", italic: true },
+        { text: "bold", bold: true, italic: true },
+        { text: " italic", italic: true },
+      ),
+    ]);
+    expect(readBody("**bold *italic* bold**").blocks).toEqual([
+      p(
+        { text: "bold ", bold: true },
+        { text: "italic", bold: true, italic: true },
+        { text: " bold", bold: true },
+      ),
+    ]);
+    // Opened together and closed one after the other, and the other way round.
+    expect(readBody("***both** italic only*").blocks).toEqual([
+      p({ text: "both", bold: true, italic: true }, { text: " italic only", italic: true }),
+    ]);
+    expect(readBody("*italic **both***").blocks).toEqual([
+      p({ text: "italic ", italic: true }, { text: "both", bold: true, italic: true }),
+    ]);
+    expect(readBody("[*a **b** c*](https://example.org)").blocks).toEqual([
+      p(
+        { text: "a ", italic: true, href: "https://example.org" },
+        { text: "b", bold: true, italic: true, href: "https://example.org" },
+        { text: " c", italic: true, href: "https://example.org" },
+      ),
+    ]);
+    // And what the box is given back for such words is read as the same words.
+    for (const typed of ["*italic **bold** italic*", "**bold *italic* bold**"]) {
+      const { blocks } = readBody(typed);
+      expect(readBody(writeBody(blocks)).blocks, typed).toEqual(blocks);
+    }
+  });
+
+  it("refuses an address that it cannot read whole, and says how to write it: a closing bracket inside an address ends the link too early", () => {
+    // Brackets that come in pairs are part of the address.
+    expect(
+      readBody("[the genre](https://example.org/Electronic_literature_(genre)) now").blocks,
+    ).toEqual([
+      p(
+        { text: "the genre", href: "https://example.org/Electronic_literature_(genre)" },
+        { text: " now" },
+      ),
+    ]);
+    // One that closes nothing ends the link where the writer did not mean it to: readers
+    // would be sent to another address. Nothing is made a link, and the box says why.
+    const cut = readBody("See [the page](https://example.org/a)b) now.");
+    expect(cut.blocks).toEqual([p({ text: "See the page now." })]);
+    expect(cut.problems).toEqual([{ address: "https://example.org/a)b)", problem: "brackets" }]);
+    const deeper = readBody("[x](https://example.org/a)b/c)d) and on");
+    expect(deeper.blocks).toEqual([p({ text: "x and on" })]);
+    expect(deeper.problems).toEqual([
+      { address: "https://example.org/a)b/c)d)", problem: "brackets" },
+    ]);
+    // Written as %29 it is one address.
+    expect(readBody("See [the page](https://example.org/a%29b) now.")).toEqual({
+      blocks: [
+        p(
+          { text: "See " },
+          { text: "the page", href: "https://example.org/a%29b" },
+          { text: " now." },
+        ),
+      ],
+      problems: [],
+    });
+    // A link inside brackets of the sentence is a link: what follows it closes the sentence's.
+    expect(readBody("(see [the page](https://example.org/a)). Then").blocks).toEqual([
+      p(
+        { text: "(see " },
+        { text: "the page", href: "https://example.org/a" },
+        { text: "). Then" },
+      ),
+    ]);
+    expect(readBody("[a](https://example.org/a) and (b)").problems).toEqual([]);
+    expect(readBody("[a](https://example.org/a)and(b)").problems).toEqual([]);
+    // An address that is kept with a bracket of its own is given back to the box so that it
+    // is read as one address again.
+    const kept: PageBlock[] = [p({ text: "x", href: "https://example.org/a)b" })];
+    expect(writeBody(kept)).toBe("[x](https://example.org/a%29b)");
+    expect(readBody(writeBody(kept))).toEqual({
+      blocks: [p({ text: "x", href: "https://example.org/a%29b" })],
+      problems: [],
+    });
+  });
+
   it("leaves the words of a link that cannot be one, and says which address and why", () => {
     for (const address of [
       "javascript:alert(1)",

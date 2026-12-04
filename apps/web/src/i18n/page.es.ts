@@ -157,6 +157,8 @@ export const pageEs: Record<keyof typeof pageEn, string> = {
   pageProblem_anchor_taken: "Otra sección de la página tiene esta dirección. Elige otra.",
   pageProblem_link:
     "«{address}» no puede ser un enlace. Un enlace es una dirección completa que empieza por https://, o mailto: y una dirección de correo.",
+  pageProblem_link_brackets:
+    "«{address}» no se puede leer como una sola dirección: un «)» dentro de ella cierra el enlace antes de tiempo. Dentro de una dirección, escribe «)» como %29 y «(» como %28.",
   pageProblem_items_differ:
     "Este idioma tiene un número de elementos distinto del idioma principal. Escribe una línea por elemento o deja esta casilla vacía.",
   pageProblem_folded_heading:

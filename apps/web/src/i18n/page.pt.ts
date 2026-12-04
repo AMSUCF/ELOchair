@@ -156,6 +156,8 @@ export const pagePt: Record<keyof typeof pageEn, string> = {
   pageProblem_anchor_taken: "Outra secção da página tem este endereço. Escolha outro.",
   pageProblem_link:
     "«{address}» não pode ser uma ligação. Uma ligação é um endereço completo que começa por https://, ou mailto: e um endereço de correio.",
+  pageProblem_link_brackets:
+    "«{address}» não pode ser lido como um só endereço: um «)» dentro dele fecha a ligação cedo demais. Dentro de um endereço, escreva «)» como %29 e «(» como %28.",
   pageProblem_items_differ:
     "Esta língua tem um número de itens diferente da língua principal. Escreva uma linha por item ou deixe esta caixa vazia.",
   pageProblem_folded_heading:

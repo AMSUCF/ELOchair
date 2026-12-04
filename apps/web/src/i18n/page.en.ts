@@ -157,6 +157,8 @@ export const pageEn = {
   pageProblem_anchor_taken: "Another section of the page has this address. Choose another.",
   pageProblem_link:
     "“{address}” cannot be a link. A link is a whole address that begins with https://, or mailto: and an email address.",
+  pageProblem_link_brackets:
+    "“{address}” cannot be read as one address: a “)” in it ends the link too early. Inside an address, write “)” as %29 and “(” as %28.",
   pageProblem_items_differ:
     "This language has a different number of items from the main language. Write one line for each item, or leave this box empty.",
   pageProblem_folded_heading:
