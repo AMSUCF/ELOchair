@@ -113,7 +113,7 @@ For each person on a proposal of a format that asks (**a format asks when it lis
 ## 6. Open points
 
 - **Which spelling the archive imports.** ELMS's vocabulary page writes terms in lower case ("2d"); The NEXT's search and its records write them with capitals ("2D"), and three differently ("Codework" for "code work"). The export gives the search's spelling where the search lists the term, else the vocabulary's. For The NEXT's curator to confirm.
-- **Terms the search lists and the published vocabulary does not** (genres: Poetry, Performance, Novel, Photography and eight more; digital qualities: nine) are offered in the closed lists without a definition, marked `next`. A call for electronic literature without "Poetry" would be a fence of our own making.
+- **Terms the search lists and the published vocabulary does not** (genres: Poetry, Performance, Novel, Photography and eight more; digital qualities: six) are offered in the closed lists without a definition, marked `next`. A call for electronic literature without "Poetry" would be a fence of our own making.
 - **Four fields with no list anywhere** (sensory modalities, hardware dependencies, computer languages, publication types) are open questions with a seed of ours, by the organizers' word: an open domain needs no exhaustive list.
 - **Definitions are in English only.**
 - **Not built**: asking some of this only after acceptance; copy and collection fields; sending anything to The NEXT.

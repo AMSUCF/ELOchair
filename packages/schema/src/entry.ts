@@ -86,16 +86,36 @@ export function entryRevision(
         affiliation?: string | null;
         bio?: string | null;
         link?: string | null;
+        entity?: {
+          type?: string | null;
+          country?: string | null;
+          creditedAs?: string | null;
+          relators?: readonly string[];
+          primary?: boolean;
+        } | null;
       }
     | null
     | undefined,
 ): number {
   const value = (v: string | null | undefined) => (v?.trim() ? v : null);
+  // What ELMS records of an entity (spec 08, §2) is part of what an entry says, so that it
+  // is never saved over unseen either. An entry that says none of it has the number it had
+  // before there was any: nothing is appended for it.
+  const e = entry?.entity;
+  const entity = [
+    value(e?.type),
+    value(e?.country),
+    value(e?.creditedAs),
+    [...(e?.relators ?? [])],
+    e?.primary === true,
+  ];
+  const said = JSON.stringify(entity) !== JSON.stringify([null, null, null, [], false]);
   const text = JSON.stringify([
     value(entry?.name),
     value(entry?.affiliation),
     value(entry?.bio),
     value(entry?.link),
+    ...(said ? [entity] : []),
   ]);
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;

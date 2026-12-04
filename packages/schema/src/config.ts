@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ALIAS, isReservedSegment, MOST_ALIASES } from "./aliases";
+import { isRelator } from "./elms/relators";
 import { FILE_KINDS, FILES } from "./files";
 import { LanguageCode, LocalizedText } from "./i18n";
 import { LIMITS, REVIEW_EMAILS } from "./limits";
@@ -12,6 +13,7 @@ import {
 } from "./messages";
 import { CONFERENCE_PHASES } from "./phases";
 import { CONTRIBUTION_ROLES } from "./roles";
+import { TERMS, termKey } from "./terms";
 
 /** Machine key: lowercase letters, digits, underscores; starts with a letter; at most 64. */
 export const Key = z
@@ -202,7 +204,36 @@ const CustomFieldShape = z.object({
   identifying: z.boolean().optional(),
   /** True when the value appears on the public program once the submission is published. */
   public: z.boolean().default(false),
-  options: z.array(z.object({ key: Key, label: LocalizedText })).optional(),
+  /**
+   * What a select or a multiselect offers. An option of a question about a work (spec 08)
+   * also says the `term` it stands for, exactly as the archive writes it, which is what is
+   * exported (the `key` is the app's own); and a `description` of the term, shown beside it.
+   */
+  options: z
+    .array(
+      z.object({
+        key: Key,
+        label: LocalizedText,
+        description: LocalizedText.optional(),
+        term: z.string().trim().min(1).max(TERMS.length).optional(),
+      }),
+    )
+    .optional(),
+  /**
+   * The ELMS field this question answers, by ELMS's own name ("Digital Quality(ies)"; spec
+   * 08, §1). The questions of a format that say one are its block "About the work".
+   */
+  elms: z.string().trim().min(1).max(80).optional(),
+  /**
+   * For a text question: it takes terms (spec 08, §1.3). The answer is the terms someone
+   * typed or took from these suggestions, as one line (terms.ts). Suggestions are offered
+   * and fence nobody in; they come from here and from nowhere else, never from a proposal.
+   */
+  open: z
+    .object({
+      suggestions: z.array(z.string().trim().min(1).max(TERMS.length)).max(400).default([]),
+    })
+    .optional(),
   maxWords: z.int().positive().optional(),
   /** For number fields: the smallest and largest value accepted (both inclusive). */
   min: z.number().optional(),
@@ -257,6 +288,17 @@ export const SubmissionType = z.object({
    * under the names of the app's catalogs (roles.ts), as before formats could say.
    */
   roles: z.array(FormatRole).min(1).optional(),
+  /**
+   * What each person did in making the work (spec 08, §2): the MARC relator codes the form
+   * offers first, in this order. A format that lists any asks, of each person on a proposal,
+   * what ELMS records of an entity; a format that lists none asks none of it. This is beside
+   * the roles above, which decide who presents.
+   */
+  entityRoles: z
+    .array(z.string().refine(isRelator, "a MARC relator code such as aut"))
+    .min(1)
+    .max(60)
+    .optional(),
   countsTowardPresenterCap: z.boolean().default(true),
   fields: z.array(CustomField).default([]),
 });
@@ -659,6 +701,14 @@ function checkConfig(c: Shape, ctx: z.core.$RefinementCtx<Shape>): void {
       [...at, "fields"],
       t.fields.map((f) => f.key),
     );
+    // One question for each ELMS field, and one mention of each role.
+    const answered = t.fields.flatMap((f) => (f.elms ? [f.elms] : []));
+    if (new Set(answered).size !== answered.length) {
+      issue([...at, "fields"], "two questions answer the same ELMS field");
+    }
+    if (t.entityRoles && new Set(t.entityRoles).size !== t.entityRoles.length) {
+      issue([...at, "entityRoles"], "name each role once");
+    }
     t.fields.forEach((f, j) => {
       const fat = [...at, "fields", j];
       text([...fat, "label"], f.label);
@@ -671,6 +721,15 @@ function checkConfig(c: Shape, ctx: z.core.$RefinementCtx<Shape>): void {
       }
       if (f.integer !== undefined && f.kind !== "number") {
         issue(fat, "integer is for number fields");
+      }
+      // A question that takes terms (spec 08) is a text question, and a term is exported
+      // for one option only.
+      if (f.open !== undefined && f.kind !== "text") {
+        issue([...fat, "open"], "open is for text fields");
+      }
+      const terms = (f.options ?? []).flatMap((o) => (o.term ? [termKey(o.term)] : []));
+      if (new Set(terms).size !== terms.length) {
+        issue([...fat, "options"], "two options stand for the same term");
       }
       // A files field (spec 05, §1.5) has its own three settings, which no other kind has, and
       // none of the settings of an answer that is typed.

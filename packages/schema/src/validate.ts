@@ -4,6 +4,7 @@ import { fileRules } from "./files";
 import { LIMITS } from "./limits";
 import { findType } from "./lookup";
 import { offersRole } from "./roles";
+import { openTerms, TERMS, termsProblem } from "./terms";
 import { countWords } from "./words";
 
 export type SubmissionIssue = {
@@ -14,6 +15,9 @@ export type SubmissionIssue = {
     | "unknown_topic"
     | "too_few_words"
     | "too_many_words"
+    /** An answer of terms (spec 08): more terms than one answer holds, or a term too long. */
+    | "too_many_terms"
+    | "term_too_long"
     | "required"
     | "wrong_kind"
     /** A number outside the range its field allows (params: min, max where set). */
@@ -126,6 +130,14 @@ function checkField(f: CustomField, v: FieldValue | undefined, lang: string): Su
     case "text":
     case "longtext": {
       if (typeof v !== "string") return [{ path, code: "wrong_kind" }];
+      // A question that takes terms (spec 08, §1.3): so many, each so long.
+      if (f.open) {
+        const problem = termsProblem(v);
+        if (problem === "too_many_terms") {
+          return [{ path, code: problem, params: { count: openTerms(v).length, max: TERMS.max } }];
+        }
+        return problem ? [{ path, code: problem, params: { max: TERMS.length } }] : [];
+      }
       const n = countWords(v, lang);
       if (f.maxWords && n > f.maxWords) {
         return [{ path, code: "too_many_words", params: { count: n, max: f.maxWords } }];

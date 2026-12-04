@@ -133,6 +133,28 @@ export type ContributionStatus = z.infer<typeof ContributionStatus>;
  * - `savedByPersonId` and `savedAt` say who last saved it and when. Both are null for an entry
  *   nobody has saved since it was made.
  */
+/**
+ * What ELMS, the archive's schema, records of whoever made a work (spec 08, §2): an "entity".
+ * Held by the proposal's entry for the person, for the formats that ask (a format's
+ * `entityRoles`), beside the name, the affiliation, the bio and the link.
+ * - `type`: a person or a group ("Entity Type").
+ * - `country`: where they are from, as profiles hold a country ("Entity Country of Origin").
+ * - `creditedAs`: the name they are credited under, where it is not the entry's name ("Role
+ *   Pseudonym").
+ * - `relators`: what they did in making the work, as MARC relator codes ("Role", "Role
+ *   Abbreviation"), each once, in the order given.
+ * - `primary`: the lead entity in the production of the work ("Primary Role"). One person of
+ *   a proposal at most.
+ */
+export const EntryEntity = z.object({
+  type: z.enum(["person", "group"]).nullable(),
+  country: z.string().length(2).nullable(),
+  creditedAs: z.string().nullable(),
+  relators: z.array(z.string()),
+  primary: z.boolean(),
+});
+export type EntryEntity = z.infer<typeof EntryEntity>;
+
 export const PersonEntry = z.object({
   name: z.string().nullable(),
   affiliation: z.string().nullable(),
@@ -140,6 +162,8 @@ export const PersonEntry = z.object({
   bio: z.string().nullable(),
   /** One https address. */
   link: z.string().nullable(),
+  /** What ELMS records of an entity (spec 08, §2). Left out where nothing was ever said. */
+  entity: EntryEntity.optional(),
   savedByPersonId: Id.nullable(),
   savedAt: z.iso.datetime({ offset: true }).nullable(),
 });

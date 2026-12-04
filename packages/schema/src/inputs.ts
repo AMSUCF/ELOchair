@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ContributionRole, Key } from "./config";
 import { DECISION_OUTCOMES } from "./decisions";
 import { FieldValue, Id, InvitableRole, ParticipationMode, SubmissionStatus } from "./domain";
+import { isRelator, MOST_RELATORS } from "./elms/relators";
 import { entryLinkProblem } from "./entry";
 import { FILES } from "./files";
 import { LanguageCode } from "./i18n";
@@ -161,6 +162,23 @@ export const ContributorChangeInput = z
  *   over a newer entry unless they have seen it and chosen to, which is when the page names
  *   the newer one here.
  */
+export const EntityInput = z
+  .object({
+    type: z.enum(["person", "group"]).nullable(),
+    country: z
+      .string()
+      .regex(/^[A-Z]{2}$/, "a two-letter country code such as CO")
+      .nullable(),
+    creditedAs: OneLine(LIMITS.name).nullable(),
+    relators: z
+      .array(z.string().refine(isRelator, "a MARC relator code such as aut"))
+      .max(MOST_RELATORS)
+      .refine((codes) => new Set(codes).size === codes.length, "name each role once"),
+    primary: z.boolean(),
+  })
+  .strict();
+export type EntityInput = z.infer<typeof EntityInput>;
+
 export const EntryInput = z
   .object({
     version: Version,
@@ -174,6 +192,12 @@ export const EntryInput = z
       .min(1)
       .refine((v) => entryLinkProblem(v) === null, "one https:// address")
       .nullable(),
+    /**
+     * What ELMS records of an entity (spec 08, §2), for a format that asks. Left out: what is
+     * saved of it stays as it is (a page from before these questions sends none). Sent: it
+     * is the whole of it, and a value sent as null or empty is a value taken away.
+     */
+    entity: EntityInput.optional(),
   })
   .strict();
 export type EntryInput = z.infer<typeof EntryInput>;

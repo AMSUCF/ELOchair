@@ -16,6 +16,14 @@ export { csvCell, FORMULA_START } from "./csvCell";
 export { type DeadlineClock, type StatedDeadline, statedDeadline } from "./deadline";
 export { DECISION_OUTCOMES, type DecisionOutcome } from "./decisions";
 export { dressedAs } from "./dressing";
+export {
+  ELMS_WORK_FIELDS,
+  ENTITY_ROLES,
+  type TermSource,
+  type WorkTerm,
+  workTerms,
+} from "./elms/block";
+export { isRelator, MARC_RELATORS, MOST_RELATORS, relatorTerm } from "./elms/relators";
 export { bioOverLimit, type EntryLinkProblem, entryLinkProblem, entryRevision } from "./entry";
 export {
   acceptAttribute,
@@ -170,6 +178,7 @@ export {
   textLanguagesFor,
   withSetting,
 } from "./settings";
+export { asSuggested, joinTerms, openTerms, sameTerm, TERMS, termKey, termsProblem } from "./terms";
 export {
   isTestAddress,
   TEST_AUTHORS,
