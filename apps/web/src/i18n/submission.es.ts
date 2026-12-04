@@ -13,6 +13,8 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
   startSignInFirst: "Entra para empezar una propuesta.",
   startFormatChosen: "Formato elegido:",
   startLanguage: "Idioma del resumen",
+  startNameHelp:
+    "Tu cuenta aún no tiene nombre. Se guarda en tu cuenta y se pone en esta propuesta; después puedes cambiarlo en cualquiera de las dos.",
   startMode: "¿Cómo piensas participar?",
   startOwnRole: "Tu rol en esta propuesta",
   startPeopleRange:
@@ -93,6 +95,13 @@ export const submissionEs: Record<keyof typeof submissionEn, string> = {
     "Una sola biografía, en el idioma en que la escribas, de {max} palabras como máximo.",
   entryLink: "Enlace a un portafolio o sitio web (opcional)",
   entryLinkHelp: "Una sola dirección web que empiece por https://",
+  entryUseAccount: "Usar lo que dice mi cuenta",
+  entryUseAccountHelp:
+    "Aquí falta algo. «Usar lo que dice mi cuenta» rellena lo que está vacío (tu nombre, tu institución, tu biografía) con lo que dice tu cuenta, y no sustituye nada de lo que ya está escrito aquí. Lo lees antes de guardarlo.",
+  entryAccountFilled:
+    "Lo que estaba vacío aquí se ha rellenado con lo que dice tu cuenta. Léelo y pulsa Guardar.",
+  entryAccountNothing:
+    "Tu cuenta no tiene nada para lo que está vacío aquí. Escríbelo aquí, o añádelo antes en «Tu cuenta».",
   entrySave: "Guardar",
   entryCancel: "Cancelar",
   entryNoChanges: "No hay cambios que guardar.",

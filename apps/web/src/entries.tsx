@@ -9,8 +9,9 @@ import {
   useRef,
   useState,
 } from "react";
-import { type ApiResult, api, type Contributor, type MySubmission } from "./api";
+import { type ApiResult, api, type Contributor, type Me, type MySubmission } from "./api";
 import {
+  ACCOUNT_PARTS,
   afterSaving,
   afterTyping,
   bioPreview,
@@ -30,6 +31,7 @@ import {
   entryTextsToEnd,
   entryValuesOf,
   formWith,
+  fromAccount,
   keepingTyped,
   keptEntryPeople,
   keptOf,
@@ -337,6 +339,8 @@ export function PersonEntry({
   const opened = useRef(false);
   const closed = useRef(false);
   const chose = useRef(false);
+  /** The account is being asked for: a second press waits for the first. */
+  const asking = useRef(false);
   // The entry as it is saved now is another than the one this was typed on: nothing is saved
   // until the person has chosen. Worked out from what is on the page, every time it is drawn.
   const conflict = editing && entryConflict(draft, saved);
@@ -419,6 +423,9 @@ export function PersonEntry({
   const lockedAttr = locked ? ("true" as const) : undefined;
   const changed = entryChanged(saved, form);
   const canSave = changed && !conflict && !locked;
+  // On the person's own card, while a part an account can fill is empty: the way to fill it.
+  const own = viewerId !== null && person.personId === viewerId;
+  const lacks = ACCOUNT_PARTS.some((part) => saved[part].trim() === "");
 
   function open() {
     if (locked) return;
@@ -438,6 +445,40 @@ export function PersonEntry({
     if (said !== undefined) announce(said);
     closed.current = true;
     setEditing(false);
+  }
+
+  /**
+   * "Use what my account says": the empty parts of the person's own card (name, affiliation,
+   * bio) are filled from their own account, in a form that opens with them as if they were
+   * typed. Nothing is saved until they press "Save", and nothing that the card says is
+   * replaced (fromAccount). It is their own account, asked for by their own session: nothing
+   * of anyone's account is shown to anyone else by this (spec 05, §1.4).
+   */
+  async function fillFromAccount() {
+    if (locked || asking.current) return;
+    asking.current = true;
+    const res = await api<Me>("/api/me");
+    asking.current = false;
+    const account = res.ok && res.data.kind === "person" ? res.data.person : null;
+    if (!res.ok || !account || account.id !== person.personId) {
+      return announce(t(res.status === 0 ? "verifyNetwork" : "errorGeneric"));
+    }
+    const { fills } = fromAccount(account, latest.current.saved, {
+      language,
+      defaultLanguage: config.defaultLanguage,
+    });
+    const filled = ACCOUNT_PARTS.filter((part) => fills[part] !== undefined);
+    if (filled.length === 0) return announce(t("entryAccountNothing"));
+    let next: EntryDraft = NOTHING_TYPED;
+    for (const part of filled) {
+      next = afterTyping(next, latest.current.saved, part, fills[part] ?? "");
+    }
+    setDraft(next);
+    setErrors({});
+    setRestored(false);
+    announce(t("entryAccountFilled"));
+    opened.current = true;
+    setEditing(true);
   }
 
   /** "Keep what I typed": from here on it is typed on the entry as it is saved now. */
@@ -733,6 +774,11 @@ export function PersonEntry({
           }}
         />
       )}
+      {canEdit && !editing && own && lacks && (
+        <p className="meta" id={id("account-help")}>
+          {t("entryUseAccountHelp")}
+        </p>
+      )}
       {((canEdit && !editing) || actions) && (
         <div className="actions entry-actions">
           {canEdit && !editing && (
@@ -745,6 +791,17 @@ export function PersonEntry({
               onClick={open}
             >
               {t("entryEdit")}
+            </button>
+          )}
+          {canEdit && !editing && own && lacks && (
+            <button
+              type="button"
+              className="secondary"
+              aria-describedby={id("account-help")}
+              aria-disabled={lockedAttr}
+              onClick={fillFromAccount}
+            >
+              {t("entryUseAccount")}
             </button>
           )}
           {actions}

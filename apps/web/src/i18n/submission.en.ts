@@ -11,6 +11,8 @@ export const submissionEn = {
   startSignInFirst: "Sign in to start a proposal.",
   startFormatChosen: "Selected format:",
   startLanguage: "Language of your abstract",
+  startNameHelp:
+    "Your account has no name yet. It is saved to your account and put on this proposal; you can change it in either place afterwards.",
   startMode: "How do you plan to take part?",
   startOwnRole: "Your role in this proposal",
   startPeopleRange: "This format takes {min} to {max} people. You add the others on the next page.",
@@ -88,6 +90,13 @@ export const submissionEn = {
   entryBioHelpMax: "One bio, in whichever language you write it, of at most {max} words.",
   entryLink: "Link to a portfolio or website (optional)",
   entryLinkHelp: "One web address that starts with https://",
+  entryUseAccount: "Use what my account says",
+  entryUseAccountHelp:
+    "Something is missing here. “Use what my account says” fills in what is empty (your name, your affiliation, your bio) from your account, and replaces nothing that is written here. You read it before it is saved.",
+  entryAccountFilled:
+    "What was empty here has been filled in from your account. Read it, then press Save.",
+  entryAccountNothing:
+    "Your account has nothing for what is empty here. Type it here, or add it under “Your account” first.",
   entrySave: "Save",
   entryCancel: "Cancel",
   entryNoChanges: "There are no changes to save.",

@@ -1148,7 +1148,29 @@ test("a workshop says how many people it is for, within the call's 15 to 30", as
   // arrive signed out, choose the workshop on the conference's page, and sign in on the start
   // page with the emailed link, which brings them back to it with the workshop chosen.
   await signInToStart(page, request, "e2e-workshop@example.org", "Workshop");
-  await setName(page, "Wanda Workshop");
+  // This person signed in a moment ago, and their account has no name. The start form asks
+  // for it, once: before, nobody did, and the new proposal listed its owner as "No name yet"
+  // (the user tests of 2026-12-04, problem 4). Pressed with nothing filled in, the list of
+  // what to fix names each thing: the name in its own sentence, and the question about
+  // taking part by its label (problem 3; it used to read "This is required." and no more).
+  const account = "Your name, as it should appear *";
+  await expect(page.getByLabel(account)).toBeVisible();
+  await expect(
+    page.getByText(
+      "Your account has no name yet. It is saved to your account and put on this proposal; you can change it in either place afterwards.",
+    ),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Start: Workshop" }).click();
+  const toFix = page.locator(".error-summary");
+  await expect(toFix).toBeFocused();
+  await expect(toFix.getByRole("link")).toHaveText([
+    "Enter your name.",
+    "How do you plan to take part: This is required.",
+  ]);
+  await toFix.getByRole("link", { name: "Enter your name." }).click();
+  await expect(page.getByLabel(account)).toBeFocused();
+  // Nothing was started: the page is still the start form.
+  await expect(page).toHaveURL(/\/submit\?format=/);
   await page.goto(`/en/c/${CALL}`);
   // What the start page is told about the call: the formats below are held to it.
   const told = page
@@ -1354,8 +1376,19 @@ test("a workshop says how many people it is for, within the call's 15 to 30", as
   await expect(chosen.getByText("Selected format: Workshop")).toBeFocused();
   await expect(page.getByRole("radio", { name: "Online" })).toBeChecked();
   await page.getByRole("radio", { name: "In person" }).check();
+  // Their name, typed here: it is saved to their account and is on the proposal's card for
+  // them from the first moment, and the header names them by it.
+  await page.getByLabel(account).fill("Wanda Workshop");
   await page.getByRole("button", { name: "Start: Workshop" }).click();
   await expect(page).toHaveURL(/\/en\/s\/[0-9a-f-]+$/);
+  const own = page.getByRole("region", { name: "People" }).locator(".people > li");
+  await expect(own).toHaveCount(1);
+  await expect(own.locator("strong", { hasText: "Wanda Workshop" })).toBeVisible();
+  await expect(own.getByText("No name yet")).toHaveCount(0);
+  await expect(
+    page.locator(".site-header").getByRole("link", { name: "Your account: Wanda Workshop" }),
+  ).toBeVisible();
+  const proposal = new URL(page.url()).pathname;
 
   await page.getByLabel("Title").fill("Mapping attention by hand");
   await page.getByLabel("Description of the workshop and its goals (anonymized)").fill(words(180));
@@ -1390,6 +1423,59 @@ test("a workshop says how many people it is for, within the call's 15 to 30", as
   await acceptAgreements(page);
   await page.getByRole("button", { name: "Submit proposal" }).click();
   await expect(page.getByText("Submitted. A receipt is on its way")).toBeVisible();
+
+  // What they add to their account afterwards reaches no card by itself: a card is the
+  // proposal's own. On their own card one button fills what is empty from their account
+  // (problem 4): here an affiliation and a bio, on a proposal that is submitted already.
+  const useAccount = own.getByRole("button", { name: "Use what my account says" });
+  await expectTouchTarget(useAccount);
+  // The account has nothing for what is empty yet, and the card says so and stays closed.
+  await useAccount.click();
+  await expect(
+    page.getByText(
+      "Your account has nothing for what is empty here. Type it here, or add it under “Your account” first.",
+    ),
+  ).toBeVisible();
+  await expect(page.getByRole("form", { name: /^Name, affiliation, bio and link/ })).toHaveCount(0);
+  await page.goto("/en/me");
+  await page.getByLabel("Affiliation", { exact: true }).fill("Taller Inventado");
+  await page.getByLabel("Bio in English").fill("Wanda draws maps of attention.");
+  await page.getByRole("button", { name: "Save profile" }).click();
+  await expect(page.getByText("Profile saved.")).toBeVisible();
+  await page.goto(proposal);
+  await expect(own.getByText("No bio yet.")).toBeVisible();
+  await expect(own.getByText("Taller Inventado")).toHaveCount(0);
+  let entrySaves = 0;
+  page.on("request", (r) => {
+    if (r.method() === "PUT" && r.url().endsWith("/entry")) entrySaves += 1;
+  });
+  await useAccount.click();
+  // The form opens with what was empty filled in, as if it were typed: nothing is saved
+  // until they have read it and pressed Save, and the name that was there is untouched.
+  const mine = page.getByRole("form", { name: "Name, affiliation, bio and link: Wanda Workshop" });
+  await expect(mine.getByLabel("Name, as it should appear in the program *")).toHaveValue(
+    "Wanda Workshop",
+  );
+  await expect(mine.getByLabel("Affiliation (optional)")).toHaveValue("Taller Inventado");
+  await expect(mine.getByLabel("Bio (optional)")).toHaveValue("Wanda draws maps of attention.");
+  await expect(
+    page.getByText(
+      "What was empty here has been filled in from your account. Read it, then press Save.",
+    ),
+  ).toBeVisible();
+  expect(entrySaves).toBe(0);
+  await expectAccessible(page);
+  await expectNoHorizontalScroll(page);
+  await mine.getByRole("button", { name: "Save" }).click();
+  await expect(
+    page.getByText("Saved what the program will print about Wanda Workshop."),
+  ).toBeVisible();
+  expect(entrySaves).toBe(1);
+  await expect(own.getByText("Taller Inventado")).toBeVisible();
+  await expect(own.getByText("Wanda draws maps of attention.")).toBeVisible();
+  // The card lacks nothing an account can give now: the button is gone.
+  await expect(useAccount).toHaveCount(0);
+  await expect(page.locator(".badge.status-submitted")).toBeVisible();
 });
 
 test("invitees answer in the app: asked for their own name, one confirms then leaves, one declines", async ({
