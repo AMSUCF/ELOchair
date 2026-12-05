@@ -61,7 +61,13 @@ describe("the ELO 2027 call's details", () => {
         for (const [i, x] of v.entries()) walk(x, `${path}.${i}`);
       } else if (v && typeof v === "object") {
         const o = v as Record<string, unknown>;
-        if ("en" in o && typeof o.en === "string") {
+        // An option that stands for a term of the archive (spec 08) is that term, as the
+        // archive writes it, with the archive's own definition: neither is the
+        // conference's text, and neither is translated.
+        if (typeof o.term === "string" && typeof o.key === "string") {
+          const own = (o.label as Record<string, string>).en !== o.term;
+          if (own) walk(o.label, `${path}.label`);
+        } else if ("en" in o && typeof o.en === "string") {
           for (const l of ["es", "pt"]) if (typeof o[l] !== "string") missing.push(`${path}.${l}`);
         } else for (const [k, x] of Object.entries(o)) walk(x, `${path}.${k}`);
       }
@@ -459,7 +465,9 @@ describe("submitting to ELO 2027", () => {
  * questions 6 to 9): a change there is a change here.
  */
 describe("a work for the ELO 2027 exhibition", () => {
-  const fields = type("exhibition").fields;
+  // The exhibition's own questions. What it asks about the work in the archive's terms is
+  // another block (spec 08), with tests of its own (elms.test.ts).
+  const fields = type("exhibition").fields.filter((f) => !f.elms);
   const field = (key: string) => {
     const found = fields.find((f) => f.key === key);
     if (!found) throw new Error(`no field ${key}`);

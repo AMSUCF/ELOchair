@@ -3,6 +3,7 @@ import { localize, reviewPoolFor } from "@elochair/schema/pure";
 import { Link } from "react-router";
 import { type Answer, answerOf } from "../answers";
 import type { ChairSubmission, FileView } from "../api";
+import { EntityLine } from "../entity";
 import { EntryText } from "../entries";
 import { Pictures } from "../files";
 import { formatDateTime } from "../format";
@@ -193,6 +194,8 @@ export function ChairProposal({
                   </>
                 )}
               </p>
+              {/* What ELMS records of whoever made a work (spec 08, §2), where anything is said. */}
+              {c.status !== "declined" && <EntityLine entity={c.entity} />}
               {c.status !== "declined" && (
                 <EntryText
                   id={`entry-${c.personId}`}

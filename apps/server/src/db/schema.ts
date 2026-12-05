@@ -213,6 +213,17 @@ export const contributionEntries = pgTable(
     bio: text("bio"),
     /** One https address: a portfolio or a website. */
     link: text("link"),
+    /*
+     * What ELMS records of an entity (spec 08, §2), for the formats that ask: a person or a
+     * group, where they are from, the name they are credited under, what they did in making
+     * the work (MARC relator codes), and whether they are its lead entity. All empty for an
+     * entry that says none of it, and for every entry of a format that does not ask.
+     */
+    entityType: text("entity_type"),
+    countryOfOrigin: text("country_of_origin"),
+    creditedAs: text("credited_as"),
+    relators: text("relators").array().notNull().default(sql`'{}'::text[]`),
+    workPrimary: boolean("work_primary").notNull().default(false),
     createdAt: created(),
     savedAt: ts("saved_at"),
     savedByPersonId: uuid("saved_by_person_id").references(() => people.id, {
@@ -226,6 +237,8 @@ export const contributionEntries = pgTable(
       columns: [t.submissionId, t.personId],
       foreignColumns: [contributions.submissionId, contributions.personId],
     }).onDelete("cascade"),
+    check("contribution_entries_entity_type_check", sql`${t.entityType} in ('person','group')`),
+    check("contribution_entries_country_of_origin_check", sql`${t.countryOfOrigin} ~ '^[A-Z]{2}$'`),
   ],
 );
 

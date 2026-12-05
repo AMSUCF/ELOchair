@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -20,7 +20,8 @@ describe("the pure entry point", () => {
         const [, , typeOnly, spec] = m;
         if (typeOnly || !spec) continue;
         if (spec === "zod") offenders.push(file);
-        else if (spec.startsWith("./")) visit(`${spec.slice(2)}.ts`);
+        // A file beside the one that names it, or in a directory beside it ("../terms").
+        else if (spec.startsWith(".")) visit(normalize(join(dirname(file), `${spec}.ts`)));
       }
     };
     visit("pure.ts");

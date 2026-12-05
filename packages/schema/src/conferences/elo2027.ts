@@ -1,4 +1,5 @@
 import type { ConferenceConfigInput } from "../config";
+import { ENTITY_ROLES, workMetadataFields } from "../elms/block";
 
 type Roles = NonNullable<ConferenceConfigInput["submissionTypes"][number]["roles"]>;
 
@@ -463,7 +464,11 @@ export const elo2027: ConferenceConfigInput = {
           identifying: true,
           public: true,
         },
+        // What the work is, in the archive's own terms (spec 08): every one optional.
+        ...workMetadataFields(),
       ],
+      // What each person did in making it, offered first; the whole MARC list is searched.
+      entityRoles: [...ENTITY_ROLES],
     },
     {
       key: "exhibition",
@@ -633,7 +638,11 @@ export const elo2027: ConferenceConfigInput = {
           identifying: true,
           maxWords: 200,
         },
+        // What the work is, in the archive's own terms (spec 08): every one optional.
+        ...workMetadataFields(),
       ],
+      // What each person did in making it, offered first; the whole MARC list is searched.
+      entityRoles: [...ENTITY_ROLES],
     },
   ],
   // In the call, but not submitted through ELOchair.

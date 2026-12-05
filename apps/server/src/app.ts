@@ -31,6 +31,7 @@ import { reviewRoutes } from "./routes/reviews";
 import { submissionRoutes } from "./routes/submissions";
 import { testRoutes } from "./routes/testing";
 import { testPeopleRoutes } from "./routes/testPeople";
+import { worksRoutes } from "./routes/works";
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -281,6 +282,7 @@ export function createApp(deps: Deps, exposure: Exposure) {
   app.route("/api/conferences", conferenceRoutes);
   app.route("/api/conferences/:slug/page", pageRoutes);
   app.route("/api/conferences/:slug/look", lookRoutes);
+  app.route("/api/conferences/:slug/works", worksRoutes);
   app.route("/api/conferences/:slug/people", peopleRoutes);
   app.route("/api/conferences/:slug/test-people", testPeopleRoutes);
   app.route("/api/conferences/:slug/assignments", assignmentRoutes);

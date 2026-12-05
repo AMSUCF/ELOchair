@@ -97,6 +97,39 @@ export function entryRevision(
     value(entry?.bio),
     value(entry?.link),
   ]);
+  return revisionOfText(text);
+}
+
+/**
+ * The same for what ELMS records of an entity (spec 08, §2), which is saved by itself: which
+ * saved values a save of them was made on. Someone of whom nothing is said has the number of
+ * the empty one.
+ */
+export function entityRevision(
+  entity:
+    | {
+        type?: string | null;
+        country?: string | null;
+        creditedAs?: string | null;
+        relators?: readonly string[];
+        primary?: boolean;
+      }
+    | null
+    | undefined,
+): number {
+  const value = (v: string | null | undefined) => (v?.trim() ? v : null);
+  return revisionOfText(
+    JSON.stringify([
+      value(entity?.type),
+      value(entity?.country),
+      value(entity?.creditedAs),
+      [...(entity?.relators ?? [])],
+      entity?.primary === true,
+    ]),
+  );
+}
+
+function revisionOfText(text: string): number {
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;
   for (let i = 0; i < text.length; i++) {

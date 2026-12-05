@@ -6,6 +6,7 @@ import {
   type ContributionRole,
   type ContributionStatus,
   countWords,
+  type EntryEntity,
   type FieldValue,
   findType,
   isFilledValue,
@@ -159,6 +160,11 @@ export type SubmitterContributor = {
    */
   savedBy: string | null;
   savedAt: string | null;
+  /**
+   * What ELMS records of an entity (spec 08, §2), where the entry says any: for the
+   * proposal's people and the conference's chairs. No reviewer's view has it.
+   */
+  entity?: EntryEntity;
   /** Hidden from invitees until they confirm. */
   email: string | null;
 };
@@ -210,6 +216,8 @@ export type ChairContributor = {
   link: string | null;
   savedBy: string | null;
   savedAt: string | null;
+  /** What ELMS records of an entity (spec 08, §2), where the entry says any. */
+  entity?: EntryEntity;
   /** The account's address once the person has confirmed; what the owner typed until then. */
   email: string;
   /**
@@ -295,6 +303,17 @@ const saved = (c: Contribution): { savedBy: string | null; savedAt: string | nul
   c.status === "declined" || !c.entry
     ? { savedBy: null, savedAt: null }
     : { savedBy: c.entry.savedByPersonId, savedAt: c.entry.savedAt };
+
+/**
+ * What ELMS records of an entity (spec 08, §2): for the proposal's people and its chairs, and
+ * for nobody else. Never part of what a reviewer is given, under any kind of review: who made
+ * a work, under which name and in what role, is what anonymized review withholds. Nothing of
+ * it for someone who declined or left.
+ */
+const entity = (c: Contribution): { entity?: EntryEntity } =>
+  c.status === "declined" || !c.entry?.entity
+    ? {}
+    : { entity: { ...c.entry.entity, relators: [...c.entry.entity.relators] } };
 
 /** Who reviews it now: a reviewer whose assignment was released is not among them. */
 const reviewerIds = (rec: SubmissionRecord) => rec.assignments.map((a) => a.reviewerId).sort();
@@ -435,6 +454,7 @@ export function renderSubmission(
             bio: shown.bio,
             link: shown.link,
             ...saved(c),
+            ...entity(c),
             email: access === "submitter" ? shown.email : null,
           };
         }),
@@ -461,6 +481,7 @@ export function renderSubmission(
             bio: shown.bio,
             link: shown.link,
             ...saved(c),
+            ...entity(c),
             email: shown.email ?? c.invitedEmail ?? "",
             country: p?.country ?? null,
             pronouns: p?.pronouns ?? null,

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ContributionRole, Key } from "./config";
 import { DECISION_OUTCOMES } from "./decisions";
 import { FieldValue, Id, InvitableRole, ParticipationMode, SubmissionStatus } from "./domain";
+import { isRelator, MOST_RELATORS } from "./elms/relators";
 import { entryLinkProblem } from "./entry";
 import { FILES } from "./files";
 import { LanguageCode } from "./i18n";
@@ -161,6 +162,32 @@ export const ContributorChangeInput = z
  *   over a newer entry unless they have seen it and chosen to, which is when the page names
  *   the newer one here.
  */
+/**
+ * A save of what ELMS records of an entity (spec 08, §2): of one person on a proposal of a
+ * format that asks. By itself, beside the save of the entry's four values: whoever may save
+ * the one may save the other. The whole of it is sent every time; a value sent as null or
+ * empty is a value taken away. `base` says which saved values it was made on
+ * (entityRevision), as an entry's save does.
+ */
+export const EntityInput = z
+  .object({
+    version: Version,
+    base: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
+    type: z.enum(["person", "group"]).nullable(),
+    country: z
+      .string()
+      .regex(/^[A-Z]{2}$/, "a two-letter country code such as CO")
+      .nullable(),
+    creditedAs: OneLine(LIMITS.name).nullable(),
+    relators: z
+      .array(z.string().refine(isRelator, "a MARC relator code such as aut"))
+      .max(MOST_RELATORS)
+      .refine((codes) => new Set(codes).size === codes.length, "name each role once"),
+    primary: z.boolean(),
+  })
+  .strict();
+export type EntityInput = z.infer<typeof EntityInput>;
+
 export const EntryInput = z
   .object({
     version: Version,

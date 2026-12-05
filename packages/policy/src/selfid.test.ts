@@ -235,6 +235,42 @@ describe("what is looked for in anonymized text", () => {
     ]);
   });
 
+  it("the name a work credits them under (spec 08), which names them as their own does", () => {
+    const ana = person("confirmed", ["Ana Pérez", null], [null, null], ["Ana Pérez", null]);
+    const gone = person("declined", ["Dario Espinel", null], ["Dario Typed", null], null);
+    /** The record, with what its people's entries say of the name they are credited under. */
+    const credited = (text: string, names: (string | null)[]) => {
+      const rec = record([ana, gone], text);
+      rec.contributions.forEach((c, i) => {
+        c.entry = {
+          name: c.entry?.name ?? null,
+          affiliation: c.entry?.affiliation ?? null,
+          bio: null,
+          link: null,
+          savedByPersonId: null,
+          savedAt: null,
+          entity: {
+            type: "group",
+            country: null,
+            creditedAs: names[i] ?? null,
+            relators: ["aut"],
+            primary: false,
+          },
+        };
+      });
+      return kinds(rec);
+    };
+    const text = "A piece by Colectivo Inventado, after the Grupo Ausente.";
+    expect(credited(text, [null, null])).toEqual([]);
+    expect(credited(text, ["Colectivo Inventado", null])).toEqual(["name"]);
+    // Without regard to case and accents, as every name is looked for.
+    expect(credited("By COLECTIVO INVENTADO.", ["Colectivo Inventado", null])).toEqual(["name"]);
+    // Of someone who declined, nothing is looked for: not this either.
+    expect(credited(text, [null, "Grupo Ausente"])).toEqual([]);
+    // The same name as their own is looked for once.
+    expect(credited("By Ana Pérez.", ["Ana Pérez", null])).toEqual(["name"]);
+  });
+
   it("of someone who declined or left: nothing at all", () => {
     const lead = person("confirmed", ["Olga Marín", null], [null, null], ["Olga Marín", null]);
     const gone = person(

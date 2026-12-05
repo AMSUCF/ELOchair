@@ -472,6 +472,28 @@ A version from before runs on the database as it is, and does not see the column
 
 So **before going back, hide it**: `elochair set-phase elo2027-practice draft` (from `cfp_open` an ordinary move; from a later phase it needs `--force --reason "…"`). A draft conference does not exist for anyone but its chairs, under every version. After going forward again, move it back. Nothing is lost either way: the column stays, and the newer version finds the practice conference as it left it.
 
+### The upgrade that brings in the questions about a work
+
+Five columns are added to `contribution_entries` (migration `0022_entry_entities`, which only adds): what ELMS, the schema of ELO's archive The NEXT, records of whoever made a work (spec 08). Nothing changes for anyone until a conference's formats ask. An ordinary upgrade.
+
+**To give a conference that is stored the questions** ("About the work", and for each person what they did), on its works for the exhibition and its performances:
+
+```bash
+elochair add-work-metadata elo2027-practice
+elochair add-work-metadata elo2027
+```
+
+- It adds to the formats `exhibition` and `performance` (others with `--formats a,b`) the 23 questions of the block that the format does not have yet, after the format's own, and the list of roles where the format has none. **Nothing else of the conference is touched**: not its other settings, not a question that is there, not a proposal. Every question added is optional, so no proposal that was sent gets a problem.
+- It is held to every check a settings save is held to, and says what it added for each format. Run again, it says that nothing was changed. A format the conference does not have is said, with the formats it has, and nothing is changed.
+- The practice conference first, to try them there; then the real one. (Or the real one alone, and `copy-conference elo2027 elo2027-practice` again: the copy then has them as the real one does.)
+- Chairs then find "Works for The NEXT" in the conference's management menu: the works to download under ELMS's field names (CSV and JSON), and the terms people typed that are in no list.
+
+### Going back to a version from before the questions about a work
+
+A version from before runs on the database as it is. It reads the configuration (every question in the block is a kind of question it knows): it shows the block's questions among the format's own, a list of terms as checkboxes without definitions, a question of typed terms as a line of text with "; " between the terms. An answer given under the newer version is valid under the older one; a line typed under the older one is read by the newer one as terms, and where someone wrote more than 120 characters without a ";" it says at the question that a term is too long. It does not show or ask what each person did, and has no export; what was said stays in the database, unseen.
+
+**A settings save under that version drops what it does not know of the questions** (which ELMS field each answers, the archive's terms and definitions, the suggestions, the formats' roles), as every save rewrites the configuration whole. The questions, their options and every answer stay. So **after going forward again, run `add-work-metadata` again** for each conference that had them: it puts all of that back on the questions that are there, and says so. Only changes the chairs had made to the suggestions of a question of typed terms are not brought back: those are the repository's again.
+
 ### Moving the site to another address or another server
 
 Spec 06, §4. In short: one installation answers at one address, set by `APP_ORIGIN` (and `ELOCHAIR_DOMAIN` for the certificate, and `MAIL_FROM` if the sender should follow); every other name redirects to it at the web server in front. A conference's page and its pictures travel in a backup and its restore (`restore`, then `restore-files`), like everything else.

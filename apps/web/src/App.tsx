@@ -45,6 +45,7 @@ import { SubmissionPage } from "./pages/Submission";
 import { SubmissionsPage } from "./pages/Submissions";
 import { TestUsersPage } from "./pages/TestUsers";
 import { VerifyPage } from "./pages/Verify";
+import { WorksPage } from "./pages/Works";
 import { FrameMenu, type Menu, sessionChanged, useMenu, useSessionElsewhere } from "./session";
 import { PageRestart } from "./signIn";
 import {
@@ -82,6 +83,7 @@ export function App() {
           <Route path="c/:slug/page" element={<PageEditorPage />} />
           <Route path="c/:slug/page/preview" element={<PagePreviewPage />} />
           <Route path="c/:slug/look" element={<LookPage />} />
+          <Route path="c/:slug/works" element={<WorksPage />} />
           <Route path="c/:slug/test-users" element={<TestUsersPage />} />
           <Route path="c/:slug/people" element={<PeoplePage />} />
           <Route path="c/:slug/assignments" element={<AssignmentsPage />} />

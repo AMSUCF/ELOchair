@@ -277,7 +277,28 @@ export type Contributor = {
   /** Who last saved the entry (the owner, or the person themself), and when. */
   savedBy: string | null;
   savedAt: string | null;
+  /** What ELMS records of an entity (spec 08, §2), where anything is said. */
+  entity?: EntryEntity;
   email: string | null;
+};
+
+/** What ELMS records of whoever made a work (spec 08, §2). */
+export type EntryEntity = {
+  type: "person" | "group" | null;
+  /** A country, as profiles hold one: two letters. */
+  country: string | null;
+  creditedAs: string | null;
+  /** MARC relator codes. */
+  relators: string[];
+  primary: boolean;
+};
+
+/** "Works for The NEXT" (spec 08, §3): what there is to export, and the terms to reconcile. */
+export type WorksView = {
+  view: "works";
+  formats: string[];
+  works: { all: number; accepted: number };
+  reconcile: { elms: string; terms: { term: string; works: number }[] }[];
 };
 
 /** What a save of a person's entry sends: all of it, every time. */
