@@ -83,6 +83,8 @@ export function TermChoice({
   const { t } = useT();
   const [query, setQuery] = useState("");
   const [all, setAll] = useState(false);
+  /** For a screen reader: which term was just taken away (its button is gone with it). */
+  const [said, setSaid] = useState("");
   const find = useRef<HTMLInputElement>(null);
   const asked = termKey(query);
   // What a search shows: the terms that begin with what was typed, then those that have it,
@@ -114,6 +116,7 @@ export function TermChoice({
         })}
         onRemove={(key) => {
           toggle(key, false);
+          setSaid(t("termsRemoved", { term: options.find((o) => o.key === key)?.label ?? "" }));
           // The button that was pressed is gone: the box to find another takes the focus.
           find.current?.focus();
         }}
@@ -127,7 +130,10 @@ export function TermChoice({
           autoComplete="off"
           value={query}
           aria-describedby={`${id}-find-help ${id}-shown`}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setSaid("");
+          }}
           onKeyDown={(e) => {
             // Enter in this box finds; it never sends the form.
             if (e.key === "Enter") e.preventDefault();
@@ -143,13 +149,16 @@ export function TermChoice({
           className="secondary"
           aria-expanded={all}
           aria-controls={`${id}-options`}
-          onClick={() => setAll((was) => !was)}
+          onClick={() => {
+            setAll((was) => !was);
+            setSaid("");
+          }}
         >
           {all ? t("termsHideAll") : t("termsShowAll", { n: options.length })}
         </button>
       </p>
       <p className="meta" id={`${id}-shown`} role="status">
-        {all || asked !== "" ? t("termsShown", { n: shown.length }) : ""}
+        {said || (all || asked !== "" ? t("termsShown", { n: shown.length }) : "")}
       </p>
       <div className="term-options" id={`${id}-options`}>
         {shown.map((o) => {
@@ -208,6 +217,8 @@ export function TermsInput({
 }) {
   const { t } = useT();
   const [typed, setTyped] = useState("");
+  /** For a screen reader, and for anyone: what the last press did. */
+  const [said, setSaid] = useState("");
   const box = useRef<HTMLInputElement>(null);
   const terms = openTerms(value);
   const has = new Set(terms.map(termKey));
@@ -219,7 +230,15 @@ export function TermsInput({
       : suggestions.filter((s) => termKey(s).includes(asked) && !has.has(termKey(s))).slice(0, 8);
   const add = (term: string) => {
     if (termKey(term) === "" || full) return;
-    onChange(joinTerms([...terms, ...openTerms(term).map((x) => asSuggested(x, suggestions))]));
+    const given = openTerms(term).map((x) => asSuggested(x, suggestions));
+    const fresh = given.filter((x) => !has.has(termKey(x)));
+    onChange(joinTerms([...terms, ...given]));
+    // The same term in other letters is the same term: said, not added twice.
+    setSaid(
+      fresh.length > 0
+        ? t("termsAdded", { term: fresh.join(TERMS.separator) })
+        : t("termsAlready", { term: given.join(TERMS.separator) }),
+    );
     setTyped("");
     box.current?.focus();
   };
@@ -231,6 +250,7 @@ export function TermsInput({
         terms={terms.map((term) => ({ key: termKey(term), label: term }))}
         onRemove={(key) => {
           onChange(joinTerms(terms.filter((term) => termKey(term) !== key)));
+          setSaid(t("termsRemoved", { term: terms.find((term) => termKey(term) === key) ?? "" }));
           box.current?.focus();
         }}
       />
@@ -245,7 +265,10 @@ export function TermsInput({
             maxLength={TERMS.length}
             value={typed}
             aria-describedby={`${id}-type-help ${id}-offered`}
-            onChange={(e) => setTyped(e.target.value)}
+            onChange={(e) => {
+              setTyped(e.target.value);
+              setSaid("");
+            }}
             onKeyDown={(e) => {
               // Enter adds what is typed; it never sends the form.
               if (e.key !== "Enter") return;
@@ -268,7 +291,7 @@ export function TermsInput({
       </div>
       <p className="meta" id={`${id}-offered`} role="status">
         {asked === ""
-          ? ""
+          ? said
           : matches.length > 0
             ? t("termsSuggestions", { n: matches.length })
             : t("termsNoSuggestion")}

@@ -267,6 +267,9 @@ export const submissionEn = {
   termsTypeHelp:
     "Type it and press Enter, or take a suggestion. Whatever you type is kept as you typed it.",
   termsAdd: "Add",
+  termsAdded: "Added: {term}",
+  termsRemoved: "Removed: {term}",
+  termsAlready: "Already in the answer: {term}",
   termsSuggestions: "Suggestions: {n}",
   termsNoSuggestion: "No suggestion matches. “Add” keeps what you typed.",
   termsFull: "That is the most this answer holds ({max}).",
@@ -306,7 +309,7 @@ export const submissionEn = {
   worksNone: "No format of this conference asks about the work in the archive’s terms.",
   worksNoAccess: "Only the conference’s chairs can open this page.",
   worksExportTitle: "Download",
-  worksCount: "{all} works were sent in; {accepted} of them accepted.",
+  worksCount: "Works sent in: {all}. Accepted: {accepted}.",
   worksDownload_all_csv: "All works, as CSV",
   worksDownload_all_json: "All works, as JSON",
   worksDownload_accepted_csv: "Accepted works, as CSV",

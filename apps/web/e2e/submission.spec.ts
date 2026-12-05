@@ -575,6 +575,7 @@ async function expectWorkQuestions(page: Page) {
   await page.keyboard.press("Enter");
   await expect(chosenIn(genres)).toHaveText(["Poetry"]);
   await expect(find).toBeFocused();
+  await expect(shown).toHaveText("Removed: Installation");
 
   // A definition matters: "2D" does not mean that the work exists in two dimensions.
   const digital = about.getByRole("group", { name: "Digital qualities", exact: true });
@@ -603,6 +604,8 @@ async function expectWorkQuestions(page: Page) {
   await expect(chosenIn(languages)).toHaveText(["JavaScript"]);
   await expect(add).toBeFocused();
   await expect(add).toHaveValue("");
+  // What the press did is said, where a screen reader hears it.
+  await expect(offered).toHaveText("Added: JavaScript");
   // Typing a term nobody suggested is the way to give one: it is kept as it was typed.
   await page.keyboard.type("My Own Engine");
   await expect(offered).toHaveText("No suggestion matches. \u201CAdd\u201D keeps what you typed.");
@@ -611,6 +614,7 @@ async function expectWorkQuestions(page: Page) {
   // The same term in other letters is the same term: it is there once.
   await page.keyboard.type("JAVASCRIPT");
   await page.keyboard.press("Enter");
+  await expect(offered).toHaveText("Already in the answer: JavaScript");
   await page.keyboard.type("python");
   await page.keyboard.press("Enter");
   await expect(chosenIn(languages)).toHaveText(["JavaScript", "My Own Engine", "Python"]);
@@ -618,6 +622,7 @@ async function expectWorkQuestions(page: Page) {
   await page.keyboard.press("Enter");
   await expect(chosenIn(languages)).toHaveText(["JavaScript", "My Own Engine"]);
   await expect(add).toBeFocused();
+  await expect(offered).toHaveText("Removed: Python");
   await page.keyboard.type("ja");
   await expect(offered).toHaveText(/^Suggestions: \d+$/);
   await expectTouchTarget(languages.getByRole("button", { name: "Java", exact: true }));
@@ -3773,7 +3778,7 @@ test("a chair finds the submissions, opens one and downloads both CSV files", as
   await menu.getByRole("link", { name: "Works for The NEXT" }).click();
   await expect(page).toHaveURL(new RegExp(`/en/c/${CALL}/works$`));
   await expect(page.getByRole("heading", { level: 1, name: "Works for The NEXT" })).toBeFocused();
-  await expect(page.getByText(/^\d+ works were sent in; \d+ of them accepted\.$/)).toBeVisible();
+  await expect(page.getByText(/^Works sent in: \d+\. Accepted: \d+\.$/)).toBeVisible();
   const reconcile = page.getByRole("region", { name: "Terms to reconcile" });
   const typed = reconcile.getByRole("region", { name: "Computer Languages" });
   await expect(typed.getByRole("heading", { level: 3 })).toHaveAttribute("lang", "en");

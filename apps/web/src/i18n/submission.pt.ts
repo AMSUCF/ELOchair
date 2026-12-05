@@ -274,6 +274,9 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   termsTypeHelp:
     "Escreva-o e prima Enter, ou escolha uma sugestão. O que escrever é guardado tal como o escreveu.",
   termsAdd: "Acrescentar",
+  termsAdded: "Acrescentado: {term}",
+  termsRemoved: "Removido: {term}",
+  termsAlready: "Já está na resposta: {term}",
   termsSuggestions: "Sugestões: {n}",
   termsNoSuggestion: "Nenhuma sugestão coincide. «Acrescentar» guarda o que escreveu.",
   termsFull: "É o máximo que esta resposta admite ({max}).",
@@ -313,7 +316,7 @@ export const submissionPt: Record<keyof typeof submissionEn, string> = {
   worksNone: "Nenhum formato deste congresso pergunta pela obra com os termos do arquivo.",
   worksNoAccess: "Só quem preside ao congresso pode abrir esta página.",
   worksExportTitle: "Descarregar",
-  worksCount: "Foram enviadas {all} obras; {accepted} aceites.",
+  worksCount: "Obras enviadas: {all}. Aceites: {accepted}.",
   worksDownload_all_csv: "Todas as obras, em CSV",
   worksDownload_all_json: "Todas as obras, em JSON",
   worksDownload_accepted_csv: "Obras aceites, em CSV",

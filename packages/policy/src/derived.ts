@@ -68,7 +68,8 @@ const live = (cs: Contribution[]) => cs.filter((c) => c.status !== "declined");
  * Identity details to look for in anonymized text. Two things are looked for, for everyone who
  * is on the proposal:
  * - **what the proposal says of them**: the name and the affiliation of their entry (spec 05,
- *   §1.4), which is what the program prints;
+ *   §1.4), which is what the program prints, and the name a work credits them under where
+ *   the format asks for one (spec 08, §2);
  * - **who they are**: what was looked for before there were entries. For someone who has
  *   confirmed that is their account's own name, affiliation, address and ORCID iD; for
  *   someone who is invited, what the owner typed when inviting, and nothing of their account.
@@ -110,7 +111,13 @@ export function identityHints(
     };
     const same =
       entry.displayName === themself.displayName && entry.affiliation === themself.affiliation;
-    return same ? [themself] : [themself, entry];
+    // The name a work credits them under (spec 08, §2) names them as their own does.
+    const credited = c.entry?.entity?.creditedAs?.trim();
+    const alias: IdentityHint[] =
+      credited && credited !== themself.displayName && credited !== entry.displayName
+        ? [{ displayName: credited, affiliation: null, email: "", orcid: null }]
+        : [];
+    return [...(same ? [themself] : [themself, entry]), ...alias];
   });
 }
 
