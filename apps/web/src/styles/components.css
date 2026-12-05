@@ -670,6 +670,37 @@ summary {
 }
 
 /*
+ * A practice conference (spec 07): the banner every screen of one begins with, and the mark
+ * on what is of one in a list. The banner is in the page's flow, across its whole width,
+ * before the header: it is the first thing on the screen, and takes no room from what
+ * follows when the text is large.
+ */
+.practice-banner {
+  position: relative;
+  padding: 10px max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left));
+  background: var(--tone-warn-bg);
+  color: var(--tone-warn-text);
+  text-align: center;
+}
+
+.practice-banner p {
+  max-width: var(--wide);
+  margin: 0 auto;
+  overflow-wrap: anywhere;
+}
+
+.practice-real {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.practice-badge {
+  background: var(--tone-warn-bg);
+  color: var(--tone-warn-text);
+}
+
+/*
  * The test proposals on "Submissions" (spec 04): a group of their own above the list, in the
  * colours of a notice. Not told apart by colour alone: the group has a heading and a dashed
  * line around it, and each proposal in it carries the label.

@@ -49,7 +49,7 @@ import {
   whichOf,
 } from "../repo";
 import { Refusal } from "../routes/common";
-import { decisionMessage } from "../templates";
+import { decisionMessage, wordingOf } from "../templates";
 import { lockProposal, pageOfPool } from "./assignments";
 import { mailContext, personLang } from "./mutations";
 import { stillChair } from "./roles";
@@ -486,7 +486,7 @@ export async function sendDecisions(
           tx,
           s,
           DECISION_MESSAGES[decision.outcome],
-          decisionMessage(conference.config, lang, person.email, {
+          decisionMessage(wordingOf(conference), lang, person.email, {
             outcome: decision.outcome,
             conference: at.conference,
             format: at.format,

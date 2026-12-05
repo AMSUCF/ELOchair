@@ -1329,6 +1329,7 @@ describe("a review never carries anyone's words (house rule 2)", () => {
     phase: "cfp_open",
     config,
     reviewBeganAt: null,
+    practiceOf: null,
   };
   const chair: PersonViewer = {
     kind: "person",

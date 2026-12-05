@@ -5,7 +5,7 @@ import type { MyReviews, OwnReviewStatus } from "../api";
 import { deadlineText } from "../format";
 import { LANG_NAMES, type Lang, useT } from "../i18n";
 import { SignInHere } from "../signIn";
-import { Localized, PageHeading } from "../ui";
+import { Localized, PageHeading, PracticeBadge } from "../ui";
 import { useApi } from "../useApi";
 
 /*
@@ -89,6 +89,7 @@ function Conference({ k }: { k: MyReviews }) {
     <section aria-labelledby={headingId}>
       <h2 id={headingId}>
         <Localized text={k.conference.title} fallback={fallback} />
+        <PracticeBadge shown={k.conference.practice} />
       </h2>
       <p className="meta">
         {t("myReviewsCommittees", {

@@ -88,7 +88,22 @@ export type ConferenceSummary = {
   callOpen: boolean;
   /** Where the call stands: open, yet to open, or closed. Decided by the server clock too. */
   callState: CallState;
+  /** A practice conference (spec 07): marked wherever it is listed. Absent from every other. */
+  practice?: boolean;
 };
+
+/**
+ * What a screen that belongs to a conference is told about its being a practice conference
+ * (spec 07): that it is one, and where the real conference is, if the reader may see it. An
+ * older server has no such address.
+ */
+export type PracticeView =
+  | { view: "practice"; practice: false }
+  | {
+      view: "practice";
+      practice: true;
+      of: { slug: string; title: LocalizedText; defaultLanguage: string } | null;
+    };
 
 /**
  * The list of conferences, and the one conference the site is about where it is about one
@@ -197,6 +212,8 @@ export type ConferenceDetail = {
    * the call. An older server does not say.
    */
   ownPage?: boolean;
+  /** A practice conference (spec 07). Absent from every other. */
+  practice?: boolean;
   /** Decided by the server clock. */
   callOpen: boolean;
   /** Where the call stands: open, yet to open, or closed. Decided by the server clock too. */
@@ -219,6 +236,8 @@ export type Me =
         title?: LocalizedText;
         defaultLanguage?: string;
         scopeNames?: { key: string; name: LocalizedText | null }[];
+        /** The role is at a practice conference (spec 07). Absent from every other. */
+        practice?: boolean;
       }[];
       /** Test people (spec 04): the conference this person is a test person of, if any. */
       testOf?: string | null;
@@ -233,7 +252,7 @@ export type Me =
  */
 export type EmailChoices = {
   view: "email_choices";
-  conference: { slug: string; title: LocalizedText; defaultLanguage: string };
+  conference: { slug: string; title: LocalizedText; defaultLanguage: string; practice?: boolean };
   reviewer: { assignments: NoticeFrequency; reminder: boolean; reminderDays: number } | null;
   chair: { notices: NoticeFrequency } | null;
 };
@@ -518,7 +537,7 @@ export type InvitedList = {
 /** What the page of an invitation to a role shows whoever holds its link. */
 export type RoleInvitation = {
   view: "role_invitation";
-  conference: { slug: string; title: LocalizedText };
+  conference: { slug: string; title: LocalizedText; practice?: boolean };
   role: InvitableRole;
   pools: { key: string; name: LocalizedText }[];
   /** The address the invitation was sent to: the role goes to it, whoever opens the link. */
@@ -630,7 +649,14 @@ export type OwnReview = {
 /** A reviewer's own list for one conference ("My reviews"). */
 export type MyReviews = {
   view: "my_reviews";
-  conference: { slug: string; title: LocalizedText; timezone: string; defaultLanguage: string };
+  conference: {
+    slug: string;
+    title: LocalizedText;
+    timezone: string;
+    defaultLanguage: string;
+    /** A practice conference (spec 07). Absent from every other. */
+    practice?: boolean;
+  };
   open: boolean;
   reviewsDue: string | null;
   counts: { sent: number; draft: number; notStarted: number };

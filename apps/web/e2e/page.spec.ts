@@ -372,6 +372,8 @@ test("the public page and its pictures need no session: a browser that has never
     `/api/conferences/${CALL}/look`,
     `/api/conferences/${CALL}/page`,
     `/api/conferences/${CALL}/page/images/:id`,
+    // Whether it is a practice conference (spec 07), for the banner such a one has.
+    `/api/conferences/${CALL}/practice`,
     "/api/me/menu",
   ]);
   const pictures = asked.filter((r) => r.path.includes("/page/images/"));
@@ -401,4 +403,166 @@ test("a conference without a page of its own is shown as it always was", async (
   await arrive(page, "/en/c/elo2027-open");
   await expect(page.locator(".own-page")).toHaveCount(0);
   await expect(page.locator(".invitation")).toBeVisible();
+});
+
+/*
+ * A practice conference (spec 07): `elo2027-open-practice` is seeded as the open test call's
+ * hidden copy, made as the `copy-conference` command makes one. A visitor is shown it in no
+ * list, reaches it by its address, and is told on every screen of it that it is not the real
+ * conference. Nobody signs in here either.
+ */
+const PRACTICE = "elo2027-open-practice";
+const REAL = "elo2027-open";
+const BANNER: Record<string, { label: string; says: string; real: string }> = {
+  en: {
+    label: "Practice conference",
+    says: "This is a practice conference: nothing sent here is real, and nothing will be considered.",
+    real: "The real conference:",
+  },
+  es: {
+    label: "Congreso de práctica",
+    says: "Este es un congreso de práctica: nada de lo que se envíe aquí es real, y nada será tenido en cuenta.",
+    real: "El congreso real:",
+  },
+  pt: {
+    label: "Congresso de treino",
+    says: "Este é um congresso de treino: nada do que for enviado aqui é real, e nada será considerado.",
+    real: "O congresso real:",
+  },
+};
+
+test("a practice conference is in no list for a visitor, is reached by its address, and says on its page and on its start page, in each language, that nothing sent there is real and where the real conference is", async ({
+  page,
+}) => {
+  type Listed = { conferences: { slug: string; practice?: boolean }[]; single: string | null };
+  const list = (await (await page.request.get("/api/conferences")).json()) as Listed;
+  expect(list.conferences.map((k) => k.slug)).toContain(REAL);
+  expect(list.conferences.map((k) => k.slug)).not.toContain(PRACTICE);
+  expect(list.conferences.filter((k) => k.practice)).toEqual([]);
+  const real = (await (await page.request.get(`/api/conferences/${REAL}`)).json()) as Conference;
+
+  // The front page names every conference a visitor is shown, and not this one.
+  await arrive(page, "/en/");
+  await expect(page.locator(`a[href*="/c/${REAL}"]`).first()).toBeVisible();
+  await expect(page.locator(`a[href*="${PRACTICE}"]`)).toHaveCount(0);
+  await expect(page.getByText("Practice", { exact: true })).toHaveCount(0);
+  await expect(page.locator(".practice-banner")).toHaveCount(0);
+  // And the real conference's own page says nothing of practice.
+  await arrive(page, `/en/c/${REAL}`);
+  await expect(page.locator(".practice-banner")).toHaveCount(0);
+  expect(await page.getByRole("heading", { level: 1 }).getAttribute("aria-describedby")).toBeNull();
+
+  for (const lang of ["en", "es", "pt"]) {
+    const words = BANNER[lang];
+    if (!words) throw new Error(lang);
+    for (const path of [
+      `/${lang}/c/${PRACTICE}`,
+      `/${lang}/c/${PRACTICE}/submit`,
+      // An address under it that names no page: "We could not find that page" is a screen of
+      // the practice conference all the same, and says so.
+      `/${lang}/c/${PRACTICE}/no-such-page`,
+    ]) {
+      await arrive(page, path);
+      const banner = page.getByRole("complementary", { name: words.label });
+      const title = real.config.title[lang] ?? real.config.title.en ?? "";
+      await expect(banner, path).toHaveText(`${words.says} ${words.real} ${title}.`);
+      // Where the real conference is: a link to its page, in the reader's language.
+      await expect(banner.getByRole("link", { name: title })).toHaveAttribute(
+        "href",
+        `/${lang}/c/${REAL}`,
+      );
+      // It cannot be closed, and it comes before everything else the page says.
+      await expect(banner.getByRole("button")).toHaveCount(0);
+      expect(
+        await banner.evaluate(
+          (el) =>
+            (el.compareDocumentPosition(document.querySelector("header") as Element) &
+              Node.DOCUMENT_POSITION_FOLLOWING) !==
+            0,
+        ),
+        path,
+      ).toBe(true);
+      // Whoever lands on the heading, as a screen reader does, is told.
+      await expect(page.getByRole("heading", { level: 1 }), path).toHaveAccessibleDescription(
+        new RegExp(`^${words.says.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`),
+      );
+    }
+  }
+  // The start page of a practice conference asks a visitor to sign in, under the banner:
+  // they are told before they are anyone's.
+  await arrive(page, `/en/c/${PRACTICE}/submit`);
+  await expect(page.locator("#main").getByRole("button").first()).toBeVisible();
+
+  // Not a crawler's to index, in the document itself.
+  await page.goto(`/en/c/${PRACTICE}`);
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex, nofollow");
+  await expect(page.locator('link[rel="canonical"]')).toHaveCount(0);
+  await expect(page.locator('meta[property^="og:"]')).toHaveCount(0);
+  const answered = await page.request.get(`/en/c/${PRACTICE}/submit`);
+  expect(answered.headers()["x-robots-tag"]).toBe("noindex, nofollow");
+  expect(
+    (await page.request.get(`/en/c/${REAL}/submit`)).headers()["x-robots-tag"],
+  ).toBeUndefined();
+
+  // Its short address leads to it.
+  await page.goto("/practice");
+  await expect(page).toHaveURL(new RegExp(`/en/c/${PRACTICE}$`));
+  await expect(page.getByRole("complementary", { name: "Practice conference" })).toBeVisible();
+  // The link in the banner leads to the real conference, where there is no banner.
+  await page.getByRole("complementary", { name: "Practice conference" }).getByRole("link").click();
+  await expect(page).toHaveURL(new RegExp(`/en/c/${REAL}$`));
+  await expect(page.locator(".practice-banner")).toHaveCount(0);
+
+  // Readable in both themes, on a phone and on a wide screen, and at 320 pixels with the
+  // text at twice its size nothing scrolls sideways, in each language.
+  await arrive(page, `/en/c/${PRACTICE}`);
+  await expectAccessibleInBothThemes(page);
+  await expectNoHorizontalScroll(page);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(page.getByRole("complementary", { name: "Practice conference" })).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await page.setViewportSize({ width: 320, height: 740 });
+  for (const lang of ["en", "es", "pt"]) {
+    await page.goto(`/${lang}/c/${PRACTICE}`);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = "200%";
+    });
+    await expect(page.locator(".practice-banner")).toBeVisible();
+    await expectNoHorizontalScroll(page);
+    await expectAccessibleInBothThemes(page);
+  }
+});
+
+test("where the site is about one conference and that conference has a practice copy, the front address is the real conference's page: no banner, and nothing that names or leads to the practice conference", async ({
+  page,
+}) => {
+  // What the server answers a visitor on such a site: the real conference alone in the list,
+  // and named as the one the site is about (the server's tests hold it to that, with one real
+  // conference and one practice conference stored). The list here is the server's own, as
+  // this visitor is given it, which already leaves the practice conference out.
+  type Listed = { conferences: { slug: string }[]; single: string | null };
+  const list = (await (await page.request.get("/api/conferences")).json()) as Listed;
+  expect(list.conferences.map((k) => k.slug)).not.toContain(PRACTICE);
+  await page.route("**/api/conferences", (route) =>
+    route.fulfill({
+      json: { conferences: list.conferences.filter((k) => k.slug === REAL), single: REAL },
+    }),
+  );
+  const asked: string[] = [];
+  page.on("request", (request) => asked.push(new URL(request.url()).pathname));
+  await arrive(page, "/en/");
+  const real = (await (await page.request.get(`/api/conferences/${REAL}`)).json()) as Conference;
+  // The real conference's page, in place: its heading is the one its own address shows.
+  const heading = (await page.getByRole("heading", { level: 1 }).textContent()) ?? "";
+  expect(heading.length).toBeGreaterThan(3);
+  expect(
+    [real.config.title.en, real.config.theme.en].some((text) => text && heading.includes(text)),
+  ).toBe(true);
+  await expect(page.locator(".practice-banner")).toHaveCount(0);
+  expect(await page.getByRole("heading", { level: 1 }).getAttribute("aria-describedby")).toBeNull();
+  await expect(page.locator(`a[href*="${PRACTICE}"]`)).toHaveCount(0);
+  await expect(page.locator(".practice-badge")).toHaveCount(0);
+  // Nothing the page asked the server for is about the practice conference.
+  expect(asked.filter((path) => path.includes(PRACTICE))).toEqual([]);
 });

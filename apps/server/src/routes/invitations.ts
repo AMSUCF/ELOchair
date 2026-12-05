@@ -28,7 +28,7 @@ import {
 import { dropEntry, giveEntries, nameWhoConfirmed } from "../services/entries";
 import { mailContext, ownerName, personLang } from "../services/mutations";
 import { ownCapCount } from "../services/submissions";
-import { answeredMessage } from "../templates";
+import { answeredMessage, wordingOf } from "../templates";
 import { isOwnRequest, Refusal, siteLanguage } from "./common";
 
 type Answer = z.infer<typeof AnswerInvitationInput>;
@@ -186,7 +186,7 @@ export async function answerInvitation(
         tx,
         rec.submission,
         "invitation_answered",
-        answeredMessage(conference.config, lang, owner.email, {
+        answeredMessage(wordingOf(conference), lang, owner.email, {
           conference: ctx.conference,
           // The name the proposal has for them, as the owner typed it or kept it since, else
           // the address they invited: nothing the owner has not seen, so answeredMessage()
@@ -274,6 +274,8 @@ export const invitationRoutes = new Hono<AppEnv>()
         timezone: config.timezone,
         submissionsClose: config.deadlines.submissionsClose,
         callOpen: isCallOpen(config, conference.phase, deps.now()),
+        // An invitation to a proposal in a practice conference (spec 07) says so.
+        ...(conference.practiceOf ? { practice: true as const } : {}),
       },
       format: type ? localize(type.name, lang, config.defaultLanguage) : rec.submission.typeKey,
       title: rec.submission.title,

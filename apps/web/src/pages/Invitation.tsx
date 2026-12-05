@@ -6,7 +6,7 @@ import { cleanName, nameRefusal } from "../forms";
 import { type MessageKey, useT } from "../i18n";
 import { roleKey } from "../labels";
 import { SignInForm } from "../signIn";
-import { FocusPending, Localized, PageHeading } from "../ui";
+import { FocusPending, Localized, PageHeading, useScreenOf } from "../ui";
 
 type Info = {
   submissionId: string;
@@ -18,6 +18,8 @@ type Info = {
     timezone: string;
     submissionsClose: string;
     callOpen: boolean;
+    /** The invitation is to a proposal in a practice conference (spec 07). */
+    practice?: boolean;
   };
   format: string;
   title: string;
@@ -81,6 +83,12 @@ export function InvitationPage() {
   const { t } = useT();
   const [token] = useState(takeToken);
   const [state, setState] = useState<State>({ step: "loading" });
+  // The page belongs to the conference the invitation is to (spec 07), from the moment the
+  // invitation is read and for as long as the page is shown: also once it is answered, when
+  // the page no longer holds the invitation, and when the sign-in form follows a confirmation.
+  const of = useRef<Info["conference"] | null>(null);
+  if (state.step === "ready") of.current = state.info.conference;
+  useScreenOf(of.current?.slug, of.current?.practice);
   const [name, setName] = useState("");
   const [nameError, setNameError] = useState<NameError>(null);
   const [agreed, setAgreed] = useState<Set<string>>(new Set());

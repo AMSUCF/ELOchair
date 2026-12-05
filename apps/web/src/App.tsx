@@ -19,7 +19,7 @@ import {
   useNavigate,
   useParams,
 } from "react-router";
-import { api, type LookView, pageImageAddress } from "./api";
+import { api, type LookView, type PracticeView, pageImageAddress } from "./api";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { detectLang, isLang, LANG_NAMES, LANGS, LangContext, translate, useT } from "./i18n";
 import { AssignmentsPage } from "./pages/Assignments";
@@ -55,6 +55,9 @@ import {
   LOOK_SAVED,
   Localized,
   PageHeading,
+  PracticeNote,
+  type ScreenConference,
+  ScreenOf,
 } from "./ui";
 import { useApi } from "./useApi";
 
@@ -334,6 +337,45 @@ function ActingBar({ acting, name }: { acting: Menu["acting"]; name: string }) {
 }
 
 /**
+ * The conference an address is under: the slug of "/<language>/c/<slug>", whatever follows
+ * it and whether or not the app has a page there. Null for every other address.
+ */
+export function conferenceAddressed(pathname: string): string | null {
+  return /^\/[a-z]{2}\/c\/([a-z0-9][a-z0-9_-]{0,63})(?:\/|$)/.exec(pathname)?.[1] ?? null;
+}
+
+/** The id of the sentence the practice banner says: every page's heading is described by it. */
+const PRACTICE_BANNER = "practice-banner";
+
+/**
+ * The banner of a practice conference (spec 07): on every screen that belongs to one, before
+ * the header and the page, one sentence that says this is a practice conference and that
+ * nothing sent here is real or will be considered, and where the real conference is. It
+ * cannot be closed. It is in the page's flow, not fixed over it: it takes no room from the
+ * form at any size of text, and every screen begins with it.
+ */
+function PracticeBanner({ of }: { of: Extract<PracticeView, { practice: true }>["of"] }) {
+  const { lang, t } = useT();
+  return (
+    <aside className="practice-banner" aria-label={t("practiceLabel")}>
+      <p id={PRACTICE_BANNER}>
+        <strong>{t("practiceBanner")}</strong>
+        {of && (
+          <>
+            {" "}
+            {t("practiceReal")}{" "}
+            <Link to={`/${lang}/c/${of.slug}`} className="practice-real">
+              <Localized text={of.title} fallback={of.defaultLanguage} />
+            </Link>
+            .
+          </>
+        )}
+      </p>
+    </aside>
+  );
+}
+
+/**
  * A conference's look as the frame wears it (spec 06, step 3): its accent for each theme,
  * with the colour of the words on it, as values the style sheet takes up (look.css, which
  * knows which theme is on), and its fonts, each one the app ships. Nothing else of the frame
@@ -381,6 +423,24 @@ function Shell() {
   const wearer = slug ?? front;
   const lookAnswer = useApi<LookView>(wearer ? `/api/conferences/${wearer}/look` : null, lookSaves);
   const look = wearer && lookAnswer?.ok ? lookAnswer.data : null;
+  // A practice conference (spec 07) says so on every screen that belongs to it. Which
+  // conference a screen belongs to is in its address (/c/<slug>, whatever follows), or the
+  // screen says it itself (useScreenOf: a proposal's page, an invitation). The front address
+  // is never a practice conference's.
+  // Read from the address itself, not from the route that matched it: an address under a
+  // conference that names no page ("We could not find that page") is that conference's
+  // screen too, and the route for it has no slug.
+  const addressed = conferenceAddressed(location.pathname);
+  const [screen, setScreen] = useState<ScreenConference | null>(null);
+  const about = addressed ?? screen?.slug ?? null;
+  const practiceAnswer = useApi<PracticeView>(about ? `/api/conferences/${about}/practice` : null);
+  const told =
+    about && practiceAnswer?.ok && practiceAnswer.data.practice ? practiceAnswer.data : null;
+  // Where the server does not say (the reader may not open the conference yet), what the
+  // screen itself was told stands: the banner is there, without the way to the real one.
+  const practice: Extract<PracticeView, { practice: true }> | null =
+    told ??
+    (!addressed && screen?.practice ? { view: "practice", practice: true, of: null } : null);
   // Who is signed in, and which of their own pages have something on them.
   const menu = useMenu();
   const manages = (menu?.manages.count ?? 0) > 0;
@@ -429,6 +489,7 @@ function Shell() {
           {t("skipToContent")}
         </a>
         <ActingBar acting={menu?.acting ?? null} name={menu?.account?.name ?? ""} />
+        {practice && <PracticeBanner of={practice.of} />}
         <header className="site-header">
           <div className="nav-pill">
             <Link to={`/${lang}/`} className="brand">
@@ -509,12 +570,16 @@ function Shell() {
         {/* Hero pages render their hero and their own sheet; every other page is the sheet. */}
         <FrameMenu.Provider value={menu}>
           <FrontConference.Provider value={setFront}>
-            <main id="main" className={hero ? undefined : "sheet"}>
-              {/* A new page (not a language switch) gets a fresh boundary. */}
-              <ErrorBoundary key={withoutLang(location.pathname)} fallback={crashed}>
-                <Outlet />
-              </ErrorBoundary>
-            </main>
+            <ScreenOf.Provider value={setScreen}>
+              <PracticeNote.Provider value={practice ? PRACTICE_BANNER : null}>
+                <main id="main" className={hero ? undefined : "sheet"}>
+                  {/* A new page (not a language switch) gets a fresh boundary. */}
+                  <ErrorBoundary key={withoutLang(location.pathname)} fallback={crashed}>
+                    <Outlet />
+                  </ErrorBoundary>
+                </main>
+              </PracticeNote.Provider>
+            </ScreenOf.Provider>
           </FrontConference.Provider>
         </FrameMenu.Provider>
         <footer className="site-footer">

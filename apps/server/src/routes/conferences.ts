@@ -2,7 +2,10 @@ import {
   actingPerson,
   type ChairSubmission,
   isConferenceChair,
+  isPractice,
+  listsConference,
   type PersonViewer,
+  projectPractice,
   projectSubmission,
   seesConference,
   timingAllows,
@@ -35,6 +38,7 @@ import {
   type ConferenceRow,
   conferenceAddresses,
   getConference,
+  getConferenceById,
   listConferences,
   loadSentReviews,
   loadSubmission,
@@ -128,6 +132,9 @@ function summary(k: ConferenceRow, now: Date) {
     // The server clock decides, here as on the conference's own page.
     callOpen: isCallOpen(c, k.phase, now),
     callState: callState(c, k.phase, now),
+    // A practice conference (spec 07) is marked wherever it is listed. Left out of every
+    // other: what is said of a real conference is what it always was.
+    ...(isPractice(k) ? { practice: true as const } : {}),
   };
 }
 
@@ -145,12 +152,32 @@ export const conferenceRoutes = new Hono<AppEnv>()
     const all = await listConferences(db);
     const at = now();
     return c.json({
-      conferences: all.filter((k) => visible(viewer, k)).map((k) => summary(k, at)),
+      // What the viewer is shown in a list (listsConference): a conference they may see, and
+      // a practice conference only if they hold a role in it (spec 07). Its address answers
+      // everyone who may see a conference in its phase; this list does not name it to them.
+      conferences: all.filter((k) => listsConference(viewer, k)).map((k) => summary(k, at)),
       // The one conference this site is about, if it is about one (spec 06, §1.7): decided
       // from what everyone may see, whoever asks, so that a chair is shown the front page a
-      // visitor is shown. The front address then shows that conference's page.
+      // visitor is shown. The front address then shows that conference's page. A practice
+      // conference is never it, and never keeps a real one from being it.
       single: singleConference(all),
     });
+  })
+  // What a screen that belongs to the conference is told about its being a practice
+  // conference (spec 07), for the banner every such screen has: asked by the page's frame,
+  // for whoever may see the conference.
+  .get("/:slug/practice", async (c) => {
+    const { db } = c.get("deps");
+    const k = await getConference(db, c.req.param("slug"));
+    const viewer = c.get("viewer");
+    if (!k || !visible(viewer, k)) return c.json({ error: "not_found" }, 404);
+    const view = projectPractice(
+      viewer,
+      k,
+      k.practiceOf ? await getConferenceById(db, k.practiceOf) : null,
+    );
+    if (!view) return c.json({ error: "not_found" }, 404);
+    return c.json(view);
   })
   .get("/:slug", async (c) => {
     const k = await getConference(c.get("deps").db, c.req.param("slug"));
@@ -167,6 +194,7 @@ export const conferenceRoutes = new Hono<AppEnv>()
       // Whether the conference has published a page of its own (spec 06): its page here is
       // then the call itself, and nothing sends a reader to "the full call" elsewhere.
       ownPage: hasOwnPage(await loadPublishedPage(c.get("deps").db, k.id)),
+      ...(isPractice(k) ? { practice: true as const } : {}),
     });
   })
   .get("/:slug/settings", async (c) => {

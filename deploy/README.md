@@ -449,6 +449,29 @@ One upgrade adds two tables (migration `0019_conference_pages`, which only adds)
 
 A version from before runs on the database as it is: it reads and writes neither table, shows every conference as it was shown before pages, and the front address is the list again. Going forward again shows the published page as it was left. **What going back loses is the pictures' files**: the older version's sweep takes them for files that no row names, and removes each from the volume once it is a day old. So before going back, set a backup aside (`backup set-aside before-going-back`); after going forward again, put the files back from it (`restore-files`), or load ELO 2027's page again (`load-page`, which stores its pictures anew). `check-files` names every picture that is missing. Spec 06, §3 has the rest.
 
+### The upgrade that brings in a practice conference
+
+One column is added to `conferences` (migration `0021_practice_conferences`, which only adds): every conference that exists stays a real one, and nothing changes for anyone until a practice conference is made (spec 07). An ordinary upgrade.
+
+**To make one**, a hidden copy of a conference in which its chairs and committee try the whole thing with their own accounts (with the alias of "First-time setup"):
+
+```bash
+elochair copy-conference elo2027 elo2027-practice --alias practice
+```
+
+- It copies `elo2027`'s configuration, phase, page (with its pictures, as files of the new conference) and look, and gives its chairs and admins the same role in the copy. No proposal, person, invitation, reviewer or review is copied. It needs `FILES_DIR` where the page or the look has pictures.
+- The copy is at `/c/elo2027-practice`, and at `/practice` with `--alias practice`. It is in no list for anyone who holds no role in it; its chairs find it under "Manage conference", marked "Practice". Every screen of it and every email about it says that it is not the real one.
+- Named `<source>-practice`, it wears what the source wears. Its title is the source's with " (practice)"; `--title "…"` gives it another.
+- **Run it again** to bring the copy's configuration, page and look up to date with the source. Nothing else of the copy is touched (its phase, its people, what was sent there). Where something sent there would no longer be valid under the source's configuration, it says what and changes nothing. With nothing new it says that nothing was changed.
+- It refuses a target that is a real conference, and a source that is a practice conference. It never deletes a proposal, a person or a conference.
+- Its chairs move its phase themselves as they practise (`set-phase`, or "Manage conference"). Reviewers and track chairs are not copied: invite them on its People page, or `elochair grant`.
+
+### Going back to a version from before practice conferences
+
+A version from before runs on the database as it is, and does not see the column: **it shows a practice conference as an ordinary conference**. It is listed for everyone; with one real conference and its practice copy the front address is a list of the two, not the real conference's page; it has no banner, its emails have no mark, and its pages are not `noindex`. Its title, which ends in " (practice)" unless it was given another, is then all that tells it apart.
+
+So **before going back, hide it**: `elochair set-phase elo2027-practice draft` (from `cfp_open` an ordinary move; from a later phase it needs `--force --reason "…"`). A draft conference does not exist for anyone but its chairs, under every version. After going forward again, move it back. Nothing is lost either way: the column stays, and the newer version finds the practice conference as it left it.
+
 ### Moving the site to another address or another server
 
 Spec 06, §4. In short: one installation answers at one address, set by `APP_ORIGIN` (and `ELOCHAIR_DOMAIN` for the certificate, and `MAIL_FROM` if the sender should follow); every other name redirects to it at the web server in front. A conference's page and its pictures travel in a backup and its restore (`restore`, then `restore-files`), like everything else.

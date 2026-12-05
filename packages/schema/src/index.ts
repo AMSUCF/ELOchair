@@ -23,6 +23,7 @@ export * from "./page";
 export * from "./pageParts";
 export { conferencePages } from "./pages";
 export * from "./phases";
+export * from "./practice";
 export * from "./reviewForm";
 export * from "./roles";
 export * from "./selfid";

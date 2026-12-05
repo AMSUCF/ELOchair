@@ -1,4 +1,5 @@
 import {
+  localize,
   MAIL_LANGUAGES,
   type MailLang,
   pageShare,
@@ -20,11 +21,30 @@ import { loadPublishedPage } from "./services/page";
  *
  * Everything written into the document is escaped here (escapeHtml), whatever it holds: a
  * conference's title and a page's description are text that chairs typed.
+ *
+ * A practice conference (spec 07) is said to be none of a crawler's business: every address
+ * under it says `noindex, nofollow`, in the document and in a header (app.ts), and its page
+ * carries its name as the title and nothing else: no description of its own, no picture, no
+ * canonical address, nothing for a shared link.
  */
 
 const APP_NAME = "ELOchair";
 
+/** What a practice conference tells a crawler, in its documents and in a header of them. */
+export const ROBOTS_HIDDEN = "noindex, nofollow";
+
+/** What is said of an address under a practice conference: that it is not to be indexed. */
+export type HiddenMeta = {
+  noindex: true;
+  /** The language and the title of its own page; null at every other address under it. */
+  lang: MailLang | null;
+  title: string | null;
+  /** Whether the answer depends on the visitor's languages (the address named none). */
+  varies: boolean;
+};
+
 export type PageMeta = {
+  noindex?: undefined;
   lang: MailLang;
   /** The document's title, as the app itself names the page once it is drawn. */
   title: string;
@@ -45,6 +65,10 @@ export type PageMeta = {
 const ADDRESS = new RegExp(
   `^/(?:(${MAIL_LANGUAGES.join("|")})(?:/|$))?(?:c/([a-z0-9][a-z0-9_-]{0,63})/?)?$`,
 );
+/** Every address under a conference: its page, and each screen that is addressed by it. */
+const UNDER = new RegExp(
+  `^/(?:(?:${MAIL_LANGUAGES.join("|")})/)?c/([a-z0-9][a-z0-9_-]{0,63})(?:/.*)?$`,
+);
 
 /** What a visitor without scripts is told, in each language of the site. */
 const NEEDS_SCRIPTS: Record<MailLang, string> = {
@@ -62,17 +86,34 @@ export async function pageMeta(
   origin: string,
   pathname: string,
   acceptLanguage: string | undefined,
-): Promise<PageMeta | null> {
+): Promise<PageMeta | HiddenMeta | null> {
   const at = ADDRESS.exec(pathname);
-  if (!at) return null;
-  const [, named, slug] = at;
+  const under = UNDER.exec(pathname)?.[1];
+  if (!at && !under) return null;
   const all = await listConferences(db);
+  if (!at) {
+    // A screen under a conference says nothing of itself, unless the conference is a
+    // practice conference: then it says that it is not to be indexed.
+    const about = all.find((one) => one.slug === under);
+    return about?.practiceOf && about.phase !== "draft"
+      ? { noindex: true, lang: null, title: null, varies: false }
+      : null;
+  }
+  const [, named, slug] = at;
   const single = singleConference(all);
   const k = all.find((one) => one.slug === (slug ?? single));
   // A draft conference does not exist for the public, and neither does its page.
   if (!k || k.phase === "draft") return null;
   const lang =
     (named as MailLang | undefined) ?? visitorLanguage(acceptLanguage, k.config.defaultLanguage);
+  if (k.practiceOf) {
+    return {
+      noindex: true,
+      lang,
+      title: `${localize(k.config.title, lang, k.config.defaultLanguage)} – ${APP_NAME}`,
+      varies: named === undefined,
+    };
+  }
   const page = await loadPublishedPage(db, k.id);
   const share = pageShare(k.config, page, lang);
   // One conference: its page is the front address, and that is its one address.
@@ -115,8 +156,20 @@ export const escapeHtml = (text: string): string =>
  * for a visitor without scripts in its body. The document is the app's own (apps/web's
  * index.html, as built); every value is escaped.
  */
-export function withMeta(html: string, meta: PageMeta): string {
+export function withMeta(html: string, meta: PageMeta | HiddenMeta): string {
   const e = escapeHtml;
+  if (meta.noindex) {
+    // A practice conference: not to be indexed, and nothing for a shared link to show.
+    const { lang, title } = meta;
+    const named = lang ? html.replace(/<html lang="[^"]*"/, () => `<html lang="${e(lang)}"`) : html;
+    const titled = title
+      ? named.replace(/<title>[^<]*<\/title>/, () => `<title>${e(title)}</title>`)
+      : named;
+    return titled.replace(
+      "</head>",
+      () => `  <meta name="robots" content="${ROBOTS_HIDDEN}" />\n  </head>`,
+    );
+  }
   const tags = [
     `<link rel="canonical" href="${e(meta.canonical)}" />`,
     ...meta.alternates.map(

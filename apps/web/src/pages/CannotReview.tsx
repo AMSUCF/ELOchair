@@ -5,9 +5,10 @@ import { api, type Issue, type Me, type OwnReview } from "../api";
 import { describedBy, ErrorSummary, FieldError, fieldId } from "../forms";
 import { useT } from "../i18n";
 import { nobodySignedIn, SignInHere } from "../signIn";
-import { PageHeading } from "../ui";
+import { PageHeading, useScreenOf } from "../ui";
 import { browserStore, clearUnsaved } from "../unsaved";
 import { reviewScope } from "../unsavedReview";
+import { useApi } from "../useApi";
 import type { LeftList } from "./MyReviews";
 
 /*
@@ -37,6 +38,10 @@ export function CannotReviewPage() {
   const { lang, t } = useT();
   const navigate = useNavigate();
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
+  // The conference the proposal is in: the page belongs to it, and a practice conference
+  // (spec 07) says so on every screen that does.
+  const of = useApi<{ slug: string; practice?: boolean }>(`/api/submissions/${id}/conference`);
+  useScreenOf(of?.ok ? of.data.slug : null, of?.ok ? of.data.practice : false);
   const [reason, setReason] = useState<DeclineReason | null>(null);
   const [note, setNote] = useState("");
   const [issues, setIssues] = useState<Issue[]>([]);

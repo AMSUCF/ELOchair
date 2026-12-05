@@ -2,39 +2,23 @@ import { dressedAs } from "@elochair/schema/pure";
 import { useContext, useEffect } from "react";
 import { Link } from "react-router";
 import type { ConferenceDetail, ConferenceList, ConferenceSummary } from "../api";
+import { pickFeatured } from "../featured";
 import { formatDateRange, themeClass } from "../format";
 import { useT } from "../i18n";
 import { invites } from "../invitation";
 import { AlreadyInvolved, InvitationHero, WaysToContribute } from "../invitationParts";
 import { chipKey, chipTone, modalityKey } from "../labels";
-import { FooterLink, FrontConference, Localized, LocalizedEcho, PageHeading, Sheet } from "../ui";
+import {
+  FooterLink,
+  FrontConference,
+  Localized,
+  LocalizedEcho,
+  PageHeading,
+  PracticeBadge,
+  Sheet,
+} from "../ui";
 import { useApi } from "../useApi";
 import { ConferenceView } from "./Conference";
-
-/** Later phases of a live conference come first; a draft or an archived one last. */
-const PHASE_RANK: Record<ConferenceSummary["phase"], number> = {
-  cfp_open: 7,
-  reviewing: 6,
-  deciding: 5,
-  confirming: 4,
-  scheduling: 3,
-  published: 2,
-  draft: 1,
-  archived: 0,
-};
-
-/**
- * The conference to feature: the one whose call is open (the server says), else the one furthest
- * from the archive, else the most recent.
- */
-export function pickFeatured(all: ConferenceSummary[]): ConferenceSummary | undefined {
-  return [...all].sort(
-    (a, b) =>
-      Number(b.callOpen) - Number(a.callOpen) ||
-      PHASE_RANK[b.phase] - PHASE_RANK[a.phase] ||
-      b.year - a.year,
-  )[0];
-}
 
 /**
  * The front page. For the conference it features it is that conference's invitation to its
@@ -136,6 +120,7 @@ function Others({ list }: { list: ConferenceSummary[] }) {
               <Link to={`/${lang}/c/${k.slug}`}>
                 <Localized text={k.title} />
               </Link>
+              <PracticeBadge shown={k.practice} />
             </h3>
             <p className="meta">
               <Localized text={k.location} /> · {t(modalityKey(k.modality))}

@@ -27,7 +27,7 @@ import {
 } from "../names";
 import { menuChanged, sessionChanged } from "../session";
 import { nobodySignedIn, SignInHere } from "../signIn";
-import { PageHeading } from "../ui";
+import { PageHeading, PracticeBadge } from "../ui";
 import { sortUnsaved, type Unsaved, type UnsavedValues } from "../unsaved";
 import { useApi } from "../useApi";
 import { forgetUnsaved, useUnsaved } from "../useUnsaved";
@@ -246,8 +246,8 @@ export function MePage() {
             <li key={`${r.conference}-${r.role}`}>
               {/* The conference by its title and a committee or a track by its name, as
                   every other page calls them: not by the short names the addresses use. */}
-              {r.title ? localize(r.title, lang, r.defaultLanguage) : r.conference}:{" "}
-              {t(conferenceRoleKey(r.role))}
+              {r.title ? localize(r.title, lang, r.defaultLanguage) : r.conference}
+              <PracticeBadge shown={r.practice} />: {t(conferenceRoleKey(r.role))}
               {r.scope.length > 0 &&
                 ` (${(r.scopeNames ?? r.scope.map((key) => ({ key, name: null })))
                   .map((s) => (s.name ? localize(s.name, lang, r.defaultLanguage) : s.key))

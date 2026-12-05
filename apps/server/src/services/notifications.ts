@@ -55,6 +55,7 @@ import {
   reviewerDeclinedMessage,
   reviewReminderMessage,
   reviewsCompleteMessage,
+  wordingOf,
 } from "../templates";
 import { testReviewers } from "./testPeople";
 
@@ -283,7 +284,7 @@ function noticeMail(
     choices: at.choices,
   };
   if (kind === "assigned") {
-    return newAssignmentsMessage(config, lang, to.email, {
+    return newAssignmentsMessage(wordingOf(conference), lang, to.email, {
       ...common,
       link: at.reviews,
       deadline: config.deadlines.reviewsDue
@@ -292,12 +293,15 @@ function noticeMail(
     });
   }
   return kind === "declined"
-    ? reviewerDeclinedMessage(config, lang, to.email, {
+    ? reviewerDeclinedMessage(wordingOf(conference), lang, to.email, {
         ...common,
         link: at.assignments,
         reasons: email.reasons,
       })
-    : reviewsCompleteMessage(config, lang, to.email, { ...common, link: at.assignments });
+    : reviewsCompleteMessage(wordingOf(conference), lang, to.email, {
+        ...common,
+        link: at.assignments,
+      });
 }
 
 type NotificationRow = typeof notifications.$inferSelect;
@@ -504,7 +508,7 @@ async function remind(
       const lang = mailLang(to.person, config.defaultLanguage);
       const at = links(origin, lang, conference.slug);
       mails.push(
-        reviewReminderMessage(config, lang, to.person.email, {
+        reviewReminderMessage(wordingOf(conference), lang, to.person.email, {
           conference: localize(config.title, lang, config.defaultLanguage),
           count,
           link: at.reviews,

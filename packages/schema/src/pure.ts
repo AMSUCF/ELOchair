@@ -126,6 +126,7 @@ export {
   previousPhase,
   reviewersCanRead,
 } from "./phases";
+export { PRACTICE_SUFFIX, PRACTICE_WORDS, practiceMail, practiceTitle } from "./practice";
 export {
   DECLINE_REASONS,
   type DeclineReason,

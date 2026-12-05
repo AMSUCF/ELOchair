@@ -107,6 +107,9 @@ export function conferenceOverview(
   return {
     slug: conference.slug,
     phase: conference.phase,
+    // A practice conference (spec 07) says so to whoever reads its figures, a chair's agent
+    // among them: none of what follows is real. Left out of every other conference's.
+    ...(conference.practiceOf ? { practice: true as const } : {}),
     deadlines: config.deadlines,
     formats: config.submissionTypes.map((t) => t.key),
     tracks: config.tracks.map((t) => t.key),

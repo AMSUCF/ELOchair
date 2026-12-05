@@ -22,6 +22,11 @@ export const es: Messages = {
   tagline: "Envíos y revisión por pares para el congreso de la Electronic Literature Organization.",
   skipToContent: "Saltar al contenido",
   navFront: "Página de inicio",
+  practiceLabel: "Congreso de práctica",
+  practiceBanner:
+    "Este es un congreso de práctica: nada de lo que se envíe aquí es real, y nada será tenido en cuenta.",
+  practiceReal: "El congreso real:",
+  practiceBadge: "Práctica",
   navSignIn: "Entrar",
   navAccount: "Tu cuenta",
   navLanguage: "Idioma",

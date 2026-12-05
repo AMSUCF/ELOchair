@@ -14,7 +14,7 @@ import { audit } from "./audit";
 import { SESSION_COOKIE, sessionViewer, tokenViewer } from "./auth";
 import type { AppEnv, Deps, Exposure } from "./context";
 import { mcpHandler } from "./mcp";
-import { pageMeta, withMeta } from "./pageMeta";
+import { pageMeta, ROBOTS_HIDDEN, withMeta } from "./pageMeta";
 import { conferenceByAlias } from "./repo";
 import { assignmentRoutes } from "./routes/assignments";
 import { authRoutes } from "./routes/auth";
@@ -312,6 +312,8 @@ export function createApp(deps: Deps, exposure: Exposure) {
       // The language depends on who asks: nothing on the way keeps the answer for another.
       c.header("Cache-Control", "no-store");
       c.header("Vary", "Accept-Language");
+      // A practice conference (spec 07) is not a crawler's to follow, by any of its addresses.
+      if (k.practiceOf) c.header("X-Robots-Tag", ROBOTS_HIDDEN);
       return c.redirect(`/${lang}/c/${k.slug}${new URL(c.req.url).search}`, 302);
     };
     app.get("/:alias", short);
@@ -346,6 +348,7 @@ export function createApp(deps: Deps, exposure: Exposure) {
       });
       // Always asked for again, so that new deployments and a newly published page reach people.
       c.header("Cache-Control", "no-cache");
+      if (meta?.noindex) c.header("X-Robots-Tag", ROBOTS_HIDDEN);
       if (meta?.varies) c.header("Vary", "Accept-Language");
       return c.html(meta ? withMeta(indexHtml, meta) : indexHtml);
     };

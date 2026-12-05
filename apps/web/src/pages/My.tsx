@@ -5,7 +5,7 @@ import { deadlineText } from "../format";
 import { useT } from "../i18n";
 import { statusKey } from "../labels";
 import { nobodySignedIn, SignInHere } from "../signIn";
-import { Localized, PageHeading } from "../ui";
+import { Localized, PageHeading, PracticeBadge } from "../ui";
 import { useApi } from "../useApi";
 
 type Item = {
@@ -16,6 +16,8 @@ type Item = {
     submissionsClose: string;
     callOpen: boolean;
     presenterCap: { count: number; max: number } | null;
+    /** A practice conference (spec 07): what is of it is marked. */
+    practice?: boolean;
   };
   submission: MySubmission;
 };
@@ -69,7 +71,8 @@ export function MyPage() {
               k.presenterCap && k.presenterCap.count > k.presenterCap.max ? "notice" : "meta"
             }
           >
-            <Localized text={k.title} />:{" "}
+            <Localized text={k.title} />
+            <PracticeBadge shown={k.practice} />:{" "}
             {k.presenterCap &&
               (k.presenterCap.count > k.presenterCap.max
                 ? t("capOver", k.presenterCap)
@@ -91,6 +94,7 @@ function Row({ item }: { item: Item }) {
       </h3>
       <p className="meta">
         <Localized text={k.title} />
+        <PracticeBadge shown={k.practice} />
       </p>
       <p>
         <span className={`badge status-${s.status}`}>{t(statusKey(s.status))}</span>

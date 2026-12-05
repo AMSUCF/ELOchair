@@ -51,6 +51,10 @@ export function PageHeading({
   const { t } = useT();
   const ref = useRef<HTMLHeadingElement>(null);
   const pending = useContext(FocusPending);
+  // On a screen of a practice conference (spec 07), the heading is described by the banner
+  // that says so: whoever lands on the heading, as a screen reader does after a navigation,
+  // is told, though the banner stands before it.
+  const note = useContext(PracticeNote);
   const name = title ?? (typeof children === "string" ? children : "");
 
   useEffect(() => {
@@ -69,7 +73,7 @@ export function PageHeading({
   });
 
   return (
-    <h1 ref={ref} tabIndex={-1} className={className}>
+    <h1 ref={ref} tabIndex={-1} className={className} aria-describedby={note ?? undefined}>
       {children}
     </h1>
   );
@@ -249,6 +253,41 @@ export function WrittenSectionHeading({
  * conference's look, as it does for an address that names it.
  */
 export const FrontConference = createContext<(slug: string | null) => void>(() => {});
+
+/**
+ * A screen that belongs to a conference, and whose address does not name it (a proposal's
+ * page, an invitation), says which conference that is: the frame then shows what every screen
+ * of a practice conference shows (spec 07), as it does by itself for an address under
+ * /c/:slug. `practice` is what the screen itself was told of the conference, for where the
+ * frame may not ask (an invitation to a conference its reader cannot open yet).
+ */
+export type ScreenConference = { slug: string; practice: boolean };
+export const ScreenOf = createContext<(of: ScreenConference | null) => void>(() => {});
+export function useScreenOf(slug: string | null | undefined, practice?: boolean): void {
+  const say = useContext(ScreenOf);
+  useEffect(() => {
+    if (!slug) return;
+    say({ slug, practice: practice === true });
+    return () => say(null);
+  }, [say, slug, practice]);
+}
+
+/** The id of the practice banner while the frame shows one; every heading is described by it. */
+export const PracticeNote = createContext<string | null>(null);
+
+/** Whether the screen belongs to a practice conference: the frame shows its banner. */
+export const useIsPractice = (): boolean => useContext(PracticeNote) !== null;
+
+/** What marks something of a practice conference where it is listed among others. */
+export function PracticeBadge({ shown }: { shown: boolean | undefined }) {
+  const { t } = useT();
+  return shown ? (
+    <>
+      {" "}
+      <span className="badge practice-badge">{t("practiceBadge")}</span>
+    </>
+  ) : null;
+}
 
 /** What a page does once a conference's look was saved: the frame reads it again. */
 export const LOOK_SAVED = "elochair:look-saved";

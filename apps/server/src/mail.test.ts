@@ -39,7 +39,8 @@ afterAll(() => db0.close());
 const at = new Date("2027-02-01T12:00:00Z");
 const now = () => at;
 /** A conference that has changed no email's wording: these tests are about the standard texts. */
-const STANDARD = {};
+/** The standard wording, of a conference that is no practice conference. */
+const STANDARD = { practice: false };
 
 describe("outbox delivery", () => {
   it("never sends a message twice when passes overlap", async () => {

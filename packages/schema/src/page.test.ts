@@ -473,6 +473,23 @@ describe("a conference's page", () => {
     expect(singleConference([k("old", "archived"), k("next", "draft")])).toBeNull();
   });
 
+  it("never counts a practice conference among the public ones: with one real conference and its practice copy, the site is about the real one", () => {
+    const real = { slug: "a", phase: "cfp_open", practiceOf: null };
+    const copy = { slug: "a-practice", phase: "cfp_open", practiceOf: "the-id-of-a" };
+    expect(singleConference([real, copy])).toBe("a");
+    expect(singleConference([copy, real])).toBe("a");
+    // Whatever phase the copy is in, and however many there are.
+    for (const phase of ["reviewing", "deciding", "published", "archived", "draft"]) {
+      expect(singleConference([real, { ...copy, phase }]), phase).toBe("a");
+    }
+    expect(singleConference([real, copy, { ...copy, slug: "a-practice-2" }])).toBe("a");
+    // A practice conference alone is no conference a site is about.
+    expect(singleConference([copy])).toBeNull();
+    expect(singleConference([{ ...real, phase: "draft" }, copy])).toBeNull();
+    // And two real ones are two, with or without it.
+    expect(singleConference([real, { ...real, slug: "b" }, copy])).toBeNull();
+  });
+
   it("says what a shared link shows: the conference and its theme, and one sentence (the chairs' own, else the page's first paragraph, else what the settings say)", () => {
     const page = ConferencePage.parse(whole());
     expect(pageShare(config, page, "en")).toEqual({

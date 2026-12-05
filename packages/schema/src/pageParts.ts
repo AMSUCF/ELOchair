@@ -332,11 +332,17 @@ export function pageShare(
  * public (not a draft) and not archived, that one. With none, or with two or more, there is no
  * such conference and the front page is the list it always was. Decided from what everyone
  * may see, so that a chair is shown the front page a visitor is shown.
+ *
+ * A practice conference (spec 07; `practiceOf` names what it was copied from) is not one of
+ * them, whatever its phase: a site with one real conference and its practice copy is about
+ * the real one.
  */
 export function singleConference(
-  conferences: readonly { slug: string; phase: string }[],
+  conferences: readonly { slug: string; phase: string; practiceOf?: string | null }[],
 ): string | null {
-  const live = conferences.filter((k) => k.phase !== "draft" && k.phase !== "archived");
+  const live = conferences.filter(
+    (k) => k.phase !== "draft" && k.phase !== "archived" && !k.practiceOf,
+  );
   return live.length === 1 ? (live[0]?.slug ?? null) : null;
 }
 

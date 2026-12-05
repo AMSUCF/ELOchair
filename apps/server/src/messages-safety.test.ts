@@ -126,6 +126,7 @@ const NAMES = [
 
 /** The body `around` gives, with the link it must have, as an invitation in English. */
 const wording = (around: string): Wording => ({
+  practice: false,
   messages: { invitation: { body: { en: `${around}\n\n{link}` } } },
 });
 
@@ -284,7 +285,10 @@ describe("a text cannot build a link out of the owner's name (RC-github---amsucf
     // That name is shown to the owner as the owner typed it, an address included: the text
     // around it adds nothing to it, and takes nothing from it.
     const sent = answeredMessage(
-      { messages: { invitation_answered: { subject: { en: "({person}) {answer}" } } } },
+      {
+        practice: false,
+        messages: { invitation_answered: { subject: { en: "({person}) {answer}" } } },
+      },
       "en",
       TO,
       { conference: "Made-up Meeting", who: "bruno@example.net", answer: "declined", link: LINK },

@@ -21,6 +21,11 @@ export const en = {
   tagline: "Submissions and peer review for the Electronic Literature Organization conference.",
   skipToContent: "Skip to content",
   navFront: "Front page",
+  practiceLabel: "Practice conference",
+  practiceBanner:
+    "This is a practice conference: nothing sent here is real, and nothing will be considered.",
+  practiceReal: "The real conference:",
+  practiceBadge: "Practice",
   navSignIn: "Sign in",
   navAccount: "Your account",
   navLanguage: "Language",

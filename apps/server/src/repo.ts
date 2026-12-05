@@ -57,6 +57,11 @@ export type ConferenceRow = {
    * never was. Set once and never cleared (see "The mark that review has begun" below).
    */
   reviewBeganAt: string | null;
+  /**
+   * A practice conference (spec 07): the id of the conference it was copied from. Null for
+   * every other conference. What it means is the policy's (packages/policy/src/practice.ts).
+   */
+  practiceOf: string | null;
 };
 
 type ConferenceDbRow = typeof conferences.$inferSelect;
@@ -75,6 +80,7 @@ const toConference = (row: ConferenceDbRow, config?: ConferenceConfig): Conferen
   phase: row.phase,
   config: config ?? readStoredConfig(row.config),
   reviewBeganAt: isoOrNull(row.reviewBeganAt),
+  practiceOf: row.practiceOf,
 });
 
 export async function getConference(db: Db, slug: string): Promise<ConferenceRow | null> {
@@ -232,6 +238,41 @@ export async function createConferenceIfMissing(
       .returning();
     return row ? toConference(row, config) : null;
   });
+}
+
+/**
+ * Make a practice conference (spec 07): a new conference under the configuration's slug, in
+ * the phase given, that says which conference it was copied from. The one place that writes
+ * `practice_of`, and only into a row it makes: no conference that exists is turned into a
+ * practice conference, and none into a real one. Run it inside the caller's transaction; like
+ * everything that claims an address it checks under the addresses lock, which the caller
+ * holds no conference's row before (the one lock order, services/roles.ts).
+ *
+ * Throws AliasTaken where its slug or a short address of its configuration is not free. A
+ * slug that is taken is the database's to refuse (it is unique): the caller looks first.
+ */
+export async function createPracticeConference(
+  tx: Db,
+  config: ConferenceConfig,
+  phase: string,
+  practiceOf: string,
+  now: Date,
+): Promise<ConferenceRow> {
+  await lockAddresses(tx);
+  await aliasesFree(tx, config);
+  const [row] = await tx
+    .insert(conferences)
+    .values({
+      slug: config.slug,
+      config,
+      phase,
+      practiceOf,
+      // Made in review, or past it: it has been in review from its first moment.
+      ...(reviewersCanRead(phase) ? { reviewBeganAt: now } : {}),
+    })
+    .returning();
+  if (!row) throw new Error("the practice conference's row was not written");
+  return toConference(row, config);
 }
 
 /**

@@ -12,6 +12,7 @@ import {
 } from "@elochair/schema";
 import type { SubmissionContext } from "./access";
 import { canManageReviewers, reviewPoolOf } from "./assignments";
+import { isPractice } from "./practice";
 import { canWriteReview } from "./reviews";
 import { hasRole, isTestPersonOf, type Viewer } from "./viewer";
 
@@ -64,7 +65,8 @@ export type StoredChoices = Partial<NotificationChoices> & {
 /** A person's choices at a conference, as "Your account" shows them. */
 export type EmailChoicesView = {
   view: "email_choices";
-  conference: { slug: string; title: LocalizedText; defaultLanguage: string };
+  /** `practice`: a practice conference (spec 07), marked where it is listed among others. */
+  conference: { slug: string; title: LocalizedText; defaultLanguage: string; practice?: true };
   /** For someone who reviews there; null for anyone else. */
   reviewer: {
     assignments: NoticeFrequency;
@@ -108,7 +110,13 @@ export function choicesInForce(
  */
 export function projectEmailChoices(
   viewer: Viewer,
-  conference: { id: string; slug: string; phase: string; config: ConferenceConfig },
+  conference: {
+    id: string;
+    slug: string;
+    phase: string;
+    config: ConferenceConfig;
+    practiceOf?: string | null;
+  },
   stored: StoredChoices | null | undefined,
 ): EmailChoicesView | null {
   const roles = emailRoles(viewer, conference.id);
@@ -122,6 +130,7 @@ export function projectEmailChoices(
       slug: conference.slug,
       title: { ...config.title },
       defaultLanguage: config.defaultLanguage,
+      ...(isPractice(conference) ? { practice: true as const } : {}),
     },
     reviewer: roles.reviewer
       ? {

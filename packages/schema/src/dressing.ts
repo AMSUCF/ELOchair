@@ -5,6 +5,8 @@
  * server-fetched, never bundled into the client, and this lookup needs to stay that way too —
  * it only ever returns a key, never config data.
  */
+import { PRACTICE_SUFFIX } from "./practice";
+
 const DRESSED = new Map<string, string>([
   ["elo2027", "elo2027"],
   // apps/server/src/fixtures.ts's seedOpenCall() clones elo2027 under this slug for dev/e2e use.
@@ -13,7 +15,18 @@ const DRESSED = new Map<string, string>([
   ["elo2027-page", "elo2027"],
 ]);
 
-/** The identity key a conference's pages should wear, if any. Pure; safe for the browser bundle. */
+/**
+ * The identity key a conference's pages should wear, if any. Pure; safe for the browser bundle.
+ *
+ * A practice copy (spec 07) that is named after its source, "<source>-practice", wears what
+ * its source wears: it is a copy, and looks like one. It is told apart by its banner, never
+ * by its look.
+ */
 export function dressedAs(slug: string): string | undefined {
-  return DRESSED.get(slug);
+  return (
+    DRESSED.get(slug) ??
+    (slug.endsWith(PRACTICE_SUFFIX)
+      ? DRESSED.get(slug.slice(0, -PRACTICE_SUFFIX.length))
+      : undefined)
+  );
 }

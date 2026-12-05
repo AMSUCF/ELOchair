@@ -6,7 +6,7 @@ import { cleanName, nameRefusal } from "../forms";
 import { LANG_NAMES, LANGS, type Lang, type MessageKey, useT } from "../i18n";
 import { menuChanged } from "../session";
 import { SignInForm } from "../signIn";
-import { FocusPending, PageHeading } from "../ui";
+import { FocusPending, PageHeading, useScreenOf } from "../ui";
 
 type Answered = { answer: "accepted" | "declined"; info: RoleInvitation };
 
@@ -58,6 +58,9 @@ export function RoleInvitationPage() {
   const { lang, t } = useT();
   const [token] = useState(takeToken);
   const [state, setState] = useState<State>({ step: "loading" });
+  // The page belongs to the conference the invitation is to (spec 07).
+  const of = state.step === "ready" || state.step === "done" ? state.info.conference : null;
+  useScreenOf(of?.slug, of?.practice);
   const [name, setName] = useState("");
   const [languages, setLanguages] = useState<Set<Lang>>(new Set());
   const [load, setLoad] = useState(String(ROLE_INVITATIONS.defaultLoad));
